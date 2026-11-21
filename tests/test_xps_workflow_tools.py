@@ -389,3 +389,30 @@ def test_la_shape_in_the_component_details(app: KabalApp) -> None:  # noqa: F811
     fs.run_fit()
     comp = store.fit_model(aid, key).components[0]
     assert comp.la_beta == 2.5 and "LA α" in fs.table.value.iloc[0]["Status"]
+
+
+# ---------------------------------------------------------------------------------------------------------------- step 2 range line
+
+
+def test_background_line_is_on_the_axis_shown(app: KabalApp) -> None:  # noqa: F811
+    """2026-11-22: the step ② line gives the range on the axis shown (calibrated: as the From / To fields), not as measured."""
+    from kabal.core.xps.background import compute_background
+
+    store = XpsStore(app.catalog)
+    aid = _sample(store, "B21_050V_Dch_01", "discharged", 0.50)
+    store.set_calibration(aid, Calibration("c1s", reference_eV=284.8))  # C 1s at 282.3 eV as measured: shift +2.5 eV
+    key = next(r.key for r in store.sample_regions(aid) if r.line == "C 1s")
+    bg = store.background_result(aid, key)
+    lo, hi = bg.segments[0]
+    assert bg.text() == bg.message and f"{lo:.2f}–{hi:.2f} eV" in bg.message
+    assert f"{lo + 2.5:.2f}–{hi + 2.5:.2f} eV" in bg.text(2.5)
+    be, y = store.key_data(key)
+    bad = compute_background(BackgroundSpec(split_eV=200.0), be, y)
+    assert not bad.ok and "Split at 202.50 eV" in bad.text(2.5)
+    app._open_xps(aid)
+    sec = app.experiment_view._xps
+    sec.select_region_label("C 1s")
+    sec.steps.value = "② Background"
+    sec._draw()
+    assert f"{lo + 2.5:.2f}–{hi + 2.5:.2f} eV" in sec.bg_line.object
+    assert sec.bg_lo.placeholder == f"auto · {lo + 2.5:.2f}"  # the field and the line agree

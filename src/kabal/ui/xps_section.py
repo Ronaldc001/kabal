@@ -1335,7 +1335,8 @@ class XpsSection:
             self.last_background = bg
             self._fill_background(spec, region, shift if calibrated else 0.0, bg)
             self.bg_line.object = (
-                f"<div style='font-size:12.5px; color:{'#5b5e64' if bg.ok else '#b45309'};'>{html.escape(bg.message)}</div>"
+                f"<div style='font-size:12.5px; color:{'#5b5e64' if bg.ok else '#b45309'};'>"
+                f"{html.escape(bg.text(shift if calibrated else 0.0))}</div>"  # on the axis shown, as the From / To fields
             )
             if bg.ok and spec.method != "none":
                 background, bg_label = bg.background, f"{spec.label} background"

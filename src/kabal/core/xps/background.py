@@ -119,6 +119,25 @@ class BackgroundResult:
     lo_auto: bool = False
     hi_auto: bool = False
     warnings: list[str] = field(default_factory=list)
+    #: ``message`` with its energies as ``{}`` fields (``energies``, as measured), so it can be said on the axis shown (:meth:`text`)
+    template: str = ""
+    energies: tuple[float, ...] = ()
+
+    def text(self, shift_eV: float = 0.0) -> str:
+        """``message`` with every energy moved by ``shift_eV`` (2026-11-22: the step ② line on the calibrated axis, as the From / To
+        fields)."""
+        if not self.template:
+            return self.message
+        return self.template.format(*(f"{v + shift_eV:.2f}" for v in self.energies))
+
+
+def _said(template: str, *energies: float) -> dict:
+    """``message`` / ``template`` / ``energies`` of a result whose text names energies (``{}`` fields, two decimals)."""
+    return {"message": template.format(*(f"{v:.2f}" for v in energies)), "template": template, "energies": tuple(float(v) for v in energies)}
+
+
+def _literal(text: str) -> str:
+    return text.replace("{", "{{").replace("}", "}}")
 
 
 def endpoint_point(e: np.ndarray, y: np.ndarray, at: float, n_points: int = ENDPOINT_AVG_POINTS) -> tuple[float, float]:
@@ -315,7 +334,7 @@ def compute_background(spec: BackgroundSpec, be: np.ndarray, y: np.ndarray, part
     edges = [lo, hi]
     if spec.split_eV is not None:
         if not (lo < spec.split_eV < hi):
-            return BackgroundResult(out, False, f"Split at {spec.split_eV:g} eV: it must lie inside the range {lo:.2f}–{hi:.2f} eV.", **meta)
+            return BackgroundResult(out, False, **_said("Split at {} eV: it must lie inside the range {}–{} eV.", spec.split_eV, lo, hi), **meta)
         edges = [lo, float(spec.split_eV), hi]
     sigma = noise_sigma(yy)
     bg_sorted = np.full(e.shape, np.nan)
@@ -324,17 +343,19 @@ def compute_background(spec: BackgroundSpec, be: np.ndarray, y: np.ndarray, part
     bs: list[float] = []
     notes: list[str] = []
     warnings: list[str] = []
+    above: list[float] = []
+    above_text: list[str] = []
     for a, b in itertools.pairwise(edges):
         m = (e >= a - 1e-9) & (e <= b + 1e-9)
         if int(m.sum()) < MIN_POINTS:
-            return BackgroundResult(out, False, f"The range {a:.2f}–{b:.2f} eV holds fewer than {MIN_POINTS} points.", **meta)
+            return BackgroundResult(out, False, **_said(f"The range {{}}–{{}} eV holds fewer than {MIN_POINTS} points.", a, b), **meta)
         es, ys = e[m], yy[m]
         ends = (endpoint_point(e, yy, a, n_avg), endpoint_point(e, yy, b, n_avg))
         if spec.method == "shirley":
             try:
                 seg, c_val = shirley(es, ys, ends, n_avg, sigma)
             except ValueError as exc:
-                return BackgroundResult(out, False, f"Shirley on {a:.2f}–{b:.2f} eV: {exc}", **meta)
+                return BackgroundResult(out, False, **_said("Shirley on {}–{} eV: " + _literal(str(exc)), a, b), **meta)
             iters.append(c_val)
         elif spec.method == "linear":
             seg = linear(es, ys, ends, n_avg)
@@ -349,15 +370,19 @@ def compute_background(spec: BackgroundSpec, be: np.ndarray, y: np.ndarray, part
             worst = above_data(es, ys, seg, sigma, n_avg)
             if worst is not None:
                 warnings.append(f"lies above the data at {worst[0]:.2f} eV ({worst[1]:.0f}× the noise)")
+                above.append(float(worst[0]))
+                above_text.append(f"lies above the data at {{}} eV ({worst[1]:.0f}× the noise)")
         bg_sorted[m] = seg
         segments.append((a, b))
     out[order] = bg_sorted
-    ranges = " + ".join(f"{a:.2f}–{b:.2f} eV" for a, b in segments)
+    ranges = " + ".join("{}–{} eV" for _seg in segments)
     how = "auto range" if lo_auto and hi_auto else ("typed range" if not (lo_auto or hi_auto) else "auto / typed range")
-    extra = f" · {'; '.join(notes)}" if notes else ""
-    warn = f" Warning: the background {'; '.join(warnings)}." if warnings else ""
-    message = f"{spec.label} background · {ranges} ({how}, {n_avg}-point ends){extra}.{warn}"
-    return BackgroundResult(out, True, message, segments, iters, bs, lo, hi, lo_auto, hi_auto, warnings)
+    extra = _literal(f" · {'; '.join(notes)}") if notes else ""
+    warn = f" Warning: the background {'; '.join(above_text)}." if above_text else ""
+    said = _said(f"{_literal(spec.label)} background · {ranges} ({how}, {n_avg}-point ends){extra}.{warn}",
+                 *[v for seg in segments for v in seg], *above)  # fmt: skip
+    return BackgroundResult(out, True, said["message"], segments, iters, bs, lo, hi, lo_auto, hi_auto, warnings, said["template"],
+                            said["energies"])  # fmt: skip
 
 
 def subtract(y: np.ndarray, background: np.ndarray) -> np.ndarray:

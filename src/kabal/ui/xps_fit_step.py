@@ -929,7 +929,7 @@ class FitStep:
         self._fill_models(store.fit_candidates(aid, key), store.region_doublet(aid, key) is not None)
         self._fill_table()
         self._fill_details()
-        self._fill_metrics(bg.message, store.fit_axis(aid, key)[1])
+        self._fill_metrics(bg.text(self._shift()), store.fit_axis(aid, key)[1])  # the range on the axis shown
         comps = [(c.name + (" (2p3/2 + 2p1/2)" if c.doublet else ""), component_curve(c, e)) for c in self.model.components]
         env = envelope(self.model, e) if self.model.components else None
         stale = self.stale or (self.result is None and bool(self.model.components))
