@@ -794,6 +794,44 @@ class XpsStore:
         backgrounds[key] = json.loads(spec.to_json())
         return self.set_sample_setting(entry_id, "backgrounds", backgrounds)
 
+    def custom_backgrounds(self, entry_id: str) -> list[str]:
+        """The narrow regions of a sample whose stored background is not the automatic Shirley (a typed end, another method, other
+        averaging): what "Apply automatic Shirley to all regions" would replace. Region keys."""
+        entry = self.require_entry(entry_id)
+        stored = entry.sample_settings.get("backgrounds") or {}
+        auto = BackgroundSpec()
+        out = []
+        for r in self.sample_regions(entry_id):
+            if r.is_survey or r.key not in stored:
+                continue
+            spec = BackgroundSpec.from_dict(stored[r.key])
+            if (spec.method, spec.lo_eV, spec.hi_eV, spec.avg_points) != (auto.method, None, None, auto.avg_points):
+                out.append(r.key)
+        return out
+
+    def apply_auto_shirley(self, entry_id: str) -> list[tuple[str, str]]:
+        """"Apply automatic Shirley to all regions" (2026-11-21, third round): every narrow region of every file of the sample gets a
+        Shirley background over ITS OWN automatic range (the side minima of its main peak) with the default end averaging. A split the
+        user typed (a window holding two lines) is kept. Returns ``(region key, "" or why no Shirley fits that region)`` per region;
+        a region where no Shirley fits keeps the automatic Shirley stored (its message is shown, as for one region)."""
+        entry = self.require_entry(entry_id)
+        backgrounds = dict(entry.sample_settings.get("backgrounds") or {})
+        regions = [r for r in self.sample_regions(entry_id) if not r.is_survey]
+        for r in regions:
+            old = BackgroundSpec.from_dict(backgrounds.get(r.key)) if r.key in backgrounds else BackgroundSpec()
+            backgrounds[r.key] = json.loads(BackgroundSpec(split_eV=old.split_eV, tougaard_C=old.tougaard_C).to_json())
+        self.set_sample_setting(entry_id, "backgrounds", backgrounds)
+        logger.info("XPS: automatic Shirley applied to %d regions of %s", len(regions), entry_id)
+        out = []
+        for r in regions:
+            try:
+                res = self.background_result(entry_id, r.key)
+                out.append((r.key, "" if res.ok else res.message))
+            except Exception as exc:  # one region that cannot be computed never stops the others; logged and said
+                logger.exception("XPS: the automatic Shirley of %s could not be computed", r.key)
+                out.append((r.key, str(exc)))
+        return out
+
     def background_result(self, entry_id: str, key: str, cycle_index: int | None = None) -> BackgroundResult:
         """The stored background of one region computed on its points (as-measured axis). ``cycle_index`` ``None`` = the region's
         cycle (:meth:`key_cycle`: the template cycle of a depth-profile region, else 0)."""

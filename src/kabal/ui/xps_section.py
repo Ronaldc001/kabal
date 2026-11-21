@@ -158,6 +158,7 @@ CONTEXT_BOX_STYLES = {
 RESIDUAL_HELP = "A good fit: residual inside the band, no pattern, χ²/dof ≈ 1."
 FORM_HEADING = "<div style='font-size:15px; font-weight:700; color:#1f3a5f; border-bottom:1px solid #e3e1dc; padding:0 0 4px 0; margin-top:16px;'>{}</div>"
 HELP = "<div style='font-size:12px; line-height:1.35; color:#5b5e64; margin:0;'>{}</div>"
+AMBER_NOTE = "<div style='font-size:12px; line-height:1.35; color:#92400e; margin:0;'>{}</div>"
 
 
 def parse_ev(text: object) -> float | None:
@@ -455,6 +456,20 @@ class XpsSection:
         )  # fmt: skip
         self.bg_joint_note = pn.pane.HTML("", margin=(8, 0, 0, 0), css_classes=["kabal-xps-bg-joint"], sizing_mode="stretch_width")
         self.bg_line = pn.pane.HTML("", margin=(4, 0, 0, 0), css_classes=["kabal-xps-bg-line"], sizing_mode="stretch_width")
+        # 2026-11-21 (third round): every narrow region of the sample at once, each over its own automatic range
+        self.bg_all = pn.widgets.Button(
+            name="Apply automatic Shirley to all regions", button_type="default", margin=(8, 8, 0, 0), stylesheets=[OUTLINE_BUTTON_CSS],
+            css_classes=["kabal-xps-bg-all"],
+            description="Every narrow region of this sample (every file) gets a Shirley background over its own automatic range",
+        )  # fmt: skip
+        self.bg_all_go = pn.widgets.Button(name="Replace them", button_type="warning", margin=(8, 8, 0, 0), visible=False,
+                                           css_classes=["kabal-xps-bg-all-go"])  # fmt: skip
+        self.bg_all_cancel = pn.widgets.Button(name="Cancel", button_type="light", margin=(8, 0, 0, 0), visible=False,
+                                               css_classes=["kabal-xps-bg-all-cancel"])  # fmt: skip
+        self.bg_all_note = pn.pane.HTML("", margin=(4, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-bg-all-note"])
+        self.bg_all.on_click(lambda _e: self._safe(self._on_bg_all))
+        self.bg_all_go.on_click(lambda _e: self._safe(lambda: self._apply_bg_all()))
+        self.bg_all_cancel.on_click(lambda _e: self._bg_all_ask(False))
         self.bg_next = pn.widgets.Button(
             name="Next: ③ Fit →", button_type="primary", margin=(0, 0, 8, 0), stylesheets=[LARGE_BUTTON_CSS],
             css_classes=["kabal-xps-bg-next"],
@@ -465,6 +480,8 @@ class XpsSection:
             pn.Row(self.bg_method, self.bg_view, margin=0, styles={"align-items": "center", "flex-wrap": "wrap"}),
             pn.FlexBox(self.bg_lo, self.bg_hi, self.bg_split, self.bg_avg, margin=0, align_items="flex-end", styles={"flex-wrap": "wrap"}),
             self.bg_range_help, self.bg_joint_note, self.bg_line,
+            pn.Row(self.bg_all, self.bg_all_go, self.bg_all_cancel, margin=0, styles={"align-items": "center", "flex-wrap": "wrap"}),
+            self.bg_all_note,
             margin=(16, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-step-background"],
         )  # fmt: skip
         self.last_background: BackgroundResult | None = None
@@ -1463,6 +1480,48 @@ class XpsSection:
             self._draw()
 
         self._safe(_do)
+
+    def _bg_all_ask(self, ask: bool, text: str = "") -> None:
+        self.bg_all_go.visible = self.bg_all_cancel.visible = ask
+        self.bg_all.disabled = ask
+        self.bg_all_note.object = text
+
+    def _on_bg_all(self) -> None:
+        """"Apply automatic Shirley to all regions": asks first when some region holds a background the user set."""
+        store, acq = self.store, self.acquisition
+        if store is None or acq is None:
+            return
+        custom = store.custom_backgrounds(acq.acq_id)
+        if custom:
+            names = ", ".join(self._region_name(k) for k in custom)
+            self._bg_all_ask(True, AMBER_NOTE.format(html.escape(f"Replace the backgrounds you set on {names} with the automatic Shirley?")))
+            return
+        self._apply_bg_all()
+
+    def _region_name(self, key: str) -> str:
+        r = next((x for x in self.regions if x.key == key), None)
+        if r is None:
+            return key
+        several = sum(1 for x in self.regions if x.line == r.line) > 1
+        return f"{r.line} ({r.source_text})" if several else r.line
+
+    def _apply_bg_all(self) -> None:
+        store, acq = self.store, self.acquisition
+        if store is None or acq is None:
+            return
+        results = store.apply_auto_shirley(acq.acq_id)
+        self._bg_all_ask(False)
+        failed = [(k, msg) for k, msg in results if msg]
+        fitted = [k for k, _m in results if store.fit_status(acq.acq_id, k)[1] is not None]
+        bits = [f"Automatic Shirley set on {len(results)} region{'s' if len(results) != 1 else ''}, each over its own range."]
+        if fitted:
+            bits.append(f"Fits made before ({', '.join(self._region_name(k) for k in fitted)}) are now outdated: press Fit.")
+        text = HELP.format(html.escape(" ".join(bits)))
+        if failed:
+            text += "".join(AMBER_NOTE.format(html.escape(f"{self._region_name(k)}: {m}")) for k, m in failed)
+        self.bg_all_note.object = text
+        self._refresh_record()
+        self._draw()
 
     def _source_html(self, cal: Calibration) -> str:
         """Where the reference value comes from, under the popover's fields."""

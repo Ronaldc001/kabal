@@ -83,3 +83,41 @@ def test_acquisition_details_one_row_per_file_and_region(app: KabalApp) -> None:
     sec.details.toggle.clicks += 1
     assert sec.details.is_open and sec.details.table.object.count("kabal-xps-details-row") == len(rows)
     assert ADVICE in sec.details.table.object and "not decoded" in sec.details.table.object
+
+
+# ---------------------------------------------------------------------------------------------------------------- automatic Shirley
+
+
+def test_apply_automatic_shirley_to_all_regions(app: KabalApp) -> None:  # noqa: F811
+    store = XpsStore(app.catalog)
+    aid = _sample(store, "B21_050V_Dch_01", "discharged", 0.50)
+    keys = {r.line: r.key for r in store.sample_regions(aid)}
+    store.set_background(aid, keys["C 1s"], BackgroundSpec(method="linear", lo_eV=280.0, hi_eV=290.0))
+    store.set_background(aid, keys["S 2p"], BackgroundSpec(split_eV=158.0))
+    assert store.custom_backgrounds(aid) == [keys["C 1s"]]  # a split alone is not a custom range
+    results = dict(store.apply_auto_shirley(aid))
+    assert set(results) == {keys["C 1s"], keys["S 2p"]} and all(m == "" for m in results.values()), results
+    for line, key in keys.items():
+        spec = store.background_spec(aid, key)
+        assert (spec.method, spec.lo_eV, spec.hi_eV) == ("shirley", None, None)
+        assert spec.split_eV == (158.0 if line == "S 2p" else None)  # the typed split is kept
+    # each region over its own automatic range (the side minima of its own peak)
+    ranges = {line: (store.background_result(aid, k).lo_eV, store.background_result(aid, k).hi_eV) for line, k in keys.items()}
+    assert 276 <= ranges["C 1s"][0] < 282.3 < ranges["C 1s"][1] <= 296 and 155 <= ranges["S 2p"][0] < 160.5 < ranges["S 2p"][1] <= 175
+    assert all(store.background_result(aid, k).lo_auto and store.background_result(aid, k).hi_auto for k in keys.values())
+
+
+def test_the_card_asks_before_replacing_backgrounds_the_user_set(app: KabalApp) -> None:  # noqa: F811
+    store = XpsStore(app.catalog)
+    aid = _sample(store, "B21_050V_Dch_01", "discharged", 0.50)
+    keys = {r.line: r.key for r in store.sample_regions(aid)}
+    _fit(store, aid)
+    store.set_background(aid, keys["C 1s"], BackgroundSpec(method="linear"))
+    app._open_xps(aid)
+    sec = app.experiment_view._xps
+    sec.bg_all.clicks += 1
+    assert sec.bg_all_go.visible and "Replace the backgrounds you set on C 1s" in sec.bg_all_note.object
+    assert store.background_spec(aid, keys["C 1s"]).method == "linear"  # nothing changed yet
+    sec.bg_all_go.clicks += 1
+    assert not sec.bg_all_go.visible and store.background_spec(aid, keys["C 1s"]).method == "shirley"
+    assert "Automatic Shirley set on 2 regions" in sec.bg_all_note.object
