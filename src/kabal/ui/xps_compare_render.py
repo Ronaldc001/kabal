@@ -464,6 +464,7 @@ def figure_shares(
     fig = go.Figure()
     ticks = [e.acq_id for e, _d in rows]
     labels = {e.acq_id: axis_labels(e) for e, _d in rows}
+    lines = str(display.get("chart") or "bars") == "lines"  # 2026-11-21 (third round): Bars | Lines
     for i, state in enumerate(states):
         color = get_dataset_color(i)
         ys, err, hover = [], [], []
@@ -473,10 +474,15 @@ def figure_shares(
             err.append(scale * v[1] if (v and v[1] is not None) else 0.0)
             shown = "—" if not v else (f"{scale * v[0]:.3g}" + (f" ± {scale * v[1]:.2g}" if v[1] is not None else "") + ("" if relative else " %"))
             hover.append(f"{html.escape(state)}<br>{html.escape(labels[e.acq_id]['state_potential'])} · {html.escape(e.name)}: {shown}")
-        fig.add_trace(go.Bar(
-            x=ticks, y=ys, name=state, marker={"color": color}, hovertext=hover, hoverinfo="text",
-            error_y={"type": "data", "array": err, "visible": True, "thickness": 1.2, "width": 4},
-        ))  # fmt: skip
+        bars = {"type": "data", "array": err, "visible": True, "thickness": 1.2, "width": 4}
+        if lines:  # lines + markers, ±1σ bars; a state missing from a sample is a gap (relative) or 0 % (share), as in the bars
+            fig.add_trace(go.Scatter(
+                x=ticks, y=ys, name=state, mode="lines+markers", line={"color": color, "width": 1.8},
+                marker={"color": color, "size": 8}, hovertext=hover, hoverinfo="text", error_y={**bars, "color": color},
+                connectgaps=False,
+            ))  # fmt: skip
+        else:
+            fig.add_trace(go.Bar(x=ticks, y=ys, name=state, marker={"color": color}, hovertext=hover, hoverinfo="text", error_y=bars))
     apply_plotly_publication_theme(fig)
     fig.update_layout(barmode="group", meta=ptx.sample_axis_meta("x", [
         {"key": e.acq_id, "tick": e.acq_id, "labels": labels[e.acq_id], "amber": state_missing(e.state)} for e, _d in rows

@@ -73,6 +73,8 @@ XPS_KINDS = ("xps_overlay", "xps_stack", "xps_shares")
 XPS_X_ORDERS = ("", "potential", "path", "acquisition")
 XPS_PATH_DIRECTIONS = ("discharge_first", "charge_first")
 XPS_Y_MODES = ("share", "relative")
+#: 2026-11-21 (third round): the chart of "Chemical states": grouped bars, or lines with markers (both with ±1σ)
+XPS_CHART_TYPES = ("bars", "lines")
 KINDS = CYCLING_KINDS + EIS_KINDS + XRD_KINDS + RATE_KINDS + XPS_KINDS
 DRT_KINDS = ("drt_overlay", "drt_cascade", "drt_heatmap", "drt_tracking")
 #: the kinds with a potential axis: only these depend on the potential scale
@@ -478,7 +480,7 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
     "rate_summary": {"show_retention": _f("bool", True), **_GRID},
     "xps_overlay": dict(_GRID),
     "xps_stack": {"offset": _f("float", 0.3, lo=0.0, hi=5.0), **_GRID},
-    "xps_shares": dict(_GRID),
+    "xps_shares": {"chart": _f("enum", "bars", choices=XPS_CHART_TYPES), **_GRID},
     "nyquist": {
         "normalize_area": _f("bool", False),
         "equal_axes": _f("bool", True),

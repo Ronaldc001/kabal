@@ -284,3 +284,30 @@ def test_apply_fit_model_from_the_experiment_view_and_compare(app: KabalApp) -> 
     assert (s, ticked) == (src, [src, other]) and store_.region_line(s, key) == "S 2p"
     xc.transfer.preview_btn.clicks += 1
     assert "replaces its components" in xc.transfer.table.object
+
+
+# ---------------------------------------------------------------------------------------------------------------- Bars | Lines
+
+
+def test_compare_chart_selector_is_stored_in_the_spec(app: KabalApp) -> None:  # noqa: F811
+    store = XpsStore(app.catalog)
+    ids = [_sample(store, "B21_050V_Dch_01", "discharged", 0.50), _sample(store, "B21_100V_Dch_01", "discharged", 1.00)]
+    for aid in ids:
+        store.set_calibration(aid, Calibration("c1s", reference_eV=284.8))
+        _fit(store, aid)
+    cv = app.compare_view
+    xc = cv._xps
+    cv.selected_xps_ids = list(ids)
+    xc.plot_type = "XPS chemical states"
+    cv.active_one_plot_type = "XPS chemical states"
+    xc._synced_for = None
+    xc.ensure_synced()
+    xc.line.value = "S 2p"
+    assert xc.chart.value == "Bars" and {t.type for t in xc.figure().figure.data} == {"bar"}
+    xc.chart.value = "Lines"
+    assert xc.display()["chart"] == "lines" and {t.type for t in xc.figure().figure.data} == {"scatter"}
+    spec = xc.to_spec()
+    assert spec.display["chart"] == "lines"
+    xc.chart.value = "Bars"
+    xc.apply_spec(spec)
+    assert xc.chart.value == "Lines"

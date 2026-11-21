@@ -161,3 +161,27 @@ def test_settings_and_relative_snapshot_round_trip(series) -> None:
     li = next(t for t in fig.data if t.name == "Li2S")
     assert li.y[0] == pytest.approx(2.0, rel=0.05)  # P order reversed: C 2.10 V first, saved ratio ≈ 2
     assert np.isfinite(li.y).all()
+
+
+def test_lines_chart_with_every_order_and_y_quantity(series) -> None:
+    """2026-11-21 (third round): Chart "Bars | Lines": lines + markers with ±1σ, the same values, order and labels as the bars, with every
+    x order and y quantity; stored in the PlotSpec's display."""
+    store, ids = series
+    base = {"samples": list(ids.values()), "line": "S 2p"}
+    for order in ("potential", "path", "acquisition"):
+        for y in ({"y_mode": "share"}, {"y_mode": "relative", "y_ref": "state:PS4"}, {"y_mode": "relative", "y_ref": "line:C 1s"}):
+            a = {**base, "x_order": order, **y}
+            bars, _ = xr.figure_shares(store, a, {})
+            lines, notes = xr.figure_shares(store, a, {"chart": "lines"})
+            assert {t.type for t in bars.data} == {"bar"} and {t.type for t in lines.data} == {"scatter"}
+            assert all(t.mode == "lines+markers" and t.error_y.visible for t in lines.data)
+            for b, ln in zip(bars.data, lines.data, strict=True):
+                assert b.name == ln.name and list(b.x) == list(ln.x)
+                assert np.allclose(np.asarray(b.y, dtype=float), np.asarray(ln.y, dtype=float), equal_nan=True)
+                assert np.allclose(np.asarray(b.error_y.array, dtype=float), np.asarray(ln.error_y.array, dtype=float))
+            assert list(lines.layout.xaxis.ticktext) == list(bars.layout.xaxis.ticktext) and "5 of 6 samples" in notes[0]
+    spec = ps.PlotSpec(kind="xps_shares", experiments=tuple(ps.ExperimentRef(i, "") for i in base["samples"]), analysis=base,
+                       display={"chart": "lines", "show_grid": False})  # fmt: skip
+    back = ps.parse(ps.to_json(spec))
+    assert back.spec.display["chart"] == "lines" and not back.issues
+    assert ps.parse(ps.to_json(ps.PlotSpec(kind="xps_shares", experiments=spec.experiments, analysis=base))).spec.display.get("chart", "bars") == "bars"

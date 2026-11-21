@@ -59,6 +59,8 @@ PRIMARY = """
 """
 HEAD = "<div style='font-size:13px; font-weight:700; color:#1f3a5f; margin-top:8px;'>{}</div>"
 PRIMARY_LABEL = "★ Primary analysis of each sample"
+#: the chart of "Chemical states" (2026-11-21, third round; PlotSpec display ``chart``)
+CHARTS = {"Bars": "bars", "Lines": "lines"}
 
 
 def _num(text: Any) -> float | None:
@@ -163,11 +165,16 @@ class XpsCompare:
                                         "the area of a component of the region or of another line (±1σ)", **w)  # fmt: skip
         self.y_ref = pn.widgets.Select(name="Reference", options={}, css_classes=["kabal-xps-cmp-y-ref"], **w)
         #: the sample labels of the x axis: part of the plot's look (Style ▸ Titles & labels holds the same setting and the typed labels)
+        self.chart = pn.widgets.RadioButtonGroup(
+            name="Chart", options=list(CHARTS), value="Bars", stylesheets=[SEGMENTED_CSS], margin=(8, 0, 0, 0),
+            css_classes=["kabal-xps-cmp-chart"],
+        )  # fmt: skip
         self.label_mode = pn.widgets.Select(name="Sample labels", options=ptx.LABEL_MODE_LABELS, value=ptx.DEFAULT_LABEL_MODE,
                                             css_classes=["kabal-xps-cmp-label-mode"], **w)  # fmt: skip
         self.label_mode.param.watch(lambda e: None if self._silent else self._label_mode_changed(e.new), "value")
         self.shares_part = pn.Column(
-            pn.pane.HTML(HEAD.format("Chemical states"), margin=0), self.x_order, self.reverse, self.path_dir, self.y_mode, self.y_ref,
+            pn.pane.HTML(HEAD.format("Chemical states"), margin=0), self.chart, self.x_order, self.reverse, self.path_dir, self.y_mode,
+            self.y_ref,
             self.label_mode, margin=0, sizing_mode="stretch_width", css_classes=["kabal-xps-cmp-shares"],
         )  # fmt: skip
         self.grid = pn.widgets.Checkbox(name="Grid", value=False, margin=(8, 0, 0, 0))
@@ -186,7 +193,8 @@ class XpsCompare:
             margin=(8, 0, 0, 0), sizing_mode="stretch_width", visible=False, css_classes=["kabal-xps-compare-box"],
         )  # fmt: skip
         for wd in (self.samples, self.line, self.analysis_sel, self.show, self.norm, self.offset, self.align_on, self.align_lo, self.align_hi,
-                   self.align_target, self.align_eV, self.x_order, self.reverse, self.path_dir, self.y_mode, self.y_ref, self.grid):  # fmt: skip
+                   self.align_target, self.align_eV, self.x_order, self.reverse, self.path_dir, self.y_mode, self.y_ref, self.grid,
+                   self.chart):  # fmt: skip
             wd.param.watch(self._changed, "value")
         self._synced_for: tuple | None = None
         #: True while the Align window is the one suggested from the spectra (not typed or dragged by the user)
@@ -653,6 +661,8 @@ class XpsCompare:
         d: dict[str, Any] = {"show_grid": bool(self.grid.value)}
         if self.is_active() and self.kind == "xps_stack":
             d["offset"] = float(self.offset.value)
+        if self.is_active() and self.kind == "xps_shares":
+            d["chart"] = CHARTS[self.chart.value]
         return d
 
     def figure(self) -> Any:
@@ -735,6 +745,7 @@ class XpsCompare:
             if want_ref:
                 self.y_ref.value = want_ref
             self.offset.value = float(d.get("offset", 0.3))
+            self.chart.value = {v: k for k, v in CHARTS.items()}.get(d.get("chart", "bars"), "Bars")
             self.grid.value = bool(d.get("show_grid"))
         finally:
             self._silent = False

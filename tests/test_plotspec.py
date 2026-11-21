@@ -486,7 +486,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "xps_analysis": "", "x_order": "path", "reverse": False, "path_direction": "charge_first", "y_mode": "relative",
             "y_ref": "state:Li2S",
         },
-        "display": {"show_grid": False},
+        "display": {"chart": "bars", "show_grid": False},
     },
 }
 
