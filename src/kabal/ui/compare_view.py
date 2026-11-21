@@ -1406,8 +1406,10 @@ class CompareView:
             )
 
         self._one_star = StarButton(
+            # the kind of the One plot shown (an XPS type too: the XPS plots raised a KeyError here, so their ☆ never captured)
             lambda with_prov: self.to_plot_spec(
                 XRD_PLOT_TYPES.get(self.active_one_plot_type)
+                or XPS_PLOT_TYPES.get(self.active_one_plot_type)
                 or spec_capture.KIND_OF_ONE_PLOT[self.active_one_plot_type],
                 with_prov,
             ),

@@ -146,10 +146,7 @@ class XpsCompare:
         for wd in (self.cal_internal_line, self.cal_internal_ev, self.cal_c1s_ev):
             wd.param.watch(lambda _e: self._clear_plan(), "value")
         # ---- "Chemical states" (2026-11-21): the x order of the samples, the y quantity, the sample labels
-        self.x_order = pn.widgets.RadioButtonGroup(
-            name="X order", options=list(X_ORDERS), value="Reaction path", stylesheets=[SEGMENTED_CSS], margin=(8, 0, 0, 0),
-            css_classes=["kabal-xps-cmp-x-order"],
-        )  # fmt: skip
+        self.x_order = pn.widgets.Select(name="X order", options=list(X_ORDERS), value="Reaction path", css_classes=["kabal-xps-cmp-x-order"], **w)
         self.reverse = pn.widgets.Checkbox(name="Reverse axis", value=False, margin=(4, 0, 0, 0), css_classes=["kabal-xps-cmp-reverse"])
         self.path_dir = pn.widgets.Select(name="Reaction path", options=list(PATH_DIRECTIONS), value="Pristine → Discharge → Charge",
                                           css_classes=["kabal-xps-cmp-path-dir"], **w)  # fmt: skip

@@ -57,7 +57,8 @@ KIND_LABELS = {
     "rate_summary": "Rate capability", "nyquist": "Nyquist", "bode": "Bode", "kk": "KK residuals", "drt_overlay": "DRT",
     "xrd_pattern": "XRD pattern", "drt_cascade": "DRT cascade", "drt_heatmap": "DRT heatmap", "drt_tracking": "DRT peak tracking",
     "xrd_processing": "XRD processing", "xrd_peaks": "XRD peaks", "xrd_phases": "XRD phases", "xrd_compare": "XRD comparison",
-    "xrd_cascade": "XRD cascade", "xrd_diff": "XRD difference",
+    "xrd_cascade": "XRD cascade", "xrd_diff": "XRD difference", "xrd_semiquant": "XRD semi-quantification",
+    "xps_overlay": "XPS overlay", "xps_stack": "XPS stacked", "xps_shares": "XPS chemical states",
 }  # fmt: skip
 
 #: the fixed tab on the right edge (a root of its own, mounted in the drawer slot of kabal.html: out of the layout flow)

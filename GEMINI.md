@@ -64,5 +64,7 @@ file is not a display name (schema **v19** = `experiments.name_source` / `name_c
 bar, several CIF files at once, scan order (Potential | Reaction path | Acquisition order), Identify peaks (`core/xrd/identify.py`).
 Round of 2026-11-21 (awaiting review, `docs/phase_14_xps_design.md` 17.24): XRD semi-quant "not determinable" phases, XPS card
 layout, "✎ Edit legend" on every plot, Calibrate all with presets / Internal peak, named XPS analyses (schema **v20**,
-`core/xps/analyses.py`).
+`core/xps/analyses.py`). Second round of 2026-11-21 (awaiting review): no plot titles (description = file name, "Show plot title"),
+axis titles / sample labels in the look (PlotSpec `plot_text`, `core/plot_text.py`), XPS Chemical states order / relative y / skipped
+samples, Regroup keeps analyses, Edit-legend button placement.
 
