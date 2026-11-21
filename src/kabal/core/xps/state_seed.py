@@ -7,6 +7,10 @@ data's highest peak (``core.xps.fit.measured_peak_fwhm``) and a start area from 
 library energy is the low-BE partner's (2p3/2), as the component's centre. A row whose energy is outside the data is skipped and said.
 The model is then fitted; components that end up not significant are flagged by the fit, never removed.
 
+**Apply this fit model to ticked samples** (:func:`transfer_model`): one sample's components, constraints and names copied to the
+same region of other samples, each centre at the same calibrated energy and bounded to ± the window, then refitted, so a series uses
+one consistent model.
+
 **Centre check**: a named component whose centre lies more than the window away from its library energy is flagged in amber
 (``named P-S-P but centred 3.6 eV away from its library energy``), whatever made the model.
 """
@@ -92,4 +96,37 @@ def centre_warnings(model: FitModel, line: str, rows: list[StateName], shift_eV:
     return out
 
 
-__all__ = ["SEED_WINDOW_EV", "SEED_WINDOW_MAX_EV", "Seeded", "centre_warnings", "library_rows", "seed_model"]
+
+
+
+# ---------------------------------------------------------------------------------------------------------- one model for a series
+
+
+def transfer_model(
+    source: FitModel, source_shift_eV: float, e: np.ndarray, y: np.ndarray, target_shift_eV: float, window_eV: float = SEED_WINDOW_EV,
+) -> FitModel:  # fmt: skip
+    """"Apply this fit model to ticked samples" (2026-11-21, third round): the components of ``source`` (one sample's region) for the
+    same region of another sample whose subtracted data are ``(e, y)``. Components, constraints (fixed values, links, doublet rules,
+    shape) and names are copied; each centre keeps its CALIBRATED energy (stored centre = source centre + source shift − target shift)
+    and a free centre is bounded to ± ``window_eV`` around it; the areas start scaled by the ratio of the target's integrated area to
+    the source model's total area (the area ratios between components are kept as the start)."""
+    w = abs(float(window_eV))
+    if not (0 < w <= SEED_WINDOW_MAX_EV):
+        raise ValueError(f"The window must be more than 0 and at most {SEED_WINDOW_MAX_EV:g} eV.")
+    e = np.asarray(e, dtype=float)
+    y = np.asarray(y, dtype=float)
+    total = sum(c.total_area for c in source.components)
+    measured = float(np.trapezoid(np.clip(y, 0.0, None), e)) if e.size > 1 else 0.0
+    scale = measured / total if total > 0 and measured > 0 else 1.0
+    out = []
+    for c in source.components:
+        d = Component.from_dict(c.to_dict())
+        d.center = c.center + source_shift_eV - target_shift_eV
+        d.area = c.area * scale
+        if d.center_ref is None and not d.fix_center:
+            d.center_min, d.center_max = d.center - w, d.center + w
+        else:
+            d.center_min = d.center_max = None
+        out.append(d)
+    return FitModel(out)
+__all__ = ["SEED_WINDOW_EV", "SEED_WINDOW_MAX_EV", "Seeded", "centre_warnings", "library_rows", "seed_model", "transfer_model"]

@@ -36,6 +36,7 @@ from kabal.core.xps.state_seed import SEED_WINDOW_EV, SEED_WINDOW_MAX_EV
 from kabal.core.xps.states import StateName, unique_names
 from kabal.storage.xps import XpsStoreError
 from kabal.ui.style import SEGMENTED_CSS
+from kabal.ui.xps_fit_transfer import FitTransferBox
 from kabal.ui.xps_plots import build_fit_figure
 from kabal.ui.xrd_plots import message_figure
 
@@ -331,6 +332,8 @@ class FitStep:
             styles={"background": "#fef3c7", "border": "1px solid #f59e0b", "border-radius": "8px", "padding": "8px"},
         )  # fmt: skip
 
+        # 2026-11-21 (third round): the region's model to the same region of the other samples ticked in the Library
+        self.transfer = FitTransferBox(self._transfer_ctx, after=lambda: self.s._library_changed(), window=lambda: self.window)
         self.panel = pn.Column(
             pn.Row(self.detect_btn, self.weak, self.next_btn, margin=0, styles={"flex-wrap": "wrap", "align-items": "center"}),
             pn.Row(self.seed_btn, self.seed_window, margin=(8, 0, 0, 0), styles={"flex-wrap": "wrap", "align-items": "flex-end"}),
@@ -338,6 +341,7 @@ class FitStep:
                    styles={"flex-wrap": "wrap"}),
             self.detect_ask,
             self.buttons_help, self.doublet_popover, self.state_popover, self.table, self.table_help, self.details, self.metrics, self.models_box, self.limits_row,
+            self.transfer.panel,
             margin=(8, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-step-fit"],
         )  # fmt: skip
 
@@ -385,6 +389,10 @@ class FitStep:
         if store is None or acq is None or key is None:
             raise XpsStoreError("No XPS region shown.")
         return store, acq.acq_id, key
+
+    def _transfer_ctx(self) -> tuple[Any, str, str, list[str]]:
+        store, aid, key = self._ctx
+        return store, aid, key, list(self.s.ticked())
 
     def _shift(self) -> float:
         return float(getattr(self.s, "_fit_shift", 0.0))

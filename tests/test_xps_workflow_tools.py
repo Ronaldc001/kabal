@@ -14,9 +14,9 @@ import pytest
 
 from kabal.core.xps.background import BackgroundSpec
 from kabal.core.xps.calibration import Calibration
-from kabal.core.xps.fit import fit_region
+from kabal.core.xps.fit import Component, FitModel, fit_region
 from kabal.core.xps.formats_phi import parse_phi_bytes
-from kabal.core.xps.state_seed import centre_warnings, seed_model
+from kabal.core.xps.state_seed import centre_warnings, seed_model, transfer_model
 from kabal.core.xps.states import StateName
 from kabal.storage.xps import XpsStore
 from kabal.ui.app import KabalApp
@@ -202,3 +202,85 @@ def test_far_named_component_is_flagged_in_amber(app: KabalApp) -> None:  # noqa
     assert [c.name for c in store.fit_model(aid, key).components] == ["Li2S", "PS4", "P-S-P"]
     assert "Not significant (flagged in the table, kept): P-S-P" in sec.fit_step.last_seed_note
     assert "not significant" in sec.fit_step.table.value.iloc[2]["Status"] and "centre ± 0.3 eV" in sec.fit_step.table.value.iloc[0]["Status"]
+
+
+# ---------------------------------------------------------------------------------------------------------------- one model for a series
+
+
+def test_transfer_model_keeps_calibrated_centres_constraints_and_names() -> None:
+    src = FitModel([
+        Component("c1", "S 2p #1", 160.5, 1.2, area=600.0, state="Li2S"),
+        Component("c2", "S 2p #2", 162.8, 1.2, area=300.0, state="PS4", fwhm_ref="c1", area_ref="c1", area_ratio=0.5),
+        Component("c3", "S 2p #3", 164.0, 1.0, area=50.0, fix_center=True),
+    ])  # fmt: skip
+    e = np.linspace(150.0, 170.0, 201)
+    y = np.full(e.shape, 9.5)  # integrated area 190 = 950 / 5
+    out = transfer_model(src, 2.5, e, y, 2.7, 0.3)
+    a, b, c = out.components
+    assert [x.name for x in out.components] == ["S 2p #1", "S 2p #2", "S 2p #3"] and [a.state, b.state] == ["Li2S", "PS4"]
+    assert a.center == pytest.approx(160.3) and b.center == pytest.approx(162.6)  # same calibrated energy: 163.0, 165.3
+    assert (a.center_min, a.center_max) == (pytest.approx(160.0), pytest.approx(160.6))
+    assert c.fix_center and c.center_min is None  # a fixed centre stays fixed, unbounded
+    assert (b.fwhm_ref, b.area_ref, b.area_ratio) == ("c1", "c1", 0.5)  # links kept
+    assert a.area == pytest.approx(120.0) and c.area == pytest.approx(10.0)  # × 190 / 950
+    assert src.components[0].center == 160.5  # the source is untouched
+
+
+def test_apply_fit_model_to_ticked_samples(app: KabalApp) -> None:  # noqa: F811
+    store = XpsStore(app.catalog)
+    src = _sample(store, "B21_050V_Dch_01", "discharged", 0.50)
+    other = _sample(store, "B21_100V_Dch_01", "discharged", 1.00)
+    shifted = _sample(store, "B21_21V_Ch_01", "charged", 2.10)
+    nos = _sample(store, "B21_noS_01", "charged", 2.50, s2p=False)
+    for aid in (src, other, shifted, nos):
+        store.set_calibration(aid, Calibration("c1s", reference_eV=284.8))
+    store.set_calibration(shifted, Calibration("c1s", reference_eV=285.0))  # another shift: its stored centres differ by 0.2 eV
+    _fit(store, src)
+    key = next(r.key for r in store.sample_regions(src) if r.line == "S 2p")
+    plan = {r["name"]: r for r in store.plan_fit_transfer(src, key, [src, other, shifted, nos])}
+    assert set(plan) == {"B21_100V_Dch_01", "B21_21V_Ch_01", "B21_noS_01"}  # the source itself left out
+    assert plan["B21_noS_01"]["reason"] == "no S 2p region" and not plan["B21_noS_01"]["ok"]
+    assert plan["B21_100V_Dch_01"]["ok"] and not plan["B21_100V_Dch_01"]["replaces"]
+    rows = {r["name"]: r for r in store.apply_fit_model(src, key, [other, shifted, nos], 0.3)}
+    assert rows["B21_100V_Dch_01"]["fitted"] and rows["B21_21V_Ch_01"]["fitted"] and not rows["B21_noS_01"]["fitted"]
+    src_cal = {c.state: c.center + store.fit_axis(src, key)[0] for c in store.fit_model(src, key).components}
+    for tid in (other, shifted):
+        tkey = next(r.key for r in store.sample_regions(tid) if r.line == "S 2p")
+        model = store.fit_model(tid, tkey)
+        assert [c.state for c in model.components] == ["Li2S", "PS4"] and all(c.doublet for c in model.components)
+        shift = store.fit_axis(tid, tkey)[0]
+        assert all(abs(c.center + shift - src_cal[c.state]) <= 0.3 + 1e-6 for c in model.components)
+        shares = {s.state: s.fraction for s in store.region_shares(tid, tkey)[0]}
+        assert shares["Li2S"] / shares["PS4"] == pytest.approx(2.0, rel=0.05)
+    assert store.fit_axis(shifted, key)[0] != store.fit_axis(src, key)[0]
+
+
+def test_apply_fit_model_from_the_experiment_view_and_compare(app: KabalApp) -> None:  # noqa: F811
+    store = XpsStore(app.catalog)
+    src = _sample(store, "B21_050V_Dch_01", "discharged", 0.50)
+    other = _sample(store, "B21_100V_Dch_01", "discharged", 1.00)
+    for aid in (src, other):
+        store.set_calibration(aid, Calibration("c1s", reference_eV=284.8))
+    _fit(store, src)
+    app.experiment_view.ticked_xps = lambda: [src, other]
+    app._open_xps(src)
+    sec = app.experiment_view._xps
+    sec.select_region_label("S 2p")
+    box = sec.fit_step.transfer
+    box.preview_btn.clicks += 1
+    assert box.apply_btn.visible and box.apply_btn.name == "Apply to 1 sample" and "B21_100V_Dch_01" in box.table.object
+    box.apply_btn.clicks += 1
+    assert "Model applied and refitted in 1 sample" in box.table.object
+    tkey = next(r.key for r in store.sample_regions(other) if r.line == "S 2p")
+    assert [c.state for c in store.fit_model(other, tkey).components] == ["Li2S", "PS4"]
+    # Compare: the model of the sample chosen in "Model from", for the Compare region
+    xc = app.compare_view._xps
+    xc.samples.options = {"B21_050V_Dch_01 (x)": src, "B21_100V_Dch_01 (y)": other}
+    xc.samples.value = [src, other]
+    xc._fill_lines()
+    xc.line.value = "S 2p"
+    assert xc.fit_src.value == src
+    store_, s, key, ticked = xc._transfer_ctx()
+    assert (s, ticked) == (src, [src, other]) and store_.region_line(s, key) == "S 2p"
+    xc.transfer.preview_btn.clicks += 1
+    assert "replaces its components" in xc.transfer.table.object

@@ -87,7 +87,7 @@ from kabal.core.xps.samples import (
     region_key,
     split_region_key,
 )
-from kabal.core.xps.state_seed import SEED_WINDOW_EV, centre_warnings, library_rows, seed_model
+from kabal.core.xps.state_seed import SEED_WINDOW_EV, centre_warnings, library_rows, seed_model, transfer_model
 from kabal.core.xps.states import StateName, StateSuggestion, clean_state_name, suggest_states, validate_state_names
 from kabal.storage.catalog import CatalogManager
 
@@ -1132,6 +1132,72 @@ class XpsStore:
             self._store_result(entry_id, key, res)
         logger.info("XPS: %s %s seeded with %d chemical states", entry_id, key, len(seeded.model.components))
         return res, seeded.skipped
+
+    def _same_region(self, entry_id: str, line: str) -> SampleRegion | None:
+        """The copy in use of ``line`` in a sample (``C 1s (2)`` and ``C 1s`` count as one line), or None."""
+        entry = self.require_entry(entry_id)
+        chosen = chosen_regions(self.sample_regions(entry_id, self.main_scope(entry_id)), entry.region_choice)
+        want = line.split(" (")[0]
+        return chosen.get(line) or next((r for k, r in chosen.items() if k.split(" (")[0] == want), None)
+
+    def plan_fit_transfer(self, source_id: str, key: str, target_ids: list[str]) -> list[dict[str, Any]]:
+        """What "Apply this fit model to ticked samples" would do (2026-11-21, third round): per target ``{"entry_id", "name", "key",
+        "ok", "reason", "replaces"}`` (``replaces`` = the target region already holds components). The source itself is left out."""
+        line = self.region_line(source_id, key)
+        if not self.fit_model(source_id, key).components:
+            raise XpsStoreError(f"{self.require_entry(source_id).name} has no {line} components to apply: fit it first.")
+        out = []
+        for tid in target_ids:
+            if tid == source_id:
+                continue
+            row: dict[str, Any] = {"entry_id": tid, "name": tid, "key": None, "ok": False, "reason": "", "replaces": False}
+            try:
+                row["name"] = self.require_entry(tid).name
+                region = self._same_region(tid, line)
+                if region is None:
+                    row["reason"] = f"no {line} region"
+                else:
+                    row["key"] = region.key
+                    bg = self.background_result(tid, region.key)
+                    if not bg.ok:
+                        row["reason"] = f"no background ({bg.message})"
+                    else:
+                        row["ok"] = True
+                        row["replaces"] = bool(self.fit_model(tid, region.key).components)
+            except XpsStoreError as exc:
+                row["reason"] = str(exc)
+            out.append(row)
+        return out
+
+    def apply_fit_model(self, source_id: str, key: str, target_ids: list[str], window_eV: float = SEED_WINDOW_EV) -> list[dict[str, Any]]:
+        """"Apply this fit model to ticked samples": the source region's components, constraints and names copied to the same region
+        (the copy in use) of each target (``core.xps.state_seed.transfer_model``: same calibrated centres, ± ``window_eV``), each target
+        refitted and stored in its active analysis. Returns the plan rows with ``fitted`` (bool), ``r2``, ``not_significant`` (component
+        names) and ``reason`` (why not fitted)."""
+        source = self.fit_model(source_id, key)
+        src_shift = self.fit_axis(source_id, key)[0]
+        rows = self.plan_fit_transfer(source_id, key, target_ids)
+        for row in rows:
+            row.update(fitted=False, r2=None, not_significant=[])
+            if not row["ok"]:
+                continue
+            tid, tkey = row["entry_id"], row["key"]
+            try:
+                e, y, sig = self.fit_data(tid, tkey)
+                model = transfer_model(source, src_shift, e, y, self.fit_axis(tid, tkey)[0], window_eV)
+                self.set_fit_model(tid, tkey, model)
+                res = fit_region(e, y, model, limits=self.fit_limits(), sigma=sig)
+            except (XpsStoreError, ValueError) as exc:
+                row["reason"] = str(exc)
+                continue
+            if res.ok:
+                self._store_result(tid, tkey, res)
+                names = {c.cid: c.name for c in res.model.components}
+                row.update(fitted=True, r2=res.metrics.get("r2"), not_significant=[names.get(c, c) for c in res.not_significant])
+            else:
+                row["reason"] = f"the fit failed: {res.message} (the components are stored, unfitted)"
+        logger.info("XPS: the %s model of %s applied to %d samples", key, source_id, sum(1 for r in rows if r["fitted"]))
+        return rows
 
     def centre_warnings(self, entry_id: str, key: str, window_eV: float = SEED_WINDOW_EV) -> list[str]:
         """The named components of a region centred more than ``window_eV`` from their library energy (``core.xps.state_seed``)."""

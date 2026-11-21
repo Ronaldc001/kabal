@@ -781,12 +781,14 @@ class ExperimentView:
         )  # fmt: skip
         # XPS (Phase 14a): one card per experiment / sample entry, calibration stored with each acquisition. The edit drawer is mounted by
         # the page at start-up, so its shell exists now and the section fills it when it is built.
+        #: the XPS samples ticked in the Library (the app sets it; "Apply this fit model to ticked samples")
+        self.ticked_xps: Callable[[], list[str]] = list
         xps_shell_body = pn.Column(margin=0, sizing_mode="stretch_width", css_classes=["kabal-xps-edit-form"])
         xps_shell = (Drawer("Edit XPS sample info", xps_shell_body, key="edit-xps"), xps_shell_body)
         self._xps = LazyPart(
             lambda: XpsSection(
                 get_catalog=lambda: self.catalog, notify=lambda lv, m: self.xrd_notify(lv, m), library_changed=lambda: self.xrd_library_changed(),
-                edit_shell=xps_shell,
+                edit_shell=xps_shell, ticked=lambda: self.ticked_xps(),
             ),
             has_data=self._experiment_has_xps, on_build=self._xps_built, extra={"edit_drawer": xps_shell[0]},
         )  # fmt: skip

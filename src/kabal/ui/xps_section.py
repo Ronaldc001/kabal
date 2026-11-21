@@ -240,12 +240,14 @@ class XpsSection:
         library_changed: Callable[[], None] = lambda: None,
         card_width: str = "half",
         edit_shell: tuple[Drawer, pn.Column] | None = None,
+        ticked: Callable[[], list[str]] = list,
     ) -> None:
         """``edit_shell``: an existing edit drawer and its (empty) body column, so the page can mount the drawer before this section
         is built (the lazy card of the Experiment view); the form is then put into that body."""
         self._get_catalog = get_catalog
         self._notify = notify
         self._library_changed = library_changed
+        self.ticked = ticked
         self.experiment_id: str | None = None
         self.acquisitions: list[XpsAcquisition] = []
         self.regions: list[SampleRegion] = []

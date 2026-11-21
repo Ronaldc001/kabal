@@ -185,6 +185,8 @@ class KabalApp:
             on_create_figure_requested=self._open_create_figure_dialog,
             on_view_settings_changed=self._save_current_session,
         )
+        # 2026-11-21 (third round): the XPS samples ticked in the Library ("Apply this fit model to ticked samples")
+        self.experiment_view.ticked_xps = lambda: list(self.sidebar.compared_xps_ids)
         self.compare_view = CompareView(
             catalog=None,
             on_comparison_changed=self._on_comparison_changed_from_chips,

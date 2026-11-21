@@ -32,6 +32,7 @@ from kabal.core.xps.compare import default_window
 from kabal.storage.xps import XpsStore, XpsStoreError
 from kabal.ui import xps_compare_render as xr
 from kabal.ui.style import SEGMENTED_CSS
+from kabal.ui.xps_fit_transfer import FitTransferBox
 
 logger = logging.getLogger(__name__)
 
@@ -145,6 +146,13 @@ class XpsCompare:
         self.cal_source.param.watch(lambda _e: self._sync_boxes(), "value")
         for wd in (self.cal_internal_line, self.cal_internal_ev, self.cal_c1s_ev):
             wd.param.watch(lambda _e: self._clear_plan(), "value")
+        # ---- 2026-11-21 (third round): Apply this fit model to ticked samples (the region chosen above, the model of one sample)
+        self.fit_src = pn.widgets.Select(name="Model from", options={}, css_classes=["kabal-xps-cmp-transfer-src"], **w)
+        self.transfer = FitTransferBox(self._transfer_ctx, after=lambda: self.host.refresh(), source_text="the sample chosen in Model from",
+                                       css="kabal-xps-cmp-transfer")  # fmt: skip
+        self.transfer.panel.insert(2, self.fit_src)
+        self.fit_src.param.watch(lambda _e: self.transfer.clear(), "value")
+        self.line.param.watch(lambda _e: self.transfer.clear(), "value")
         # ---- "Chemical states" (2026-11-21): the x order of the samples, the y quantity, the sample labels
         self.x_order = pn.widgets.Select(name="X order", options=list(X_ORDERS), value="Reaction path", css_classes=["kabal-xps-cmp-x-order"], **w)
         self.reverse = pn.widgets.Checkbox(name="Reverse axis", value=False, margin=(4, 0, 0, 0), css_classes=["kabal-xps-cmp-reverse"])
@@ -173,7 +181,8 @@ class XpsCompare:
             pn.pane.HTML(HEAD.format("XPS samples and region"), margin=0),
             pn.pane.HTML(HELP.format("Tick XPS samples in the Library; each keeps its own calibration, background and fit. "
                                      "Dashed curves are sputtered depth profiles."), margin=(2, 0, 0, 0)),
-            self.samples_note, self.samples, self.line, self.analysis_sel, self._spectra_part, self.shares_part, self.cal_box, self.grid, self.notes,
+            self.samples_note, self.samples, self.line, self.analysis_sel, self._spectra_part, self.shares_part, self.cal_box,
+            self.transfer.panel, self.grid, self.notes,
             margin=(8, 0, 0, 0), sizing_mode="stretch_width", visible=False, css_classes=["kabal-xps-compare-box"],
         )  # fmt: skip
         for wd in (self.samples, self.line, self.analysis_sel, self.show, self.norm, self.offset, self.align_on, self.align_lo, self.align_hi,
@@ -333,6 +342,27 @@ class XpsCompare:
         self.line.value = cur if cur in lines else (next((x for x in ("S 2p", "C 1s") if x in lines), lines[0] if lines else None))
         self._fill_internal_lines(store)
         self._fill_references(store)
+        self._fill_transfer_sources()
+
+    def _fill_transfer_sources(self) -> None:
+        """"Model from": the samples shown (the first one by default)."""
+        names = {v: k.rsplit(" (", 1)[0] for k, v in dict(self.samples.options).items()}
+        opts = {f"{names.get(x, x)} ({x})": x for x in self.samples.value}
+        cur = self.fit_src.value
+        self.fit_src.options = opts
+        self.fit_src.value = cur if cur in opts.values() else (next(iter(opts.values())) if opts else None)
+
+    def _transfer_ctx(self) -> tuple[XpsStore, str, str, list[str]]:
+        store = self.store
+        if store is None:
+            raise XpsStoreError("No project open.")
+        src, line = self.fit_src.value, self.line.value
+        if not src or not line:
+            raise XpsStoreError("Choose the region and the sample whose model is applied (Model from).")
+        region = store._same_region(src, line)
+        if region is None:
+            raise XpsStoreError(f"{store.require_entry(src).name} has no {line} region.")
+        return store, src, region.key, list(self.samples.value)
 
     def _fill_references(self, store: XpsStore) -> None:
         """"Relative to a component or line": the chemical states of the region's fits and the other lines (``xr.reference_options``)."""
