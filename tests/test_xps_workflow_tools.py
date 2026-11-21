@@ -311,3 +311,81 @@ def test_compare_chart_selector_is_stored_in_the_spec(app: KabalApp) -> None:  #
     xc.chart.value = "Bars"
     xc.apply_spec(spec)
     assert xc.chart.value == "Lines"
+
+
+# ---------------------------------------------------------------------------------------------------------------- LA line shape
+
+
+def test_la_shape_area_over_the_documented_range_and_lorentzian_limit() -> None:
+    import math
+
+    from kabal.core.xps.lineshapes import LA_AREA_HALF_WIDTH, la_curve
+
+    x = np.linspace(270.0, 300.0, 3001)
+    # α = β = 1, m = 0: a Lorentzian of FWHM F, scaled so its integral over E ± 20 F is the area: height = A / (F · atan(40))
+    y = la_curve(x, 285.0, 0.8, 1.0, 1.0, 0.0, 1000.0)
+    assert float(y.max()) == pytest.approx(1000.0 / (0.8 * math.atan(2 * LA_AREA_HALF_WIDTH)), rel=1e-3)
+    for a, b, m in ((0.8, 3.0, 0.0), (0.8, 3.0, 0.5), (1.5, 1.5, 1.0)):
+        fine = np.linspace(285.0 - 20 * 0.8, 285.0 + 20 * 0.8, 20001)
+        assert float(np.trapezoid(la_curve(fine, 285.0, 0.8, a, b, m, 1000.0), fine)) == pytest.approx(1000.0, rel=2e-3)
+    asym = la_curve(x, 285.0, 0.8, 0.8, 3.0, 0.3, 1000.0)
+    hi_side = asym[(x > 287.0) & (x < 290.0)].sum()
+    lo_side = asym[(x < 283.0) & (x > 280.0)].sum()
+    assert hi_side > 5 * lo_side  # α < β: the tail is on the high-binding-energy side
+    with pytest.raises(ValueError):
+        la_curve(x, 285.0, 0.8, 0.5, 2.0, 0.0, 1.0)  # α = 0.5: the tail would not be integrable
+
+
+def test_la_fit_recovers_a_synthetic_asymmetric_peak() -> None:
+    from kabal.core.xps.lineshapes import la_curve
+
+    rng = np.random.default_rng(7)
+    e = np.linspace(280.0, 295.0, 301)
+    truth = {"center": 284.4, "fwhm": 0.6, "la_alpha": 0.9, "la_beta": 3.0, "la_m": 0.4, "area": 8000.0}
+    y = la_curve(e, truth["center"], truth["fwhm"], truth["la_alpha"], truth["la_beta"], truth["la_m"], truth["area"])
+    y = y + rng.normal(0.0, 0.002 * float(y.max()), e.size)
+    start = FitModel([Component("c1", "C 1s graphitic", 284.6, 1.0, area=6000.0, shape="la")])
+    res = fit_region(e, y, start)
+    assert res.ok, res.message
+    c = res.model.components[0]
+    assert c.center == pytest.approx(truth["center"], abs=0.01) and c.fwhm == pytest.approx(truth["fwhm"], rel=0.05)
+    assert c.la_alpha == pytest.approx(truth["la_alpha"], rel=0.05) and c.la_beta == pytest.approx(truth["la_beta"], rel=0.15)
+    assert c.la_m == pytest.approx(truth["la_m"], abs=0.05) and c.area == pytest.approx(truth["area"], rel=0.02)
+    assert res.metrics["r2"] > 0.999 and "c1.la_alpha" in res.sigma
+    gl_fit = fit_region(e, y, FitModel([Component("c1", "C 1s", 284.6, 1.0, area=6000.0)]))
+    assert res.metrics["bic"] < gl_fit.metrics["bic"]  # the symmetric GL cannot follow the tail
+    fixed = fit_region(e, y, FitModel([Component("c1", "C 1s", 284.6, 1.0, area=6000.0, shape="la", la_alpha=0.9, fix_la_alpha=True)]))
+    assert fixed.ok and fixed.model.components[0].la_alpha == 0.9 and "c1.la_alpha" not in fixed.sigma
+    # stored models without the LA fields keep their digest
+    plain = FitModel([Component("c1", "C 1s", 284.6, 1.0, area=6000.0)])
+    d = plain.to_dict()
+    for comp in d["components"]:
+        for k in ("la_alpha", "la_beta", "la_m", "fix_la_alpha", "fix_la_beta", "fix_la_m", "center_min", "center_max"):
+            comp.pop(k)
+    assert FitModel.from_dict(d).digest() == plain.digest()
+
+
+def test_la_shape_in_the_component_details(app: KabalApp) -> None:  # noqa: F811
+    store = XpsStore(app.catalog)
+    aid = _sample(store, "B21_050V_Dch_01", "discharged", 0.50)
+    store.set_calibration(aid, Calibration("c1s", reference_eV=284.8))
+    key = next(r.key for r in store.sample_regions(aid) if r.line == "C 1s")
+    store.set_fit_model(aid, key, FitModel([Component("c1", "C 1s #1", 282.3, 1.2, area=50000.0)]))
+    app._open_xps(aid)
+    sec = app.experiment_view._xps
+    sec.select_region_label("C 1s")
+    sec.steps.value = "③ Fit"
+    sec._draw()
+    fs = sec.fit_step
+    fs.selected = "c1"
+    fs._fill_details()
+    assert not fs.la_row.visible and "LA (asymmetric)" in fs.shape.options
+    fs.shape.value = "la"
+    assert store.fit_model(aid, key).components[0].shape == "la" and fs.la_row.visible
+    fs.la_beta.value = 2.5
+    fs.fix_la_beta.value = True
+    comp = store.fit_model(aid, key).components[0]
+    assert comp.la_beta == 2.5 and comp.fix_la_beta
+    fs.run_fit()
+    comp = store.fit_model(aid, key).components[0]
+    assert comp.la_beta == 2.5 and "LA α" in fs.table.value.iloc[0]["Status"]

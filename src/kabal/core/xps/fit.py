@@ -35,7 +35,7 @@ import numpy as np
 
 from kabal.core.xps.background import moving_mean, noise_sigma
 from kabal.core.xps.doublets import DoubletDefault
-from kabal.core.xps.lineshapes import SHAPES, area_for_height, profile
+from kabal.core.xps.lineshapes import LA_DEFAULTS, LA_EXP_BOUNDS, LA_M_BOUNDS, SHAPES, area_for_height, profile
 
 #: FWHM bounds of a free component, eV: the project's defaults (user's answer of 2026-11-16: below 0.5 eV is under the instrument
 #: resolution at 27 eV pass energy, so unphysical; editable per project, ``FitLimits``)
@@ -63,6 +63,7 @@ WEIGHTING = "poisson-v1"
 
 PARAM_LABELS = {
     "center": "centre", "fwhm": "FWHM", "mix": "% Lorentzian", "area": "area", "splitting": "splitting", "fwhm_ratio": "FWHM ratio",
+    "la_alpha": "LA α", "la_beta": "LA β", "la_m": "LA m",
 }  # fmt: skip
 
 
@@ -138,6 +139,14 @@ class Component:
     #: keep a centre within ± a window of its library / source energy (2026-11-21, third round)
     center_min: float | None = None
     center_max: float | None = None
+    #: the LA line shape (``shape = "la"``, 2026-11-21, third round; ``core/xps/lineshapes.py``): α (high-BE side), β (low-BE side) and
+    #: the Gaussian FWHM m (eV), each fitted or fixed
+    la_alpha: float = LA_DEFAULTS[0]
+    la_beta: float = LA_DEFAULTS[1]
+    la_m: float = LA_DEFAULTS[2]
+    fix_la_alpha: bool = False
+    fix_la_beta: bool = False
+    fix_la_m: bool = False
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -180,7 +189,10 @@ class Component:
 
 
 #: component fields added after fits were first stored, with their default: left out of the digest while they hold it
-LATE_FIELD_DEFAULTS: dict[str, object] = {"splitting_source": None, "center_min": None, "center_max": None}
+LATE_FIELD_DEFAULTS: dict[str, object] = {
+    "splitting_source": None, "center_min": None, "center_max": None, "la_alpha": LA_DEFAULTS[0], "la_beta": LA_DEFAULTS[1],
+    "la_m": LA_DEFAULTS[2], "fix_la_alpha": False, "fix_la_beta": False, "fix_la_m": False,
+}  # fmt: skip
 
 
 @dataclass
@@ -240,7 +252,7 @@ class FitModel:
 def component_curve(c: Component, x: np.ndarray) -> np.ndarray:
     total = np.zeros_like(np.asarray(x, dtype=float))
     for center, fwhm, area in c.peaks():
-        total = total + profile(c.shape, x, center, fwhm, c.mix, area)
+        total = total + profile(c.shape, x, center, fwhm, c.mix, area, (c.la_alpha, c.la_beta, c.la_m))
     return total
 
 
@@ -325,6 +337,13 @@ def _free_params(model: FitModel, lo: float, hi: float, limits: FitLimits | None
             out.append(_Free(c.cid, "splitting", float(c.splitting_min), float(c.splitting_max)))
         if c.doublet and c.fwhm_ratio_max > 1.0:
             out.append(_Free(c.cid, "fwhm_ratio", 1.0, float(c.fwhm_ratio_max)))
+        if c.shape == "la":
+            if not c.fix_la_alpha:
+                out.append(_Free(c.cid, "la_alpha", *LA_EXP_BOUNDS))
+            if not c.fix_la_beta:
+                out.append(_Free(c.cid, "la_beta", *LA_EXP_BOUNDS))
+            if not c.fix_la_m:
+                out.append(_Free(c.cid, "la_m", *LA_M_BOUNDS))
     return out
 
 

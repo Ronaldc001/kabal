@@ -31,7 +31,7 @@ from kabal.core.xps.fit import (
     validate_model,
 )
 from kabal.core.xps.identify import NIST_XPS_LABEL, NIST_XPS_URL
-from kabal.core.xps.lineshapes import SHAPE_LABELS
+from kabal.core.xps.lineshapes import LA_EXP_BOUNDS, LA_M_BOUNDS, SHAPE_LABELS
 from kabal.core.xps.state_seed import SEED_WINDOW_EV, SEED_WINDOW_MAX_EV
 from kabal.core.xps.states import StateName, unique_names
 from kabal.storage.xps import XpsStoreError
@@ -76,6 +76,9 @@ CONTROL_HELP = {
     "shape": "Shape: GL is the usual XPS line (CasaXPS product form); pseudo-Voigt is the sum form. % Lorentzian sets how wide the "
     "tails are (30 = GL(30)).",
     "fixed": "Keep fixed: a fixed value does not change during the fit.",
+    "la": "LA (asymmetric, for metals and graphitic carbon): a Lorentzian whose high-binding-energy side is raised to the power α and "
+    "its low side to β (α < β: a tail towards high BE; α = β = 1: a plain Lorentzian of width FWHM), convolved with a Gaussian of FWHM "
+    "m (eV). α and β must exceed 0.5. The area is integrated over the centre ± 20 × FWHM. Tick Fix to keep a value during the fit.",
     "center_link": "Centre follows: keeps this centre at a fixed offset from another component (a known chemical shift).",
     "fwhm_link": "FWHM equals: uses the same width as another component.",
     "area_link": "Area follows: keeps a fixed ratio to another component's area.",
@@ -201,6 +204,19 @@ class FitStep:
         self.fix_fwhm = pn.widgets.Checkbox(name="FWHM", margin=(8, 12, 0, 0))
         self.fix_mix = pn.widgets.Checkbox(name="% Lorentzian", value=True, margin=(8, 12, 0, 0))
         self.fix_area = pn.widgets.Checkbox(name="Area", margin=(8, 12, 0, 0))
+        # 2026-11-21 (third round): the LA line shape's parameters (shown for an LA component), each fitted or fixed
+        la_in = {"step": 0.05, "width": 110, "margin": (4, 4, 0, 0)}
+        self.la_alpha = pn.widgets.FloatInput(name="α (high-BE side)", start=LA_EXP_BOUNDS[0], end=LA_EXP_BOUNDS[1], css_classes=["kabal-xps-fit-la-alpha"], **la_in)
+        self.la_beta = pn.widgets.FloatInput(name="β (low-BE side)", start=LA_EXP_BOUNDS[0], end=LA_EXP_BOUNDS[1], css_classes=["kabal-xps-fit-la-beta"], **la_in)
+        self.la_m = pn.widgets.FloatInput(name="m: Gaussian FWHM (eV)", start=LA_M_BOUNDS[0], end=LA_M_BOUNDS[1], css_classes=["kabal-xps-fit-la-m"], **la_in)
+        self.fix_la_alpha = pn.widgets.Checkbox(name="fix", margin=(30, 12, 0, 0), css_classes=["kabal-xps-fit-la-fix-alpha"])
+        self.fix_la_beta = pn.widgets.Checkbox(name="fix", margin=(30, 12, 0, 0), css_classes=["kabal-xps-fit-la-fix-beta"])
+        self.fix_la_m = pn.widgets.Checkbox(name="fix", margin=(30, 12, 0, 0), css_classes=["kabal-xps-fit-la-fix-m"])
+        self.la_row = pn.Column(
+            pn.FlexBox(pn.Row(self.la_alpha, self.fix_la_alpha, margin=0), pn.Row(self.la_beta, self.fix_la_beta, margin=0),
+                       pn.Row(self.la_m, self.fix_la_m, margin=0), margin=0, styles={"flex-wrap": "wrap"}),
+            _help("la"), margin=0, sizing_mode="stretch_width", visible=False, css_classes=["kabal-xps-fit-la"],
+        )  # fmt: skip
         self.center_ref = pn.widgets.Select(name="Centre follows", options=[OWN], width=170, margin=(4, 8, 0, 0))
         self.center_offset = pn.widgets.FloatInput(name="Offset (eV)", value=0.0, step=0.1, width=100, margin=(4, 16, 0, 0))
         self.fwhm_ref = pn.widgets.Select(name="FWHM equals", options=[OWN], width=170, margin=(4, 16, 0, 0))
@@ -236,7 +252,7 @@ class FitStep:
         self.details = pn.Column(
             self.detail_title,
             pn.Row(self.state_select, self.suggest_text, self.suggest_use, margin=0), _help("state"),
-            pn.Row(self.shape, margin=0), _help("shape"),
+            pn.Row(self.shape, margin=0), _help("shape"), self.la_row,
             self.advanced,
             pn.Row(self.doublet, self.doublet_info, margin=0), _help("doublet"), self.split_row,
             pn.Row(self.remove_btn, margin=0), _help("remove"),
@@ -374,7 +390,8 @@ class FitStep:
         self.table.param.watch(self._on_selection, "selection")
         self.remove_btn.on_click(lambda _e: self.s._safe(self.remove_selected))
         for w in (self.shape, self.fix_center, self.fix_fwhm, self.fix_mix, self.fix_area, self.center_ref, self.center_offset,
-                  self.fwhm_ref, self.area_ref, self.area_ratio, self.doublet):  # fmt: skip
+                  self.fwhm_ref, self.area_ref, self.area_ratio, self.doublet, self.la_alpha, self.la_beta, self.la_m, self.fix_la_alpha,
+                  self.fix_la_beta, self.fix_la_m):  # fmt: skip
             w.param.watch(lambda _e: self.s._safe(self._on_details_edit), "value")
 
     def help_panes(self) -> list[Any]:
@@ -631,6 +648,15 @@ class FitStep:
             comp, shape=self.shape.value, fix_center=self.fix_center.value, fix_fwhm=self.fix_fwhm.value, fix_mix=self.fix_mix.value,
             fix_area=self.fix_area.value,
         )  # fmt: skip
+        if new.shape == "la" and comp.shape == "la":  # the LA values typed (a component just switched to LA keeps its start values)
+            a, b, m = (float(w.value) if w.value is not None else d for w, d in
+                       ((self.la_alpha, comp.la_alpha), (self.la_beta, comp.la_beta), (self.la_m, comp.la_m)))  # fmt: skip
+            if not (LA_EXP_BOUNDS[0] <= a <= LA_EXP_BOUNDS[1] and LA_EXP_BOUNDS[0] <= b <= LA_EXP_BOUNDS[1]):
+                raise XpsStoreError(f"LA: α and β run from {LA_EXP_BOUNDS[0]:g} to {LA_EXP_BOUNDS[1]:g} (above 0.5: integrable tails).")
+            if not LA_M_BOUNDS[0] <= m <= LA_M_BOUNDS[1]:
+                raise XpsStoreError(f"LA: m (the Gaussian FWHM) runs from {LA_M_BOUNDS[0]:g} to {LA_M_BOUNDS[1]:g} eV.")
+            new = replace(new, la_alpha=a, la_beta=b, la_m=m, fix_la_alpha=bool(self.fix_la_alpha.value),
+                          fix_la_beta=bool(self.fix_la_beta.value), fix_la_m=bool(self.fix_la_m.value))  # fmt: skip
         # links: choosing another component sets the offset / ratio from the current values (editable after)
         cref = names.get(self.center_ref.value)
         if cref != comp.center_ref:
@@ -933,6 +959,8 @@ class FitStep:
                 status.append("area linked")
             elif c.fix_area:
                 status.append("area fixed")
+            if c.shape == "la":
+                status.append(f"LA α {c.la_alpha:.2f} · β {c.la_beta:.2f} · m {c.la_m:.2f} eV")
             if c.cid in not_sig:
                 status.append("not significant")
             dbl = (
@@ -975,6 +1003,9 @@ class FitStep:
             self.state_select.value = comp.state or NO_STATE
             self._fill_suggestions(comp)
             self.shape.value = comp.shape
+            self.la_row.visible = comp.shape == "la"
+            self.la_alpha.value, self.la_beta.value, self.la_m.value = comp.la_alpha, comp.la_beta, comp.la_m
+            self.fix_la_alpha.value, self.fix_la_beta.value, self.fix_la_m.value = comp.fix_la_alpha, comp.fix_la_beta, comp.fix_la_m
             self.fix_center.value, self.fix_fwhm.value = comp.fix_center, comp.fix_fwhm
             self.fix_mix.value, self.fix_area.value = comp.fix_mix, comp.fix_area
             for w in (self.center_ref, self.fwhm_ref, self.area_ref):
