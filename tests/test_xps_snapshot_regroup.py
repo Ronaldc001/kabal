@@ -126,6 +126,31 @@ def test_regroup_merges_a_profile_and_its_surface_spectra_into_one_entry(app: Ka
     assert [e.acq_id for e in xr.ordered_entries(store, [prof, surf])] == [surf]
 
 
+def test_regroup_keeps_the_absorbed_entrys_named_analyses_renamed(app: KabalApp) -> None:  # noqa: F811
+    """2026-11-21: the merged entry's analyses are kept as “<name> (from <entry>)” with their own state; the target's active and ★
+    primary analyses do not change."""
+    store = XpsStore(app.catalog)
+    surf = _surface(store, "B21_07V_Dch_02")
+    pdata = profile_bytes(position="B21_07V_Dch_02")
+    prof = store.add_acquisition(parse_phi_bytes(pdata, "p.pro"), pdata, batch="B21", group=False).acq_id
+    store.set_calibration(surf, Calibration("c1s", reference_eV=284.8))
+    store.set_calibration(prof, Calibration("c1s", reference_eV=285.0))  # the absorbed entry's Default
+    store.duplicate_analysis(prof, name="Three doublets")
+    store.set_calibration(prof, Calibration("c1s", reference_eV=284.6))  # its second analysis (active)
+    prof_name = store.require(prof).name
+    before = (store.active_analysis(surf).analysis_id, store.primary_analysis(surf).analysis_id)
+    plan = store.regroup_plan()
+    store.regroup_entries(next(p for p in [plan] if any(s.target == surf for s in p.steps)))
+    infos = store.list_analyses(surf)
+    names = [i.name for i in infos]
+    assert names == ["Default", f"Default (from {prof_name})", f"Three doublets (from {prof_name})"], names
+    assert (store.active_analysis(surf).analysis_id, store.primary_analysis(surf).analysis_id) == before
+    assert store.require(surf).calibration.reference_eV == 284.8  # the target's own work is untouched
+    by_name = {i.name: i.analysis_id for i in infos}
+    assert store.analysis_state(surf, by_name[f"Default (from {prof_name})"])["calibration"]["reference_eV"] == 285.0
+    assert store.analysis_state(surf, by_name[f"Three doublets (from {prof_name})"])["calibration"]["reference_eV"] == 284.6
+
+
 # ---------------------------------------------------------------------------------------------------------------- Library ticks
 
 

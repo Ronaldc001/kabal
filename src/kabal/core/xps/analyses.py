@@ -169,6 +169,28 @@ def duplicate(sample: dict[str, Any], calibration: dict[str, Any] | None, source
     return add(sample, calibration, name if name else unique_name(f"{base} (copy)", reg), copy_from=source)
 
 
+def adopt(
+    sample: dict[str, Any], other: dict[str, Any], other_calibration: dict[str, Any] | None, other_name: str
+) -> tuple[dict[str, Any], list[str]]:
+    """The analyses of another sample entry merged into this one (Regroup, 2026-11-21): each is added as a new analysis named
+    “<name> (from <other_name>)” (made unique) with its full state (the other entry's active one from its working fields); this entry's
+    active and primary analyses do not change. Returns ``(sample, the names given)``."""
+    reg = registry(sample)
+    theirs = registry(other)
+    names = []
+    for item in theirs["items"]:
+        state = state_of(other, other_calibration, item["id"])
+        name = unique_name(clean_text(f"{item['name']} (from {other_name})"), reg)
+        reg["items"].append({"id": _new_id(reg), "name": name, "state": state})
+        names.append(name)
+    return {**sample, "analyses": reg}, names
+
+
+def clean_text(text: str) -> str:
+    """Whitespace collapsed, at most :data:`NAME_MAX_LEN` characters (a longer merged name is cut)."""
+    return " ".join(str(text).split())[: NAME_MAX_LEN - 3].strip()
+
+
 def rename(sample: dict[str, Any], analysis_id: str, name: str) -> dict[str, Any]:
     reg = registry(sample)
     _item(reg, analysis_id)["name"] = clean_name(name, reg, keep_id=analysis_id)

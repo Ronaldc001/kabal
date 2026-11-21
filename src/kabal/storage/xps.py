@@ -1648,7 +1648,8 @@ class XpsStore:
         """Merge the entries of ``plan`` (default: :meth:`regroup_plan`): each absorbed entry and its files become files of the target,
         which keeps its own settings and takes the values it lacked (experiment link, state, potential, composition), the absorbed
         entry's backgrounds / fits / region choices (the target's win on a clash) and its calibration when the target has none. The
-        points and files are never changed; :meth:`detach_file` undoes one merge."""
+        absorbed entry's named analyses are kept, renamed “<name> (from <entry>)” (2026-11-21; the target's active and ★ primary
+        analyses do not change). The points and files are never changed; :meth:`detach_file` undoes one merge."""
         if self.analysis is not None:
             raise XpsStoreError("Regrouping is done on the samples themselves, not on a view of one analysis.")
         plan = plan or self.regroup_plan()
@@ -1658,7 +1659,11 @@ class XpsStore:
             cal = target.calibration
             for aid in step.absorbed:
                 old = self.require_entry(aid)
+                sample, adopted = an.adopt(sample, old.sample_settings, _cal_dict(old.calibration_json), old.name)
+                logger.info("XPS regroup: analyses of %s kept in %s as %s", aid, step.target, ", ".join(adopted))
                 for k, v in old.sample_settings.items():
+                    if k == "analyses":
+                        continue  # adopted above, renamed
                     if isinstance(v, dict) and isinstance(sample.get(k), dict):
                         sample[k] = {**v, **sample[k]}
                     elif k not in sample:
