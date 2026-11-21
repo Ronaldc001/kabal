@@ -82,7 +82,7 @@ def test_the_xrd_semiquant_legend_is_editable_and_stored_in_the_compare_look(cle
     pane = card.plot_box.objects[0]
     assert isinstance(pane, StyledPlotly) and (pane.style_group, pane.style_kind) == ("compare", STYLE_KIND)
     pane.legend_edit = True
-    assert pane.config["edits"] == {"legendPosition": True, "legendText": True}
+    assert pane.config["edits"] == {"legendPosition": True, "legendText": True, "axisTitleText": True}
     i = next(k for k, t in enumerate(pane.object.data) if (t.meta or {}).get("kabal_semiquant") == "v")
     pane.restyle_data = [{"name": ["V₂S₃ (host)"]}, [i]]
     assert "V₂S₃ (host)" in app_style.view_look("compare", STYLE_KIND).legends.values()

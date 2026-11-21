@@ -64,7 +64,7 @@ def view_pane():
 def test_dragging_the_legend_and_editing_a_name_on_the_plot_store_the_look(view_pane: StyledPlotly) -> None:
     assert not view_pane.config.get("edits")  # normal mode: the legend is not draggable, a click toggles a curve
     view_pane.legend_edit = True  # "✎ Edit legend"
-    assert view_pane.config["edits"] == {"legendPosition": True, "legendText": True}
+    assert view_pane.config["edits"] == {"legendPosition": True, "legendText": True, "axisTitleText": True}  # 2026-11-21: axis titles too
     view_pane.relayout_data = {"legend.x": 0.25, "legend.y": 0.6}
     lay = app_style.view_look("compare", "capacity_ce").legend_layout
     assert (lay["x"], lay["y"], lay["xanchor"], lay["yanchor"]) == (0.25, 0.6, "left", "top")  # the anchors of the figure as built

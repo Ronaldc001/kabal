@@ -17,6 +17,8 @@ three views show the same state:
   the session and travels with the plot into a dashboard panel (its PlotSpec); on the Dashboard it is stored in the panel's PlotSpec at once.
 * **Axis ticks…**: per plot and per axis (X, Y) the tick step (Auto / Every n), where the ticks start, minor ticks (as the template / on / off)
   and the number format (``ui/tick_controls.py``, ``core/ticks.py``); kept like the line styles and saved in the plot's PlotSpec.
+* **Titles & labels…** (2026-11-21, ``ui/plot_text_controls.py``): per plot, Show plot title (off by default), X / Y title, and for a
+  sample axis the label selector and one editable label per sample; kept like the ticks and saved in the plot's PlotSpec (``plot_text``).
 * **Edit templates…** (the template editor as a large overlay over the view; ✕ / Esc return), **Save as new template** (the working
   changes become a project template and the default), **Discard changes**.
 """
@@ -39,6 +41,7 @@ from kabal.ui import app_style
 from kabal.ui import series_table as st
 from kabal.ui.app_style import PlotLook, StyledPlotly
 from kabal.ui.drawer import DRAWER_TAG, Drawer
+from kabal.ui.plot_text_controls import PlotTextControls
 from kabal.ui.style_controller import StyleController
 from kabal.ui.tick_controls import TickControls
 
@@ -194,6 +197,12 @@ class StylePanel:
             name="Axis ticks…", sizing_mode="stretch_width", margin=(4, 0, 4, 0), css_classes=["kabal-style-ticks-btn"]
         )
         self.ticks_btn.on_click(lambda _e: self._toggle_ticks())
+        # 2026-11-21: plot title (off by default), axis titles and sample-axis labels per plot (ui/plot_text_controls.py)
+        self.texts = PlotTextControls(self._read_text, self._write_text, self._plot_figure)
+        self.texts_btn = pn.widgets.Button(
+            name="Titles & labels…", sizing_mode="stretch_width", margin=(4, 0, 4, 0), css_classes=["kabal-style-text-btn"]
+        )
+        self.texts_btn.on_click(lambda _e: self._toggle_texts())
 
         self.edit_btn = pn.widgets.Button(
             name="Edit templates…", sizing_mode="stretch_width", margin=(4, 0, 4, 0), css_classes=["kabal-style-edit-templates"]
@@ -214,6 +223,7 @@ class StylePanel:
             self.consistent,
             pn.Column(self.curves_btn, self.curves_section, margin=0, sizing_mode="stretch_width", stylesheets=[SECTION_CSS]),
             pn.Column(self.ticks_btn, self.ticks.box, margin=0, sizing_mode="stretch_width", stylesheets=[SECTION_CSS]),
+            pn.Column(self.texts_btn, self.texts.box, margin=0, sizing_mode="stretch_width", stylesheets=[SECTION_CSS]),
             pn.Column(self.edit_btn, self.save_name, self.save_btn, self.discard_btn, margin=0, sizing_mode="stretch_width", stylesheets=[SECTION_CSS]),
             self.status,
             margin=0, sizing_mode="stretch_width", css_classes=["kabal-style-panel"],
@@ -318,6 +328,8 @@ class StylePanel:
             self._build_curve_rows()
         if self.ticks.box.visible:
             self.ticks.sync()
+        if self.texts.box.visible:
+            self.texts.sync()
 
     def _say(self, text: str, kind: str = "info") -> None:
         colour = {"info": "#475569", "ok": "#166534", "error": "#b91c1c"}.get(kind, "#475569")
@@ -414,6 +426,7 @@ class StylePanel:
             self._syncing = False
         self._build_curve_rows()
         self.ticks.set_plots(options)
+        self.texts.set_plots(options)
 
     def _entry(self) -> PlotEntry | None:
         return next((p for p in self._plots if p.key == self.plot_select.value), None)
@@ -620,6 +633,27 @@ class StylePanel:
         entry = self._plot_entry(key)
         if entry is not None:
             self._guard(lambda: self._store_look(entry, entry.pane.look().replace(ticks=ticks)))
+
+    def _read_text(self, key: str) -> dict[str, Any]:
+        entry = self._plot_entry(key)
+        return dict(entry.pane.look().text) if entry is not None else {}
+
+    def _write_text(self, key: str, text: dict[str, Any]) -> None:
+        """The titles and labels of one plot (the Titles & labels section); a failure is shown in the panel, never silent."""
+        entry = self._plot_entry(key)
+        if entry is not None:
+            self._guard(lambda: self._store_look(entry, entry.pane.look().replace(text=text)))
+
+    def _plot_figure(self, key: str) -> go.Figure | None:
+        entry = self._plot_entry(key)
+        return self._figure(entry) if entry is not None and entry.pane.object is not None else None
+
+    def _toggle_texts(self) -> None:
+        self.texts.box.visible = not self.texts.box.visible
+        self.texts_btn.name = ("▾ " if self.texts.box.visible else "") + "Titles & labels…"
+        if self.texts.box.visible:
+            self.refresh_plots()
+            self.texts.sync()
 
     def _toggle_ticks(self) -> None:
         self.ticks.box.visible = not self.ticks.box.visible

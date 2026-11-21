@@ -21,6 +21,7 @@ from typing import Any
 
 import panel as pn
 
+from kabal.core.plot_text import LABEL_MODES
 from kabal.core.plotspec import PlotSpec
 from kabal.core.xrd.heatmap import LABELS as NORM_LABELS
 from kabal.core.xrd.path import LABEL_TEXT_LABELS, PATH_DIRECTION_LABELS, SCAN_ORDER_LABELS, Y_LABEL_LABELS
@@ -704,10 +705,16 @@ class XrdCompare:
             scans = [svc.store.require_scan(s) for s in seq.ids]
             pots, pot_label = xr.scaled_potentials([svc.potential(s) for s in scans])
             labels = seq.pot_labels or [s.name for s in scans]
+            modes = {m: seq.texts(m) for m in LABEL_MODES}  # 2026-11-21: every sample-label mode (Style ▸ Titles & labels)
+            amber = list(seq.state_amber) or [False] * len(scans)
         except Exception:  # never break the comparison for the card; logged and said
             logger.exception("Could not order the scans for the semi-quantification")
             seq, scans, pots, pot_label, labels = None, [svc.store.require_scan(s) for s in ids], [None] * len(ids), "Potential (V)", ids
-        columns = [SqColumn(s.scan_id, labels[k], pots[k], out.semiquant.get(s.scan_id)) for k, s in enumerate(scans)]
+            modes, amber = {}, [False] * len(ids)
+        columns = [
+            SqColumn(s.scan_id, labels[k], pots[k], out.semiquant.get(s.scan_id), {m: t[k] for m, t in modes.items()} or None, amber[k])
+            for k, s in enumerate(scans)
+        ]
         std = self.identify.standard.value or None
         std_name = next((k for k, v in dict(self.identify.standard.options).items() if v == std), None) if std else None
         self.sq.show(columns, out.phase_styles, std, std_name, self._not_loaded_warnings(svc), potential_title=pot_label)

@@ -265,6 +265,11 @@ class ExportDialog:
 
     # ------------------------------------------------------------------------------------------------------ open
 
+    @property
+    def file_stem(self) -> str:
+        """The downloaded files' name without extension: the plot's description, else its title in the app."""
+        return getattr(self, "_stem", "") or safe_filename(self._title)
+
     def open_for(self, request: ExportRequest) -> pn.Column:
         """Prepare the dialog for the plot of ``request`` and return its content."""
         self._request = request
@@ -279,6 +284,11 @@ class ExportDialog:
             except Exception as exc:  # noqa: BLE001  (the spec is only the recipe: an export works without it; logged)
                 logger.info("Export: no recipe spec for this plot (%s)", exc)
         self._title = request.title or (pane.style_label if pane is not None else "") or "plot"
+        # 2026-11-21: plots carry no title; their description (the title as built) names the files: S2p_chemical-states_vs-reaction-path.png
+        from kabal.core.plot_text import file_stem
+        from kabal.ui.app_style import figure_description
+
+        self._stem = file_stem(figure_description(self._fig) if self._fig is not None else "", safe_filename(self._title))
         self._templates = self._choices()
         active = self._active()
         labels = list(self._templates)
@@ -444,7 +454,7 @@ class ExportDialog:
             f"<div style='font-size:12px;color:#5b5e64'>{tpl.figure.width_cm:.2f} × {tpl.figure.width_cm / ft.aspect_ratio(tpl.figure.aspect):.2f} cm "
             f"({tpl.figure.aspect}) · PNG / TIFF {px} × {h_px} px at {tpl.export.dpi} dpi</div>"
         )
-        stem = safe_filename(self._title)
+        stem = self.file_stem
         for fmt, w in self.downloads.items():
             w.filename = f"{stem}.{fmt}"
         self.csv_btn.filename = f"{stem}_data.csv"
@@ -512,7 +522,7 @@ class ExportDialog:
         pixels = f"{target} × {int(h * target / w)} px" if fmt == "png" else f"{tpl.figure.width_cm:.2f} cm wide"
         return {
             "figure": json.loads(out.to_json()), "format": fmt, "width": w, "height": h, "scale": scale,
-            "filename": f"{safe_filename(self._title)}.{fmt}", "pixels": pixels,
+            "filename": f"{self.file_stem}.{fmt}", "pixels": pixels,
         }
 
     def answer_browser_export(self, request: str) -> None:

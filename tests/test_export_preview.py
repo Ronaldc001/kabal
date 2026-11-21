@@ -10,7 +10,7 @@ import plotly.graph_objects as go
 from kabal.core import figure_template as ft
 from kabal.ui import app_style
 from kabal.ui import plot_export as pe
-from kabal.ui.app_style import AppStyle, StyledPlotly
+from kabal.ui.app_style import AppStyle, PlotLook, StyledPlotly
 from kabal.ui.export_dialog import ExportDialog, ExportRequest
 from kabal.ui.figure_style import figure_size_px
 
@@ -35,7 +35,9 @@ def test_every_text_is_at_its_size_in_points_whatever_the_preset() -> None:
         assert out.layout.xaxis.title.font.size == px(s.axis_title)
         assert out.layout.legend.font.size == px(s.legend)
         assert out.layout.annotations[0].font.size == px(s.annotation)
-        assert out.layout.title.font.size == px(s.title)
+        assert not out.layout.title.text  # 2026-11-21: no plot title in an export unless "Show plot title"
+        shown = pe.export_figure(_fig(), pe.ExportSettings(tpl, size), look=PlotLook.of(text={"show_title": True}))
+        assert shown.layout.title.text == "Title" and shown.layout.title.font.size == px(s.title)
         hm = next(t for t in out.data if t.type == "heatmap")
         assert hm.colorbar.tickfont.size == px(s.tick) and hm.colorbar.title.font.size == px(s.axis_title)
 

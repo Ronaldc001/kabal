@@ -149,8 +149,8 @@ def apply_template(fig: go.Figure, template: FigureTemplate, scale: float = 1.0)
     _style_legend(fig, template, px)
     _style_traces(fig, template, px)
     fig.update_annotations(font={"family": template.font_stack, "size": px(template.sizes.annotation), "color": "#000000"})
-    if fig.layout.title.text:
-        fig.update_layout(title_font={"family": template.font_stack, "size": px(template.sizes.title), "color": "#000000"})
+    if fig.layout.title.text:  # 2026-11-21: no plot titles (they overlapped the plot in exports)
+        fig.layout.title.text = None
     return fig
 
 

@@ -45,6 +45,7 @@ from kabal.core.plot_look import (
     clean_line_styles,
     clean_ranges,
 )
+from kabal.core.plot_text import clean_plot_text
 from kabal.core.reference_electrode import SCALES
 from kabal.core.ticks import clean_ticks
 
@@ -583,10 +584,10 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
 _ENVELOPE_KEYS = (
     "spec_version", "kind", "title", "experiments", "cycles", "direction", "units", "spectra", "analysis", "display",
     "style_id", "provenance", "potential_scale", "curve_colors", "curve_gradient", "axis_ranges", "curve_styles", "legend_names",
-    "axis_ticks", "legend_layout",
+    "axis_ticks", "legend_layout", "plot_text",
 )  # fmt: skip
 #: what only changes how a plot looks (not what it plots): left out of :func:`recipe_key`
-LOOK_KEYS = ("curve_colors", "curve_gradient", "axis_ranges", "curve_styles", "legend_names", "axis_ticks", "legend_layout")
+LOOK_KEYS = ("curve_colors", "curve_gradient", "axis_ranges", "curve_styles", "legend_names", "axis_ticks", "legend_layout", "plot_text")
 
 
 # ----------------------------------------------------------------------------------------------------------- dataclasses
@@ -666,6 +667,9 @@ class PlotSpec:
     #: the legend box ``{"x", "y", "xanchor", "yanchor", "orientation", "hidden"}`` (``core.plot_look.clean_legend_layout``): dragged
     #: position, vertical / horizontal, entries hidden from the legend (the curves stay); part of the look (2026-11-19)
     legend_layout: dict[str, Any] = field(default_factory=dict)
+    #: the plot's texts (2026-11-21): ``show_title`` (plots have no title unless set), ``axis_titles``, the sample-axis ``label_mode`` and
+    #: ``sample_labels`` (``core.plot_text.clean_plot_text``); part of the look
+    plot_text: dict[str, Any] = field(default_factory=dict)
     #: the scale the potential axes are drawn on (``reference`` = each experiment's own, ``li`` = all against Li+/Li); spec v2
     potential_scale: str = "reference"
     provenance: dict[str, Any] = field(default_factory=dict)
@@ -879,6 +883,8 @@ def to_dict(spec: PlotSpec, *, include_title: bool = False) -> dict[str, Any]:
         d["axis_ticks"] = {k: dict(sorted(v.items())) for k, v in sorted(spec.axis_ticks.items())}
     if spec.legend_layout:
         d["legend_layout"] = dict(sorted(spec.legend_layout.items()))
+    if spec.plot_text:
+        d["plot_text"] = copy.deepcopy(dict(sorted(spec.plot_text.items())))
     if include_title:
         d["title"] = spec.title
     for key, value in spec.extra.items():
@@ -1063,6 +1069,11 @@ def parse(text_or_dict: str | dict[str, Any] | None) -> ParseResult:
         not isinstance(raw.get("legend_layout"), dict) or set(raw["legend_layout"]) - set(legend_layout)
     ):
         issues.append(Issue("warning", "invalid_value", "legend_layout", "some legend layout settings were not valid (ignored)"))
+    plot_text = clean_plot_text(raw.get("plot_text"))
+    if raw.get("plot_text") not in (None, {}) and (
+        not isinstance(raw.get("plot_text"), dict) or set(raw["plot_text"]) - {"show_title", "axis_titles", "label_mode", "sample_labels"}
+    ):
+        issues.append(Issue("warning", "invalid_value", "plot_text", "some plot texts were not valid (ignored)"))
     provenance = raw.get("provenance")
     if provenance is None:
         provenance = {}
@@ -1093,6 +1104,7 @@ def parse(text_or_dict: str | dict[str, Any] | None) -> ParseResult:
         legend_names=legend_names,
         axis_ticks=axis_ticks,
         legend_layout=legend_layout,
+        plot_text=plot_text,
         potential_scale=potential_scale,
         provenance=copy.deepcopy(provenance),
         extra=extra,

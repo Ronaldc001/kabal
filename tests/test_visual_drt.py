@@ -558,8 +558,8 @@ def test_visual_drt_tab_peaks_top_axis_and_criterion(page: Page, drt_server: str
     for hidden in ("Cycles", "Direction", "Units", "EIS Options"):
         _not_see(side, hidden)
     crit = side.locator(".js-plotly-plot").first
-    crit_title = crit.evaluate("gd => gd.layout.title.text")
-    assert "λ =" in crit_title or "NOT FOUND" in crit_title, crit_title
+    crit_title = crit.evaluate("gd => gd.layout.title && gd.layout.title.text")
+    assert not crit_title, crit_title  # 2026-11-21: no plot titles; the λ in use is the legend entry and the side panel's row
     assert "λ in use" in crit.evaluate("gd => gd.data.map(t => t.name)")
     cbox = crit.bounding_box()
     assert cbox is not None

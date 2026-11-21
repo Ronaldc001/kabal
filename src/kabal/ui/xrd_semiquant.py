@@ -21,6 +21,7 @@ from typing import Any
 import panel as pn
 import plotly.graph_objects as go
 
+from kabal.core import plot_text as ptx
 from kabal.core.typeset import typeset
 from kabal.core.xrd.semiquant import LABEL, ScanSignals
 from kabal.ui.app_style import StyledPlotly
@@ -47,6 +48,9 @@ class SqColumn:
     label: str
     potential: float | None
     signals: ScanSignals | None
+    #: 2026-11-21: the scan's label in every sample-label mode (``core.plot_text.LABEL_MODES``) and whether its state is missing (amber)
+    labels: dict[str, str] | None = None
+    amber: bool = False
 
 
 def series_values(
@@ -115,7 +119,7 @@ def build_semiquant_figure(
     notes: list[str] = []
     fig = go.Figure()
     phases, values = series_values(columns, mode, standard)
-    unit = "Phase signal share (%)" if mode == "share" else f"Area ÷ area of {standard_name or 'the internal standard'}"
+    unit = ("Phase signal share (%), not wt%" if mode == "share" else f"Area ÷ area of {standard_name or 'the internal standard'}, not wt%")  # the caveat reaches every export
     xs: list[Any]
     keep = list(range(len(columns)))
     if x_mode == "potential":
@@ -127,7 +131,7 @@ def build_semiquant_figure(
     elif x_mode == "path":
         xs = list(range(len(keep)))
     else:
-        xs = [columns[i].label for i in keep]
+        xs = [columns[i].scan_id for i in keep]  # the ticks say the label (2026-11-21: the sample-label mode / typed labels relabel them)
     for key, name in phases:
         color = styles.get(key, ("#475569", "circle"))[0]
         vals = [values[key][i] for i in keep]
@@ -169,9 +173,12 @@ def build_semiquant_figure(
     if not phases:
         notes.append("No phase other than the internal standard reaches the score threshold in the scans shown." if mode == "standard"
                      else "No phase reaches the score threshold in the scans shown (or none was identified).")  # fmt: skip
+    what = "phase signal share" if mode == "share" else "relative to internal standard"
+    by = {"bars": "by scan", "path": "vs reaction path", "potential": "vs potential"}.get(x_mode, "")
     layout: dict[str, Any] = {
         "height": PLOT_HEIGHT, "margin": {"l": 70, "r": 20, "t": 46, "b": 60}, "template": "simple_white",
-        "title": {"text": "Semi-quantitative: trends only; not wt%", "font": {"size": 13, "color": "#92400e"}, "x": 0.0, "xanchor": "left"},
+        # the description (no title is drawn unless "Show plot title"; it names the exported file): XRD_phase-signal-share_by-scan
+        "title": {"text": f"XRD {what} {by}", "font": {"size": 13, "color": "#92400e"}, "x": 0.0, "xanchor": "left"},
         "yaxis": {"title": {"text": unit}, "rangemode": "tozero"}, "legend": {"orientation": "h", "y": -0.25},
         "barmode": "stack" if mode == "share" else "group",
     }  # fmt: skip
@@ -182,7 +189,14 @@ def build_semiquant_figure(
     elif x_mode == "potential":
         layout["xaxis"] = {"title": {"text": potential_title}}
     else:
-        layout["xaxis"] = {"title": {"text": "Scan (reaction path order)"}, "type": "category"}
+        layout["xaxis"] = {"title": {"text": "Scan (reaction path order)"}, "type": "category", "tickmode": "array", "tickvals": xs,
+                           "ticktext": [columns[i].label for i in keep]}  # fmt: skip
+    if x_mode != "potential":  # a sample axis: its labels can be chosen and typed (Style ▸ Titles & labels)
+        layout["meta"] = ptx.sample_axis_meta("x", [
+            {"key": columns[i].scan_id, "tick": x, "labels": columns[i].labels or dict.fromkeys(ptx.LABEL_MODES, columns[i].label),
+             "amber": columns[i].amber}
+            for i, x in zip(keep, xs, strict=True)
+        ])  # fmt: skip
     fig.update_layout(**layout)
     return fig, notes
 

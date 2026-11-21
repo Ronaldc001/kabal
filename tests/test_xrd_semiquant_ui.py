@@ -40,7 +40,7 @@ def test_phase_signal_share_under_the_plot(app: KabalApp) -> None:  # noqa: F811
     # the only phase: all of the matched signal where it takes part (scan3's Si line is 0.26° off, beyond ±0.15°: Si is below the
     # threshold there, so that scan has no share)
     assert fig.layout.barmode == "stack" and list(traces[0].y) == [100.0, 100.0, None]
-    assert "not wt%" in fig.layout.title.text
+    assert "not wt%" in fig.layout.yaxis.title.text  # 2026-11-21: plots have no title; the caveat is on the axis (and in every export)
     assert "kabal-xrd-sq-table" in x.sq.table.object and "100 ± 0 %" in x.sq.table.object  # one phase: exactly all, σ 0
     # against the reaction path: one point per scan with the path labels as ticks, ±1σ error bars
     x.sq.x.value = "path"

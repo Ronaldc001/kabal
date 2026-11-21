@@ -155,7 +155,7 @@ def test_visual_semiquant_share_on_the_users_series(page: Page, real_server: str
     lines.append(f"share, stacked bars: {json.dumps(share, ensure_ascii=False)}")
     table = page.locator(".kabal-xrd-sq-table").first.inner_text()
     lines.append("share table: " + table.replace("\n", " | "))
-    assert share["barmode"] == "stack" and "not wt%" in share["title"], share
+    assert share["barmode"] == "stack" and "not wt%" in share["y_title"] and not share["title"], share
     label = page.get_by_text("Semi-quantitative: trends only; not wt% (structure factors", exact=False).first
     assert label.is_visible()
     sq_card = page.locator(".kabal-xrd-cmp-sq").first

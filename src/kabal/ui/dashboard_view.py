@@ -829,7 +829,7 @@ class DashboardView:
         parsed = record.load_spec()
         if parsed.spec is None:
             raise DashboardError("The recipe of this panel cannot be read, so its look cannot be saved.")
-        look = PlotLook.of(look.colors, look.gradient, look.ranges, look.styles, look.legends, look.ticks, look.legend_layout)
+        look = PlotLook.of(look.colors, look.gradient, look.ranges, look.styles, look.legends, look.ticks, look.legend_layout, look.text)
         spec = dataclasses.replace(parsed.spec, **look.spec_fields())
         updated = store.update_panel(panel_id, spec=spec)
         card = self.cards.get(panel_id)
