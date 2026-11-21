@@ -112,14 +112,34 @@ def line_groups(regions: list[SampleRegion]) -> dict[str, list[SampleRegion]]:
     return out
 
 
+def default_copy(copies: list[SampleRegion]) -> SampleRegion:
+    """The copy of a line used when the user chose none (2026-11-22): the lowest pass energy (the best resolution), then file order. A
+    copy without a pass energy comes after those that have one."""
+    return min(copies, key=lambda c: (c.pass_energy_eV is None, c.pass_energy_eV or 0.0, c.file_order, c.region_index))
+
+
 def chosen_regions(regions: list[SampleRegion], choice: dict[str, str] | None = None) -> dict[str, SampleRegion]:
-    """``{line: the copy in use}``: the user's choice (``{line: region key}``) when it still exists, else the first copy."""
+    """``{line: the copy in use}``: the user's choice (``{line: region key}``, stored with the named analysis) when it still exists,
+    else :func:`default_copy` (the lowest pass energy)."""
     choice = choice or {}
     out = {}
     for line, copies in line_groups(regions).items():
         picked = next((c for c in copies if c.key == choice.get(line)), None)
-        out[line] = picked or copies[0]
+        out[line] = picked or default_copy(copies)
     return out
+
+
+def same_pe(a: float | None, b: float | None) -> bool:
+    """Two pass energies are the same (to 1 meV; ``None`` matches only ``None``)."""
+    return (a is None and b is None) or (a is not None and b is not None and abs(float(a) - float(b)) < 1e-3)
+
+
+def copy_at_pe(copies: list[SampleRegion], pe: float | None, in_use: SampleRegion | None = None) -> SampleRegion | None:
+    """The copy of a line measured at pass energy ``pe``: the one in use when it has that PE, else the first in file order; None
+    when the line was not measured at that PE."""
+    if in_use is not None and same_pe(in_use.pass_energy_eV, pe):
+        return in_use
+    return next((c for c in sorted(copies, key=lambda c: (c.file_order, c.region_index)) if same_pe(c.pass_energy_eV, pe)), None)
 
 
 def region_chips(lines: list[tuple[str, int | None]]) -> list[str]:
@@ -158,6 +178,8 @@ __all__ = [
     "SCOPE_SURFACE",
     "SampleRegion",
     "chosen_regions",
+    "copy_at_pe",
+    "default_copy",
     "file_number",
     "group_key",
     "joint_window_suggested",
@@ -165,5 +187,6 @@ __all__ = [
     "order_regions",
     "region_chips",
     "region_key",
+    "same_pe",
     "split_region_key",
 ]

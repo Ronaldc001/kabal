@@ -80,11 +80,13 @@ from kabal.core.xps.samples import (
     SCOPE_SURFACE,
     SampleRegion,
     chosen_regions,
+    copy_at_pe,
     file_number,
     group_key,
     line_groups,
     order_regions,
     region_key,
+    same_pe,
     split_region_key,
 )
 from kabal.core.xps.state_seed import SEED_WINDOW_EV, centre_warnings, library_rows, seed_model, transfer_model
@@ -1142,21 +1144,37 @@ class XpsStore:
 
     def plan_fit_transfer(self, source_id: str, key: str, target_ids: list[str]) -> list[dict[str, Any]]:
         """What "Apply this fit model to ticked samples" would do (2026-11-21, third round): per target ``{"entry_id", "name", "key",
-        "ok", "reason", "replaces"}`` (``replaces`` = the target region already holds components). The source itself is left out."""
+        "ok", "reason", "replaces", "pe"}`` (``replaces`` = the target region already holds components). The source itself is left out.
+
+        Pass energies are never mixed (2026-11-22): each target gets the copy of the line at the SOURCE's pass energy (the copy in use
+        when it has it, else another copy at that PE); a target without the line at that PE is skipped and says so."""
         line = self.region_line(source_id, key)
         if not self.fit_model(source_id, key).components:
             raise XpsStoreError(f"{self.require_entry(source_id).name} has no {line} components to apply: fit it first.")
+        src_pe = next((r.pass_energy_eV for r in self.sample_regions(source_id) if r.key == key), None)
         out = []
         for tid in target_ids:
             if tid == source_id:
                 continue
-            row: dict[str, Any] = {"entry_id": tid, "name": tid, "key": None, "ok": False, "reason": "", "replaces": False}
+            row: dict[str, Any] = {"entry_id": tid, "name": tid, "key": None, "ok": False, "reason": "", "replaces": False, "pe": None}
             try:
                 row["name"] = self.require_entry(tid).name
                 region = self._same_region(tid, line)
+                if region is not None and not same_pe(region.pass_energy_eV, src_pe):
+                    copies = [r for r in self.sample_regions(tid, self.main_scope(tid)) if r.line.split(" (")[0] == line.split(" (")[0]]
+                    at_pe = copy_at_pe(copies, src_pe)
+                    if at_pe is None:
+                        pes = " / ".join(sorted({f"{r.pass_energy_eV:g}" for r in copies if r.pass_energy_eV is not None}))
+                        src_txt = "?" if src_pe is None else f"{src_pe:g}"
+                        row["reason"] = (f"no {line} at PE {src_txt} eV (only {pes} eV; the model comes from PE {src_txt} eV and pass "
+                                         "energies are not mixed)")  # fmt: skip
+                        out.append(row)
+                        continue
+                    region = at_pe
                 if region is None:
                     row["reason"] = f"no {line} region"
                 else:
+                    row["pe"] = region.pass_energy_eV
                     row["key"] = region.key
                     bg = self.background_result(tid, region.key)
                     if not bg.ok:
@@ -1397,12 +1415,19 @@ class XpsStore:
             return [], (f"no component named {reference}" if isinstance(reference, str) else "the reference line has no positive area")
         return ratios, (f"outdated: {why}" if why else None)
 
-    def line_area(self, entry_id: str, line: str) -> tuple[float | None, str | None]:
+    def line_area(self, entry_id: str, line: str, pe: float | None = None) -> tuple[float | None, str | None]:
         """The area (data − background over the background range) of a sample's ``line`` (the copy in use), as in Quantify, and why
-        there is none (no such region, no background)."""
+        there is none (no such region, no background). With ``pe`` (2026-11-22) the copy at that pass energy, else none: areas
+        measured at different pass energies are never compared."""
         entry = self.require_entry(entry_id)
-        regions = chosen_regions(self.sample_regions(entry_id, self.main_scope(entry_id)), entry.region_choice)
+        regs = self.sample_regions(entry_id, self.main_scope(entry_id))
+        regions = chosen_regions(regs, entry.region_choice)
         region = regions.get(line) or next((r for k, r in regions.items() if k.split(" (")[0] == line), None)
+        if region is not None and pe is not None and not same_pe(region.pass_energy_eV, pe):
+            copies = [r for r in regs if r.line.split(" (")[0] == line.split(" (")[0]]
+            region = copy_at_pe(copies, pe)
+            if region is None:
+                return None, f"no {line} at PE {pe:g} eV (areas at different pass energies are not compared)"
         if region is None or region.is_survey:
             return None, f"no {line} region"
         try:

@@ -28,7 +28,7 @@ from typing import Any
 #: the keys of ``meta["sample"]`` that belong to an analysis (everything else in ``meta["sample"]`` is the sample's)
 ANALYSIS_KEYS = (
     "backgrounds", "fits", "quant_excluded", "calibration_previous", "calibration_skipped", "template_cycle", "profile_calibration",
-    "profile_fits",
+    "profile_fits", "region_choice",  # 2026-11-22: the copy of each line in use belongs to the analysis
 )  # fmt: skip
 DEFAULT_NAME = "Default"
 FIRST_ID = "A1"

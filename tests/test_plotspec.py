@@ -458,6 +458,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "samples": ["XPS-0001", "XPS-0002"], "line": "S 2p", "show": "data", "normalise": "max",
             "align": {"mode": "peak", "window": [160.0, 163.0], "target": "first", "target_eV": None},
             "snapshot": {"XPS-0001": {"key": "XPS-0001:2", "shift": 2.8}, "XPS-0002": {"key": "XPS-0002:2", "shift": 2.6}},
+            "pass_energy": 27.0,  # 2026-11-22: the pass energy shown (None in plots saved before: each copy in use)
             "xps_analysis": "",  # 2026-11-21: "" = the ★ primary analysis of each sample
         },
         "display": {"show_grid": False},
@@ -471,7 +472,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "samples": ["XPS-0001"], "line": "C 1s", "show": "subtracted", "normalise": "area",
             "align": {"mode": "off", "window": None, "target": "typed", "target_eV": 284.8},
             "snapshot": {"XPS-0001": {"key": "XPS-0001:1", "shift": 0.0, "be": [284.0, 285.0], "y": [10.0, 12.5]}},
-            "xps_analysis": "Three doublets",  # a named analysis of each sample (its primary where a sample has none of that name)
+            "pass_energy": None, "xps_analysis": "Three doublets",  # a named analysis of each sample (its primary where a sample has none of that name)
         },
         "display": {"offset": 0.5, "show_grid": True},
     },
@@ -483,7 +484,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
         "analysis": {
             "samples": ["XPS-0001"], "line": "S 2p", "x_mode": "potential",
             "snapshot": {"XPS-0001": {"key": "XPS-0001:2", "shares": [["Li2S", 0.6, 0.02], ["PS4^3-", 0.4, 0.02]], "why": ""}},
-            "xps_analysis": "", "x_order": "path", "reverse": False, "path_direction": "charge_first", "y_mode": "relative",
+            "pass_energy": 27.0, "xps_analysis": "", "x_order": "path", "reverse": False, "path_direction": "charge_first", "y_mode": "relative",
             "y_ref": "state:Li2S",
         },
         "display": {"chart": "bars", "show_grid": False},

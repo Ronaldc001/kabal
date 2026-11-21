@@ -853,7 +853,7 @@ class XpsSection:
             where = "files" if len({c.acq_id for c in copies}) > 1 else "regions of one file"
             self.source_note.object = (
                 f"<span style='font-size:12px; color:{MUTED}; white-space:nowrap;'>in {len(copies)} {where} · "
-                f"<b>Quantify uses the copy chosen</b></span>"
+                f"<b>Quantify uses the copy chosen</b> (by default the lowest pass energy)</span>"
             )
         else:
             self.source_text.object = (

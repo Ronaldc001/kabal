@@ -87,6 +87,9 @@ class XpsCompare:
         self.samples = pn.widgets.MultiChoice(name="XPS samples", options={}, value=[], visible=False, css_classes=["kabal-xps-cmp-samples"], **w)
         self.samples_note = pn.pane.HTML("", margin=(2, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-cmp-ticked"])
         self.line = pn.widgets.Select(name="Region", options=[], css_classes=["kabal-xps-cmp-line"], **w)
+        #: 2026-11-22: only spectra at one pass energy are drawn (each sample's copy at that PE, whatever the sample view uses)
+        self.pe = pn.widgets.Select(name="Pass energy", options={}, css_classes=["kabal-xps-cmp-pe"], **w)
+        self.pe_banner = pn.pane.HTML("", margin=(6, 0, 0, 0), sizing_mode="stretch_width", visible=False, css_classes=["kabal-xps-cmp-pe-banner"])
         #: named analyses (2026-11-21): the ★ primary analysis of each sample, or the analysis of one name in every sample
         self.analysis_sel = pn.widgets.Select(name="Analysis", options={PRIMARY_LABEL: ""}, value="", css_classes=["kabal-xps-cmp-analysis"],
                                               description="Which analysis of each sample is drawn (and calibrated by Calibrate all)", **w)  # fmt: skip
@@ -155,6 +158,7 @@ class XpsCompare:
         self.transfer.panel.insert(2, self.fit_src)
         self.fit_src.param.watch(lambda _e: self.transfer.clear(), "value")
         self.line.param.watch(lambda _e: self.transfer.clear(), "value")
+        self.pe.param.watch(lambda _e: self.transfer.clear(), "value")
         # ---- "Chemical states" (2026-11-21): the x order of the samples, the y quantity, the sample labels
         self.x_order = pn.widgets.Select(name="X order", options=list(X_ORDERS), value="Reaction path", css_classes=["kabal-xps-cmp-x-order"], **w)
         self.reverse = pn.widgets.Checkbox(name="Reverse axis", value=False, margin=(4, 0, 0, 0), css_classes=["kabal-xps-cmp-reverse"])
@@ -188,11 +192,12 @@ class XpsCompare:
             pn.pane.HTML(HEAD.format("XPS samples and region"), margin=0),
             pn.pane.HTML(HELP.format("Tick XPS samples in the Library; each keeps its own calibration, background and fit. "
                                      "Dashed curves are sputtered depth profiles."), margin=(2, 0, 0, 0)),
-            self.samples_note, self.samples, self.line, self.analysis_sel, self._spectra_part, self.shares_part, self.cal_box,
+            self.samples_note, self.samples, pn.Row(self.line, self.pe, margin=0, sizing_mode="stretch_width"), self.pe_banner,
+            self.analysis_sel, self._spectra_part, self.shares_part, self.cal_box,
             self.transfer.panel, self.grid, self.notes,
             margin=(8, 0, 0, 0), sizing_mode="stretch_width", visible=False, css_classes=["kabal-xps-compare-box"],
         )  # fmt: skip
-        for wd in (self.samples, self.line, self.analysis_sel, self.show, self.norm, self.offset, self.align_on, self.align_lo, self.align_hi,
+        for wd in (self.samples, self.line, self.pe, self.analysis_sel, self.show, self.norm, self.offset, self.align_on, self.align_lo, self.align_hi,
                    self.align_target, self.align_eV, self.x_order, self.reverse, self.path_dir, self.y_mode, self.y_ref, self.grid,
                    self.chart):  # fmt: skip
             wd.param.watch(self._changed, "value")
@@ -349,6 +354,7 @@ class XpsCompare:
         self.line.options = lines
         self.line.value = cur if cur in lines else (next((x for x in ("S 2p", "C 1s") if x in lines), lines[0] if lines else None))
         self._fill_internal_lines(store)
+        self._fill_pes(store)
         self._fill_references(store)
         self._fill_transfer_sources()
 
@@ -367,14 +373,32 @@ class XpsCompare:
         src, line = self.fit_src.value, self.line.value
         if not src or not line:
             raise XpsStoreError("Choose the region and the sample whose model is applied (Model from).")
-        region = store._same_region(src, line)
+        region, why = xr.region_for(store, store.require_entry(src), line, self.pe.value)  # the source copy at the PE shown
         if region is None:
-            raise XpsStoreError(f"{store.require_entry(src).name} has no {line} region.")
+            raise XpsStoreError(f"{store.require_entry(src).name}: {why}.")
         return store, src, region.key, list(self.samples.value)
+
+    def _fill_pes(self, store: XpsStore, want: float | None = None) -> None:
+        """"Pass energy": the PEs at which the chosen samples measured the region (how many samples each); the current one is kept,
+        else the one most samples have (the lowest on a tie)."""
+        line = self.line.value or ""
+        opts = xr.pe_options(store, list(self.samples.value), line) if line else []
+        n = len(xr.ordered_entries(store, list(self.samples.value)))
+        labels = {f"{pe:g} eV ({k} of {n} sample{'s' if n != 1 else ''})": pe for pe, k in opts}
+        cur = want if want is not None else self.pe.value
+        if cur is not None and not any(abs(cur - v) < 1e-3 for v in labels.values()):
+            labels[f"{cur:g} eV (none of these samples)"] = cur
+        was, self._silent = self._silent, True
+        try:
+            self.pe.options = labels
+            keep = next((v for v in labels.values() if cur is not None and abs(cur - v) < 1e-3), None)
+            self.pe.value = keep if keep is not None else xr.default_pe(opts)
+        finally:
+            self._silent = was
 
     def _fill_references(self, store: XpsStore) -> None:
         """"Relative to a component or line": the chemical states of the region's fits and the other lines (``xr.reference_options``)."""
-        opts = xr.reference_options(store, list(self.samples.value), self.line.value or "") if self.line.value else {}
+        opts = xr.reference_options(store, list(self.samples.value), self.line.value or "", self.pe.value) if self.line.value else {}
         cur = self.y_ref.value
         if cur and cur not in opts.values():
             opts[f"{cur.split(':', 1)[-1]} (not in these samples)"] = cur
@@ -432,9 +456,11 @@ class XpsCompare:
                 self._silent = False
         if event.obj in (self.samples, self.line, self.analysis_sel):
             self._clear_plan()  # a preview belongs to the samples it was made for
-        if event.obj in (self.line, self.analysis_sel) and self.store is not None:
+        if event.obj in (self.line, self.pe, self.analysis_sel) and self.store is not None:
             self._silent = True
             try:
+                if event.obj is self.line:
+                    self._fill_pes(self.store)
                 self._fill_references(self.store)
             finally:
                 self._silent = False
@@ -650,11 +676,11 @@ class XpsCompare:
                 "samples": list(self.samples.value), "line": self.line.value or "", "x_mode": "potential" if order == "potential" else "samples",
                 "x_order": order, "reverse": bool(self.reverse.value), "path_direction": PATH_DIRECTIONS[self.path_dir.value],
                 "y_mode": Y_MODES[self.y_mode.value], "y_ref": (self.y_ref.value or "") if Y_MODES[self.y_mode.value] == "relative" else "",
-                **which,
+                "pass_energy": self.pe.value, **which,
             }  # fmt: skip
         return {
             "samples": list(self.samples.value), "line": self.line.value or "", "show": SHOW[self.show.value],
-            "normalise": NORMS[self.norm.value], "align": align, **which,
+            "normalise": NORMS[self.norm.value], "align": align, "pass_energy": self.pe.value, **which,
         }  # fmt: skip
 
     def display(self) -> dict[str, Any]:
@@ -680,6 +706,12 @@ class XpsCompare:
         if self.align_on.value and self.kind != "xps_shares":
             self._add_select_helper(fig)
             self._watch_pane()
+        mixed = next((n for n in notes if n.startswith("Mixed pass energies")), None)
+        self.pe_banner.visible = mixed is not None
+        self.pe_banner.object = (
+            "<div style='font-size:12.5px; font-weight:600; color:#7c2d12; background:#fef3c7; border:1px solid #f59e0b; "
+            f"border-radius:6px; padding:6px 8px;'>⚠ {html.escape(mixed)}</div>" if mixed else ""
+        )
         all_notes = extra + notes
         self.notes.object = (
             "<div style='font-size:12px; line-height:1.4; color:#92400e;'>" + "<br>".join(html.escape(n) for n in all_notes) + "</div>"
@@ -724,6 +756,10 @@ class XpsCompare:
             self.analysis_sel.value = want
             if a.get("line") in self.line.options:
                 self.line.value = a["line"]
+            self._fill_pes(store, xr.analysis_pe(a))  # type: ignore[arg-type]
+            if xr.analysis_pe(a) is None:  # a plot saved before 2026-11-22: each sample's copy in use, as it was drawn then
+                self.pe.options = {"Each sample's copy in use (saved plot)": None, **dict(self.pe.options)}
+                self.pe.value = None
             inv = {v: k for k, v in SHOW.items()}
             self.show.value = inv.get(a.get("show", "data"), "Data")
             self.norm.value = {v: k for k, v in NORMS.items()}.get(a.get("normalise", "none"), "None (counts/s)")

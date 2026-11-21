@@ -25,9 +25,9 @@ HEAD = "<div style='font-size:13px; font-weight:700; color:#1f3a5f; margin-top:1
 HELP = "<div style='font-size:12px; line-height:1.35; color:#5b5e64; margin:0;'>{}</div>"
 RED = "<div style='font-size:12px; color:#b91c1c;'>{}</div>"
 INTRO = (
-    "Copies the components, constraints and chemical-state names of {src} to the same region of the other ticked samples, each centre "
-    "at the same calibrated energy and kept within ± the window, then refits each one: one consistent model for the series. The fits "
-    "go into each sample's active analysis."
+    "Copies the components, constraints and chemical-state names of {src} to the same region of the other ticked samples, at the same "
+    "pass energy, each centre at the same calibrated energy and kept within ± the window, then refits each one: one consistent model for "
+    "the series. The fits go into each sample's active analysis only (never into its ★ primary analysis)."
 )
 
 #: ``() -> (store, source entry id, region key, ticked entry ids)``; raises ``XpsStoreError`` with what is missing
@@ -101,9 +101,12 @@ class FitTransferBox:
             for r in ok
         )
         skipped = [r for r in rows if not r["ok"]]
+        src_pe = next((r.pass_energy_eV for r in store.sample_regions(src) if r.key == key), None)
+        pe_text = f" at PE {src_pe:g} eV" if src_pe is not None else ""
         self.table.object = (
-            f"<div style='font-size:12px; color:#475569;'>{html.escape(line)} model of {html.escape(src_name)} "
-            f"(centres within ± {self.window:g} eV) to:</div>"
+            f"<div style='font-size:12px; color:#475569;'>{html.escape(line)} model of {html.escape(src_name)}{pe_text} "
+            f"(centres within ± {self.window:g} eV) into each sample's <b>active analysis</b> (★ primary analyses are not changed), "
+            f"for the {html.escape(line)} copy{pe_text}:</div>"
             + (f"<table style='font-size:12px; border-collapse:collapse;' cellpadding='3'>{body}</table>" if ok else "")
             + (
                 "<div class='kabal-xps-fit-transfer-skipped' style='font-size:12px; color:#92400e;'>Skipped: "

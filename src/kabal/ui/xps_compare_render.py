@@ -45,6 +45,8 @@ class SampleSpectrum:
     calibration: Any
     cal_ok: bool
     notes: list[str] = field(default_factory=list)
+    #: the copy drawn (its file, pass energy and step go into the hover text, 2026-11-22)
+    region: Any = None
 
 
 def _pot(v: float | None) -> str:
@@ -91,13 +93,79 @@ def line_options(store: XpsStore, ids: list[str]) -> list[str]:
     return [line for line, _n in line_counts(store, ids)]
 
 
-def _region_key(store: XpsStore, entry: XpsAcquisition, line: str) -> str | None:
-    from kabal.core.xps.samples import chosen_regions
+#: the amber banner when spectra at different pass energies end up in one plot (2026-11-22)
+MIXED_PE = "Mixed pass energies in this plot: {}. Shapes and areas are not comparable."
+
+
+def analysis_pe(analysis: dict[str, Any]) -> float | None:
+    """The pass energy a plot shows (``pass_energy``, eV), or None (each sample's copy in use: plots saved before 2026-11-22)."""
+    v = analysis.get("pass_energy")
+    try:
+        return None if v in (None, "") else float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _copies(store: XpsStore, entry: XpsAcquisition, line: str) -> tuple[list[Any], Any]:
+    """``(copies of line, the copy in use)`` of a sample (main scope); ``C 1s (2)`` counts as ``C 1s``."""
+    from kabal.core.xps.samples import chosen_regions, line_groups
 
     regs = store.sample_regions(entry.acq_id, store.main_scope(entry.acq_id))
+    groups = line_groups(regs)
+    copies = groups.get(line) or [r for k, v in groups.items() if k.split(" (")[0] == line for r in v]
+    if not copies:
+        return [], None
     chosen = chosen_regions(regs, entry.region_choice)
-    r = chosen.get(line) or next((v for k, v in chosen.items() if k.split(" (")[0] == line), None)
+    in_use = chosen.get(line) or next((v for k, v in chosen.items() if k.split(" (")[0] == line), None)
+    return copies, in_use
+
+
+def region_for(store: XpsStore, entry: XpsAcquisition, line: str, pe: float | None = None) -> tuple[Any, str]:
+    """``(the copy of line drawn for this sample, why there is none)``. With a pass energy: the copy at that PE (the one in use when it
+    has it), even when the sample view uses another copy; without: the copy in use."""
+    from kabal.core.xps.samples import copy_at_pe
+
+    copies, in_use = _copies(store, entry, line)
+    if not copies:
+        return None, f"no {line} region"
+    if pe is None:
+        return in_use, ""
+    found = copy_at_pe(copies, pe, in_use)
+    return (found, "") if found is not None else (None, f"no {line} at PE {pe:g} eV")
+
+
+def _region_key(store: XpsStore, entry: XpsAcquisition, line: str, pe: float | None = None) -> str | None:
+    r, _why = region_for(store, entry, line, pe)
     return r.key if r is not None else None
+
+
+def pe_options(store: XpsStore, ids: list[str], line: str) -> list[tuple[float, int]]:
+    """``[(pass energy, number of chosen samples with line at that PE)]`` in increasing PE."""
+    count: dict[float, set[str]] = {}
+    for e in ordered_entries(store, ids):
+        for c in _copies(store, e, line)[0]:
+            if c.pass_energy_eV is not None:
+                count.setdefault(round(float(c.pass_energy_eV), 3), set()).add(e.acq_id)
+    return sorted((pe, len(s)) for pe, s in count.items())
+
+
+def default_pe(options: list[tuple[float, int]]) -> float | None:
+    """The pass energy offered first: the one most samples have, the lowest (best resolution) on a tie."""
+    return min(options, key=lambda o: (-o[1], o[0]))[0] if options else None
+
+
+def region_hover(entry: XpsAcquisition, region: Any) -> str:
+    """``file · PE 27 eV · step 0.1 eV`` of the copy drawn (hover text of every Compare trace)."""
+    if region is None:
+        return ""
+    pe = "?" if region.pass_energy_eV is None else f"{region.pass_energy_eV:g}"
+    return f"{region.source_filename or region.acq_id} · PE {pe} eV · step {abs(region.step_eV):g} eV"
+
+
+def mixed_pe_banner(regions: list[Any]) -> str | None:
+    """:data:`MIXED_PE` when the copies drawn have more than one pass energy."""
+    pes = sorted({round(float(r.pass_energy_eV), 3) for r in regions if r is not None and r.pass_energy_eV is not None})
+    return MIXED_PE.format(", ".join(f"{p:g}" for p in pes[:-1]) + f", {pes[-1]:g} eV") if len(pes) > 1 else None
 
 
 def _sig(v: float | None) -> float | None:
@@ -118,7 +186,7 @@ def capture_snapshot(store: XpsStore, kind: str, analysis: dict[str, Any]) -> di
     if not ids or not line:
         return out
     for e in ordered_entries(store, ids):
-        key = _region_key(store, e, line)
+        key = _region_key(store, e, line, analysis_pe(analysis))
         if key is None:
             continue
         item: dict[str, Any] = {"key": key}
@@ -167,17 +235,18 @@ def snapshot_changes(store: XpsStore, kind: str, analysis: dict[str, Any], snaps
 
 
 def spectra(
-    store: XpsStore, ids: list[str], line: str, show: str = "data", snapshot: dict[str, Any] | None = None
+    store: XpsStore, ids: list[str], line: str, show: str = "data", snapshot: dict[str, Any] | None = None, pe: float | None = None
 ) -> tuple[list[SampleSpectrum], list[str]]:
     """The spectrum of ``line`` of every sample on its calibrated axis (``show`` = ``subtracted``: data − its step ② background).
     ``snapshot`` (a ☆ panel): the saved shift / subtracted data of the samples it holds are used instead of the current ones."""
     out: list[SampleSpectrum] = []
     notes: list[str] = []
     for e in ordered_entries(store, ids):
-        key = _region_key(store, e, line)
-        if key is None:
-            notes.append(skipped_note(e.name, f"no {line} region"))
+        region, why = region_for(store, e, line, pe)
+        if region is None:
+            notes.append(skipped_note(e.name, why))
             continue
+        key = region.key
         saved = (snapshot or {}).get(e.acq_id)
         sputtered = store.main_scope(e.acq_id) == "profile"
         cycle = store.key_cycle(e.acq_id, key)
@@ -205,7 +274,7 @@ def spectra(
         out.append(
             SampleSpectrum(
                 e, key, sample_label(store, e, sputtered, cycle if sputtered else None, short=True), be + shift, np.asarray(y, dtype=float),
-                sputtered, used, cal.ok, sn,
+                sputtered, used, cal.ok, sn, region,
             )
         )  # fmt: skip
         notes.extend(sn)
@@ -226,7 +295,7 @@ def figure_regions(
     fig = go.Figure()
     if not ids or not line:
         return _message("Choose the XPS samples and a region."), []
-    items, notes = spectra(store, ids, line, str(analysis.get("show") or "data"), snapshot)
+    items, notes = spectra(store, ids, line, str(analysis.get("show") or "data"), snapshot, analysis_pe(analysis))
     if not items:
         return _message(f"None of the chosen samples has {line}."), notes
     align = analysis.get("align") or {}
@@ -259,7 +328,8 @@ def figure_regions(
             go.Scatter(
                 x=s.x, y=y + off, mode="lines", name=name,
                 line={"color": get_dataset_color(i), "width": 1.6, "dash": "dash" if s.sputtered else "solid"},
-                hovertemplate="%{x:.2f} eV<br>%{customdata:.4g}<extra>" + html.escape(s.label) + "</extra>",
+                hovertemplate="%{x:.2f} eV<br>%{customdata:.4g}<br>" + html.escape(region_hover(s.entry, s.region))
+                + "<extra>" + html.escape(s.label) + "</extra>",
                 customdata=y,
             )
         )  # fmt: skip
@@ -276,6 +346,9 @@ def figure_regions(
     head = [w for w in (reference_warning(items), aligned_note) if w]
     n_chosen = len(ordered_entries(store, ids))
     notes.insert(0, count_note(len(items), n_chosen))  # never silent: "N of M samples", each skipped one in the notes with why
+    mixed = mixed_pe_banner([s.region for s in items])
+    if mixed:
+        notes.insert(0, mixed)
     what = {"none": "", "max": " normalised to max", "area": " normalised to area"}[mode]
     _layout(fig, f"{line} {'stacked' if stacked else 'overlay'}{what}" + (" aligned" if align.get("mode") == "peak" else ""), head)
     notes.append(
@@ -369,12 +442,12 @@ def axis_labels(e: XpsAcquisition) -> dict[str, str]:
     return {"state_potential": sp, "potential": f"{pot} V" if pot else words.get(state, "?"), "display_name": e.name, "full_name": full}
 
 
-def reference_options(store: XpsStore, ids: list[str], line: str) -> dict[str, str]:
+def reference_options(store: XpsStore, ids: list[str], line: str, pe: float | None = None) -> dict[str, str]:
     """The choices of "Relative to a component or line": the chemical states found in the fits of ``line`` (``state:<name>``) and the
     other lines the samples measured (``line:<line>``)."""
     states: list[str] = []
     for e in ordered_entries(store, ids):
-        key = _region_key(store, e, line)
+        key = _region_key(store, e, line, pe)
         if key is None:
             continue
         shares, _why = store.region_shares(e.acq_id, key)
@@ -397,8 +470,9 @@ def state_values(
     ref = str(analysis.get("y_ref") or "")
     if ref.startswith("state:"):
         ratios, why = store.region_ratios(e.acq_id, key, ref[6:])
-    elif ref.startswith("line:"):
-        area, why_area = store.line_area(e.acq_id, ref[5:])
+    elif ref.startswith("line:"):  # 2026-11-22: the other line's copy at the SAME pass energy as this region's copy, never mixed
+        pe = next((r.pass_energy_eV for r in store.sample_regions(e.acq_id) if r.key == key), None)
+        area, why_area = store.line_area(e.acq_id, ref[5:], pe)
         if area is None:
             return [], why_area
         ratios, why = store.region_ratios(e.acq_id, key, area)
@@ -433,11 +507,14 @@ def figure_shares(
     notes: list[str] = []
     rows: list[tuple[XpsAcquisition, dict[str, tuple[float, float | None]]]] = []
     states: list[str] = []
+    drawn: dict[str, Any] = {}
+    pe = analysis_pe(analysis)
     for e in entries:
-        key = _region_key(store, e, line)
-        if key is None:
-            skipped.append(skipped_note(e.name, f"no {line} region"))
+        region, why_none = region_for(store, e, line, pe)
+        if region is None:
+            skipped.append(skipped_note(e.name, why_none))
             continue
+        key = region.key
         saved = (snapshot or {}).get(e.acq_id)
         field = "values" if relative else "shares"
         if saved is not None and field in saved:  # the fit as saved with the panel
@@ -457,7 +534,11 @@ def figure_shares(
             if name not in states:
                 states.append(name)
         rows.append((e, d))
+        drawn[e.acq_id] = region
     head = [count_note(len(rows), len(entries)), *skipped]
+    mixed = mixed_pe_banner(list(drawn.values()))
+    if mixed:
+        head.insert(0, mixed)
     if not rows:
         return _message(f"No fitted {line} among the chosen samples (fit it in ③ Fit of each sample)."), head + notes
     scale = 1.0 if relative else 100.0
@@ -473,7 +554,8 @@ def figure_shares(
             ys.append(scale * v[0] if v else (np.nan if relative else 0.0))
             err.append(scale * v[1] if (v and v[1] is not None) else 0.0)
             shown = "—" if not v else (f"{scale * v[0]:.3g}" + (f" ± {scale * v[1]:.2g}" if v[1] is not None else "") + ("" if relative else " %"))
-            hover.append(f"{html.escape(state)}<br>{html.escape(labels[e.acq_id]['state_potential'])} · {html.escape(e.name)}: {shown}")
+            hover.append(f"{html.escape(state)}<br>{html.escape(labels[e.acq_id]['state_potential'])} · {html.escape(e.name)}: {shown}"
+                         f"<br>{html.escape(region_hover(e, drawn.get(e.acq_id)))}")
         bars = {"type": "data", "array": err, "visible": True, "thickness": 1.2, "width": 4}
         if lines:  # lines + markers, ±1σ bars; a state missing from a sample is a gap (relative) or 0 % (share), as in the bars
             fig.add_trace(go.Scatter(
