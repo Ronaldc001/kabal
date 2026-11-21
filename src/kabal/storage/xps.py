@@ -82,6 +82,7 @@ from kabal.core.xps.samples import (
     chosen_regions,
     file_number,
     group_key,
+    line_groups,
     order_regions,
     region_key,
     split_region_key,
@@ -883,6 +884,15 @@ class XpsStore:
             why = "the components changed" if not model.matches_digest(rec.get("model_digest")) else self._context_change(entry_id, key, rec)
         return model, result, why
 
+    def copy_status(self, entry_id: str, key: str) -> str:
+        """What has been done on one region (copy) of a sample (2026-11-21, second round: shown next to each copy in This region):
+        ``fitted`` (a current fit), ``fit outdated`` (a fit made before a change), ``background`` (a background set, no fit) or ``""``."""
+        entry = self.require_entry(entry_id)
+        rec = (entry.sample_settings.get("fits") or {}).get(key)
+        if isinstance(rec, dict) and isinstance(rec.get("result"), dict):
+            return "fitted" if self.fit_status(entry_id, key)[2] is None else "fit outdated"
+        return "background" if key in (entry.sample_settings.get("backgrounds") or {}) else ""
+
     def fit_candidates(self, entry_id: str, key: str) -> list[dict[str, Any]]:
         """The models the last "Detect peaks" tried (``{"n", "bic", "dbic", "kept", "note", "result", "in_use"}``), or ``[]`` once
         the background, the limits or the calibration changed since."""
@@ -1276,12 +1286,14 @@ class XpsStore:
         excluded = set(self.excluded_lines(entry_id))
         rsf = {r.line.casefold(): r for r in self.list_sensitivity_factors()}
         lines = []
-        for line, region in chosen_regions(self.sample_regions(entry_id, self.main_scope(entry_id)), entry.region_choice).items():
+        regs = self.sample_regions(entry_id, self.main_scope(entry_id))
+        n_copies = {line: len(copies) for line, copies in line_groups(regs).items()}
+        for line, region in chosen_regions(regs, entry.region_choice).items():
             if region.is_survey:
                 continue
             row: dict[str, Any] = {
                 "line": line, "key": region.key, "source": region.source, "pass_energy": region.pass_energy_eV, "area": None,
-                "note": None, "included": line not in excluded,
+                "note": None, "included": line not in excluded, "copy": region.source_text, "copies": n_copies.get(line, 1),
             }  # fmt: skip
             try:
                 e, y, _bg = self.subtracted(entry_id, region.key)

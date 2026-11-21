@@ -176,6 +176,10 @@ def ev_text(value: float | None) -> str:
     return "" if value is None or not math.isfinite(value) else f"{value:g}"
 
 
+#: what a copy of a line shows next to its source in This region (``XpsStore.copy_status``)
+STATUS_MARK = {"fitted": "✓ fitted", "fit outdated": "fit outdated", "background": "background"}
+
+
 def copy_options(copies: list[SampleRegion]) -> dict[str, str]:
     """``{label: key}`` of the copies of one line: ``file 120 · PE 55 eV`` (``· region 4`` when a file holds the line twice)."""
     texts = [c.source_text for c in copies]
@@ -283,7 +287,7 @@ class XpsSection:
         #: a line held by more than one file (or measured twice): which copy is used (stored with the sample); the "This region" row of
         #: the Sample / This region box. One copy: the same text, read-only.
         self.source_select = pn.widgets.Select(
-            name="Copy in use", options={}, width=260, margin=0, css_classes=["kabal-xps-source"], stylesheets=[HIDE_FIELD_LABEL_CSS],
+            name="Copy in use", options={}, width=360, margin=0, css_classes=["kabal-xps-source"], stylesheets=[HIDE_FIELD_LABEL_CSS],
             align="center",
         )  # fmt: skip
         self.source_text = pn.pane.HTML("", margin=0, align="center", css_classes=["kabal-xps-source-text"])
@@ -715,7 +719,13 @@ class XpsSection:
             return
         fresh = store.require(self.current_acq)
         self.acquisitions = [fresh if a.acq_id == fresh.acq_id else a for a in self.acquisitions]
-
+        if self.source_select.visible and not self._loading:  # the copies' marks follow a new fit / background
+            was = self._loading
+            self._loading = True
+            try:
+                self._fill_region_chips()
+            finally:
+                self._loading = was
     def _in_use(self) -> dict[str, SampleRegion]:
         acq = self.acquisition
         return chosen_regions(self.regions, acq.region_choice if acq else {})
@@ -810,11 +820,18 @@ class XpsSection:
         if current is None:
             self.source_text.object, self.source_note.object = "", ""
             return
-        if several:
-            self.source_select.options = {f"{current.line} from {label}": key for label, key in copy_options(copies).items()}
+        if several:  # 2026-11-21 (second round): each copy says what was done on it; the copy chosen is the one Quantify uses
+            status = self._copy_status(copies)
+            self.source_select.options = {
+                f"{current.line} from {label}" + (f" · {STATUS_MARK.get(status[key], status[key])}" if status.get(key) else ""): key
+                for label, key in copy_options(copies).items()
+            }  # fmt: skip
             self.source_select.value = current.key
             where = "files" if len({c.acq_id for c in copies}) > 1 else "regions of one file"
-            self.source_note.object = f"<span style='font-size:12px; color:{MUTED}; white-space:nowrap;'>in {len(copies)} {where}</span>"
+            self.source_note.object = (
+                f"<span style='font-size:12px; color:{MUTED}; white-space:nowrap;'>in {len(copies)} {where} · "
+                f"<b>Quantify uses the copy chosen</b></span>"
+            )
         else:
             self.source_text.object = (
                 f"<span style='font-size:13px; line-height:32px; color:#3f4247; white-space:nowrap;'><b style='color:{ACCENT};'>"
@@ -823,6 +840,19 @@ class XpsSection:
             self.source_note.object = ""
         in_profile = self.scope == "profile"
         self.template_label.visible = self.template_select.visible = in_profile
+
+    def _copy_status(self, copies: list[SampleRegion]) -> dict[str, str]:
+        store, acq = self.store, self.acquisition
+        if store is None or acq is None:
+            return {}
+        out = {}
+        for c in copies:
+            try:
+                out[c.key] = store.copy_status(acq.acq_id, c.key)
+            except Exception:  # a status is never worth breaking the selector; logged
+                logger.exception("XPS: the status of the copy %s could not be read", c.key)
+                out[c.key] = ""
+        return out
 
     def _files_html(self) -> str:
         rows = "".join(

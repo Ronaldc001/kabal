@@ -230,6 +230,10 @@ class QuantStep:
             if r["note"]:
                 notes.append(f"{r['line']}: {r['note']}")
         info = []
+        several = [r for r in q["lines"] if r.get("copies", 1) > 1]
+        if several:  # 2026-11-21 (second round): which copy of a line measured more than once is quantified
+            info.append("Copies used: " + "; ".join(f"{r['line']} from {r['copy']} (of {r['copies']})" for r in several)
+                        + ". The copy is chosen in This region.")
         if q["atomic_lines"]:
             info.append(f"Relative atomic % over the included lines ({', '.join(q['atomic_lines'])}), normalised to 100 %"
                         + (f"; left out: {', '.join(q['excluded_lines'])}." if q["excluded_lines"] else "."))
