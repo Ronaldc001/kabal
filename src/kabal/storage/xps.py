@@ -87,6 +87,7 @@ from kabal.core.xps.samples import (
     region_key,
     split_region_key,
 )
+from kabal.core.xps.state_seed import SEED_WINDOW_EV, centre_warnings, library_rows, seed_model
 from kabal.core.xps.states import StateName, StateSuggestion, clean_state_name, suggest_states, validate_state_names
 from kabal.storage.catalog import CatalogManager
 
@@ -1105,6 +1106,39 @@ class XpsStore:
             raise XpsStoreError(str(exc)) from exc
         model.components = [new.get(c.cid, c) for c in model.components]
         return self.set_fit_model(entry_id, key, model)
+
+    def seed_from_states(self, entry_id: str, key: str, window_eV: float = SEED_WINDOW_EV) -> tuple[FitResult, list[str]]:
+        """"Seed from chemical states" (2026-11-21, third round; ``core.xps.state_seed``): the region's components replaced by one per
+        library row of its line with an energy (centre ± ``window_eV``, named), then fitted. Returns the fit and the library rows
+        skipped. Raises when the library has no energy for the line."""
+        line = self.region_line(entry_id, key)
+        rows = self.list_state_names()
+        if not library_rows(line, rows):
+            raise XpsStoreError(
+                f"The chemical-state library has no {line or 'line'} entry with a binding energy: add them in Chemical states… "
+                "(name, line, energy and its source)."
+            )
+        e, y, sig = self.fit_data(entry_id, key)
+        shift = self.fit_axis(entry_id, key)[0]
+        try:
+            seeded = seed_model(e, y, line, rows, shift, self.region_doublet(entry_id, key), window_eV, self.fit_limits())
+        except ValueError as exc:
+            raise XpsStoreError(str(exc)) from exc
+        if not seeded.model.components:
+            raise XpsStoreError("No library energy of " + line + " lies in the fitted range: " + "; ".join(seeded.skipped) + ".")
+        self.set_fit_model(entry_id, key, seeded.model)
+        res = fit_region(e, y, seeded.model, limits=self.fit_limits(), sigma=sig)
+        if res.ok:
+            self._store_result(entry_id, key, res)
+        logger.info("XPS: %s %s seeded with %d chemical states", entry_id, key, len(seeded.model.components))
+        return res, seeded.skipped
+
+    def centre_warnings(self, entry_id: str, key: str, window_eV: float = SEED_WINDOW_EV) -> list[str]:
+        """The named components of a region centred more than ``window_eV`` from their library energy (``core.xps.state_seed``)."""
+        return centre_warnings(
+            self.fit_model(entry_id, key), self.region_line(entry_id, key), self.list_state_names(), self.fit_axis(entry_id, key)[0],
+            window_eV,
+        )  # fmt: skip
 
     def place_peak(self, entry_id: str, key: str, at_eV: float) -> tuple[FitResult, str]:
         """"Place peak": add a component (a doublet on a doublet line) at ``at_eV`` on the STORED axis, then fit everything.

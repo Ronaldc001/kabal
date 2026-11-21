@@ -11,6 +11,7 @@ Energies are shown on the axis the card shows (calibrated or as measured) and st
 from __future__ import annotations
 
 import html
+import logging
 import math
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
@@ -31,11 +32,14 @@ from kabal.core.xps.fit import (
 )
 from kabal.core.xps.identify import NIST_XPS_LABEL, NIST_XPS_URL
 from kabal.core.xps.lineshapes import SHAPE_LABELS
+from kabal.core.xps.state_seed import SEED_WINDOW_EV, SEED_WINDOW_MAX_EV
 from kabal.core.xps.states import StateName, unique_names
 from kabal.storage.xps import XpsStoreError
 from kabal.ui.style import SEGMENTED_CSS
 from kabal.ui.xps_plots import build_fit_figure
 from kabal.ui.xrd_plots import message_figure
+
+logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from kabal.ui.xps_section import XpsSection
@@ -50,6 +54,9 @@ CONTROL_HELP = {
     "detect": "Detect peaks: finds the peaks of the background-subtracted data, puts one component on each (a doublet for 2p lines) "
     "and fits them; a component is added only when it lowers the BIC. Start here.",
     "add": "+ Add component: adds one component where the current ones leave the most signal unexplained.",
+    "seed": "Seed from chemical states: one component (a doublet for 2p lines) per entry of this line in your chemical-state library "
+    "that has an energy, centred there (calibrated axis) and kept within ± the window, named, the FWHM taken from the data's main "
+    "peak; then fitted. Components that end up not significant are flagged, not removed.",
     "weak": "Weak signal: Detect peaks also takes peaks down to 3 noise σ (instead of 5) and smooths more; for weak regions.",
     "place": "Place peak: then click on the data points where a peak is; a component (a doublet for 2p lines) is put there and "
     "fitted.",
@@ -138,6 +145,7 @@ class FitStep:
         self._state_names: list[str] = []
         self._library: list[StateName] = []
         self._loading = False
+        self.last_seed_note = ""
 
         btn = {"margin": (0, 8, 0, 0), "button_type": "default"}
         self.detect_btn = pn.widgets.Button(name="Detect peaks", css_classes=["kabal-xps-fit-detect"], **{**btn, "button_type": "primary"})
@@ -150,9 +158,17 @@ class FitStep:
         self.doublets_btn = pn.widgets.Button(name="Doublet table…", css_classes=["kabal-xps-fit-doublets"], **btn)
         self.next_btn = pn.widgets.Button(name="Next: ④ Quantify →", css_classes=["kabal-xps-fit-next"], visible=False, **btn)
         self.states_btn = pn.widgets.Button(name="Chemical states…", css_classes=["kabal-xps-fit-states"], **btn)
+        # 2026-11-21 (third round): components from the chemical-state library, centres within ± the window (also used by "Apply
+        # this fit model to ticked samples")
+        self.seed_btn = pn.widgets.Button(name="Seed from chemical states", css_classes=["kabal-xps-fit-seed"], **btn)
+        self.seed_window = pn.widgets.FloatInput(
+            name="± window (eV)", value=SEED_WINDOW_EV, start=0.05, end=SEED_WINDOW_MAX_EV, step=0.05, width=110, margin=(0, 8, 0, 0),
+            css_classes=["kabal-xps-fit-window"],
+        )  # fmt: skip
+        self._ask_go: Any = None
         self.buttons_help = pn.pane.HTML(
-            "".join(HELP.format(html.escape(CONTROL_HELP[k])) for k in ("detect", "weak", "add", "place", "fit", "clear", "doublets",
-                                                                         "states")),
+            "".join(HELP.format(html.escape(CONTROL_HELP[k])) for k in ("detect", "weak", "seed", "add", "place", "fit", "clear",
+                                                                         "doublets", "states")),
             margin=(6, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-fit-help", "kabal-help"],
         )  # fmt: skip
         self.table = pn.widgets.Tabulator(
@@ -317,6 +333,7 @@ class FitStep:
 
         self.panel = pn.Column(
             pn.Row(self.detect_btn, self.weak, self.next_btn, margin=0, styles={"flex-wrap": "wrap", "align-items": "center"}),
+            pn.Row(self.seed_btn, self.seed_window, margin=(8, 0, 0, 0), styles={"flex-wrap": "wrap", "align-items": "flex-end"}),
             pn.Row(self.add_btn, self.place_btn, self.fit_btn, self.clear_btn, self.doublets_btn, self.states_btn, margin=(8, 0, 0, 0),
                    styles={"flex-wrap": "wrap"}),
             self.detect_ask,
@@ -325,7 +342,9 @@ class FitStep:
         )  # fmt: skip
 
         self.detect_btn.on_click(lambda _e: self.s._safe(self.ask_detect))
-        self.detect_replace.on_click(lambda _e: self.s._safe(self.detect))
+        self.detect_replace.on_click(lambda _e: self.s._safe(self._ask_go or self.detect))
+        self.seed_btn.on_click(lambda _e: self.s._safe(self.ask_seed))
+        self.seed_window.param.watch(lambda _e: self.s._safe(self._on_window_edit), "value")
         self.detect_cancel.on_click(lambda _e: setattr(self.detect_ask, "visible", False))
         self.place_btn.param.watch(lambda _e: self.s._safe(self._on_place_toggle), "value")
         self.add_btn.on_click(lambda _e: self.s._safe(self.add_component))
@@ -387,6 +406,7 @@ class FitStep:
             return
         named = sum(1 for c in comps if c.state)
         n = len(comps)
+        self._ask_go = self.detect
         self.detect_ask_text.object = (
             "<div style='font-size:12.5px; color:#7c4a03;'>Detect peaks again replaces the "
             f"{n} component{'s' if n != 1 else ''} of this region. "
@@ -396,6 +416,55 @@ class FitStep:
             + "</div>"
         )  # fmt: skip
         self.detect_ask.visible = True
+
+    @property
+    def window(self) -> float:
+        """The ± window (eV) of seeded / copied centres."""
+        v = self.seed_window.value
+        return float(v) if v is not None and 0 < float(v) <= SEED_WINDOW_MAX_EV else SEED_WINDOW_EV
+
+    def ask_seed(self) -> None:
+        """Seed from chemical states; when the region already has components, ask first (they are replaced)."""
+        store, aid, key = self._ctx
+        n = len(store.fit_model(aid, key).components)
+        if not n:
+            self.seed()
+            return
+        self._ask_go = self.seed
+        self.detect_ask_text.object = (
+            "<div style='font-size:12.5px; color:#7c4a03;'>Seed from chemical states replaces the "
+            f"{n} component{'s' if n != 1 else ''} of this region with one per library entry of this line.</div>"
+        )
+        self.detect_ask.visible = True
+
+    def seed(self) -> None:
+        self.detect_ask.visible = False
+        store, aid, key = self._ctx
+        res, skipped = store.seed_from_states(aid, key, self.window)
+        model = store.fit_model(aid, key)
+        names = {c.cid: c.name for c in model.components}
+        n = len(model.components)
+        bits = [f"{n} component{'s' if n != 1 else ''} from the chemical-state library (centres within ± {self.window:g} eV)"]
+        if res.ok:
+            bits[0] += ", fitted."
+            not_sig = [names.get(c, c) for c in res.not_significant]
+            if not_sig:
+                bits.append(f"Not significant (flagged in the table, kept): {', '.join(not_sig)}.")
+        else:
+            bits[0] += f"; the fit failed: {res.message}"
+        if skipped:
+            bits.append("Left out: " + "; ".join(skipped) + ".")
+        self.last_seed_note = " ".join(bits)
+        self.s._notify("success" if res.ok and not skipped else "warning", self.last_seed_note)
+        if res.ok:
+            self._warn_axis()
+        self.selected = None
+        self.s._draw()
+
+    def _on_window_edit(self) -> None:
+        """The window changes what the centre check flags (the stored bounds change only when seeded / copied again)."""
+        if self.s.store is not None and self.s.current_region is not None and self.model.components:
+            self.s._draw()
 
     def detect(self) -> None:
         self.detect_ask.visible = False
@@ -511,6 +580,9 @@ class FitStep:
                 raise XpsStoreError(f"{column}: type a number.")
             if field_name == "center":
                 comp.center = v - self._shift()
+                if comp.center_min is not None and comp.center_max is not None:  # the bounds follow a centre typed by hand
+                    half = (comp.center_max - comp.center_min) / 2.0
+                    comp.center_min, comp.center_max = comp.center - half, comp.center + half
             elif field_name == "fwhm":
                 if v <= 0:
                     raise XpsStoreError("The FWHM must be positive.")
@@ -843,6 +915,8 @@ class FitStep:
                 status.append("centre linked")
             elif c.fix_center:
                 status.append("centre fixed")
+            elif c.center_min is not None and c.center_max is not None:
+                status.append(f"centre ± {(c.center_max - c.center_min) / 2:.2g} eV")
             if c.fwhm_ref:
                 status.append("FWHM linked")
             elif c.fix_fwhm:
@@ -931,6 +1005,13 @@ class FitStep:
     def _fill_metrics(self, bg_message: str, axis_warning: str | None = None) -> None:
         axis = f"<div style='font-size:12.5px; color:#b45309;'>⚠ {html.escape(axis_warning)}</div>" if axis_warning else ""
         self._fill_metrics_body(bg_message)
+        try:  # 2026-11-21 (third round): a named component far from its library energy
+            store, aid, key = self._ctx
+            far = store.centre_warnings(aid, key, self.window) if self.model.components else []
+        except Exception:  # the check is never worth breaking the step; logged
+            logger.exception("XPS: the centre check could not run")
+            far = []
+        axis += "".join(f"<div class='kabal-xps-fit-far' style='font-size:12.5px; color:#b45309;'>⚠ {html.escape(w)}</div>" for w in far)
         if axis:
             self.metrics.object = axis + self.metrics.object
 

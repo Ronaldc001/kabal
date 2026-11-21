@@ -134,6 +134,10 @@ class Component:
     splitting_source: str | None = None
     #: the project's chemical-state name given to this component (``core/xps/states.py``); a label, not part of the fit
     state: str | None = None
+    #: bounds of a free centre (eV, as-measured axis; ``None`` = the fit range): "Seed from chemical states" and "Apply this fit model"
+    #: keep a centre within ± a window of its library / source energy (2026-11-21, third round)
+    center_min: float | None = None
+    center_max: float | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -175,6 +179,10 @@ class Component:
         return self.area * (1.0 + self.ratio) if self.doublet else self.area
 
 
+#: component fields added after fits were first stored, with their default: left out of the digest while they hold it
+LATE_FIELD_DEFAULTS: dict[str, object] = {"splitting_source": None, "center_min": None, "center_max": None}
+
+
 @dataclass
 class FitModel:
     """The components of one region; ``lo_eV`` / ``hi_eV`` = the fit range (the background range)."""
@@ -212,9 +220,9 @@ class FitModel:
 
     def _digest_comps(self) -> list[dict]:
         """The components as the digest sees them: without the chemical-state name (a label), and without fields added later while
-        they hold their default (``splitting_source`` None), so fits stored before those fields keep matching."""
+        they hold their default (:data:`LATE_FIELD_DEFAULTS`), so fits stored before those fields keep matching."""
         return [
-            {k: v for k, v in c.to_dict().items() if k != "state" and not (k == "splitting_source" and v is None)}
+            {k: v for k, v in c.to_dict().items() if k != "state" and not (k in LATE_FIELD_DEFAULTS and v == LATE_FIELD_DEFAULTS[k])}
             for c in self.components
         ]
 
@@ -284,12 +292,29 @@ def validate_model(model: FitModel) -> str | None:
     return None
 
 
+def center_bounds(c: Component, lo: float, hi: float) -> tuple[float, float]:
+    """The bounds of a free centre: the component's own (``center_min`` / ``center_max``) inside the fit range ``[lo, hi]``; the fit
+    range when it has none or they leave no room inside it."""
+    c_lo = max(lo, c.center_min) if c.center_min is not None else lo
+    c_hi = min(hi, c.center_max) if c.center_max is not None else hi
+    return (c_lo, c_hi) if c_hi > c_lo else (lo, hi)
+
+
+def with_center_window(c: Component, window_eV: float | None) -> Component:
+    """``c`` with its centre bounded to ± ``window_eV`` around its current centre (``None`` = unbounded)."""
+    if window_eV is None:
+        return replace(c, center_min=None, center_max=None)
+    w = abs(float(window_eV))
+    return replace(c, center_min=c.center - w, center_max=c.center + w)
+
+
 def _free_params(model: FitModel, lo: float, hi: float, limits: FitLimits | None = None) -> list[_Free]:
     lim = limits or FitLimits()
     out: list[_Free] = []
     for c in model.components:
         if c.center_ref is None and not c.fix_center:
-            out.append(_Free(c.cid, "center", lo, hi))
+            c_lo, c_hi = center_bounds(c, lo, hi)
+            out.append(_Free(c.cid, "center", c_lo, c_hi))
         if c.fwhm_ref is None and not c.fix_fwhm:
             out.append(_Free(c.cid, "fwhm", lim.fwhm_min, lim.fwhm_max))
         if not c.fix_mix:
@@ -957,6 +982,7 @@ __all__ = [
     "ENGINE_VERSION",
     "FWHM_MAX_EV",
     "FWHM_MIN_EV",
+    "LATE_FIELD_DEFAULTS",
     "NORMAL",
     "WEAK",
     "Candidate",
@@ -968,6 +994,7 @@ __all__ = [
     "FitResult",
     "abbe",
     "bic",
+    "center_bounds",
     "close_components",
     "component_curve",
     "components_table",
@@ -975,10 +1002,22 @@ __all__ = [
     "envelope",
     "find_peaks_seeds",
     "fit_region",
+    "measured_peak_fwhm",
     "place_component",
     "poisson_sigma",
     "seed_components",
     "suggest_components",
     "transfer_names",
     "validate_model",
+    "with_center_window",
 ]
+
+
+def measured_peak_fwhm(e: np.ndarray, y: np.ndarray, limits: FitLimits | None = None) -> float:
+    """The FWHM of the highest peak of ``y`` (smoothed over 5 points; the narrower half width doubled, so a doublet partner or a
+    neighbour on one side does not widen it), inside the project's FWHM limits: the start width of seeded components."""
+    e = np.asarray(e, dtype=float)
+    s = moving_mean(np.asarray(y, dtype=float), 5)
+    if s.size < 3:
+        return _seed_fwhm(START_FWHM_MAX, limits)
+    return _seed_fwhm(_measured_width(e, s, int(np.argmax(s))), limits)

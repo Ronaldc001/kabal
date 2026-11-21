@@ -292,7 +292,7 @@ def test_state_names_do_not_change_the_fit_digest_and_14c_fits_stay_current() ->
     m = FitModel([Component("c1", "S 2p #1", 160.0, 0.9, 30.0, 100.0)])
     named = FitModel([Component("c1", "S 2p #1", 160.0, 0.9, 30.0, 100.0, state="Li2S")])
     assert m.digest() == named.digest()
-    old_fields = {"state", "splitting_source"}  # a 14c-1 record has neither field
+    old_fields = {"state", "splitting_source", "center_min", "center_max"}  # a 14c-1 record has none of these fields
     comps = [{k: v for k, v in c.to_dict().items() if k not in old_fields} for c in m.components]
     legacy = hashlib.sha256(json.dumps({"components": comps, "engine": "14c-1"}, sort_keys=True).encode()).hexdigest()[:16]
     assert m.matches_digest(legacy) and not m.matches_digest("0" * 16)
