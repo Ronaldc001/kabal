@@ -649,7 +649,8 @@ class FitStep:
             fix_area=self.fix_area.value,
         )  # fmt: skip
         if new.shape == "la" and comp.shape == "la":  # the LA values typed (a component just switched to LA keeps its start values)
-            a, b, m = (float(w.value) if w.value is not None else d for w, d in
+            # a field still showing the stored value rounded to 3 decimals keeps the stored (fitted) value
+            a, b, m = (d if w.value is None or round(d, 3) == float(w.value) else float(w.value) for w, d in
                        ((self.la_alpha, comp.la_alpha), (self.la_beta, comp.la_beta), (self.la_m, comp.la_m)))  # fmt: skip
             if not (LA_EXP_BOUNDS[0] <= a <= LA_EXP_BOUNDS[1] and LA_EXP_BOUNDS[0] <= b <= LA_EXP_BOUNDS[1]):
                 raise XpsStoreError(f"LA: α and β run from {LA_EXP_BOUNDS[0]:g} to {LA_EXP_BOUNDS[1]:g} (above 0.5: integrable tails).")
@@ -1004,7 +1005,7 @@ class FitStep:
             self._fill_suggestions(comp)
             self.shape.value = comp.shape
             self.la_row.visible = comp.shape == "la"
-            self.la_alpha.value, self.la_beta.value, self.la_m.value = comp.la_alpha, comp.la_beta, comp.la_m
+            self.la_alpha.value, self.la_beta.value, self.la_m.value = (round(v, 3) for v in (comp.la_alpha, comp.la_beta, comp.la_m))
             self.fix_la_alpha.value, self.fix_la_beta.value, self.fix_la_m.value = comp.fix_la_alpha, comp.fix_la_beta, comp.fix_la_m
             self.fix_center.value, self.fix_fwhm.value = comp.fix_center, comp.fix_fwhm
             self.fix_mix.value, self.fix_area.value = comp.fix_mix, comp.fix_area

@@ -462,7 +462,6 @@ class XpsSection:
         self.bg_all = pn.widgets.Button(
             name="Apply automatic Shirley to all regions", button_type="default", margin=(8, 8, 0, 0), stylesheets=[OUTLINE_BUTTON_CSS],
             css_classes=["kabal-xps-bg-all"],
-            description="Every narrow region of this sample (every file) gets a Shirley background over its own automatic range",
         )  # fmt: skip
         self.bg_all_go = pn.widgets.Button(name="Replace them", button_type="warning", margin=(8, 8, 0, 0), visible=False,
                                            css_classes=["kabal-xps-bg-all-go"])  # fmt: skip

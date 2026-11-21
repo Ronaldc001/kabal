@@ -288,6 +288,7 @@ def test_cascade_and_heatmap_rows_take_typed_sample_labels(series) -> None:
         xr.figure_heatmap(svc, ids, prm, norm={"normalise": "max"}, order="path", y_labels="potential").figure,
     ):
         assert ptx.fixed_mode(fig.layout.meta) == "state_potential"
+        assert ptx.sample_rows(fig.layout.meta)[0] == (ids[2], "Pristine")  # the fields read top down, as the plot
         before = _top_down_ticks(fig.layout.yaxis)
         assert before[0] == "Pristine"
         look = PlotLook.of(text={"sample_labels": {ids[2]: "Fresh electrode"}, "label_mode": "display_name"})

@@ -66,5 +66,8 @@ Round of 2026-11-21 (awaiting review, `docs/phase_14_xps_design.md` 17.24): XRD 
 layout, "✎ Edit legend" on every plot, Calibrate all with presets / Internal peak, named XPS analyses (schema **v20**,
 `core/xps/analyses.py`). Second round of 2026-11-21 (awaiting review): no plot titles (description = file name, "Show plot title"),
 axis titles / sample labels in the look (PlotSpec `plot_text`, `core/plot_text.py`), XPS Chemical states order / relative y / skipped
-samples, Regroup keeps analyses, Edit-legend button placement.
+samples, Regroup keeps analyses, Edit-legend button placement. Third round of 2026-11-21 (awaiting review): title margin given back,
+XRD cascade / heatmap sample labels, no duplicate legend ✎; XPS This region copy status, Acquisition details, automatic Shirley for all
+regions, Seed from chemical states (`core/xps/state_seed.py`, centre bounds in the fit model), Apply this fit model to ticked samples,
+Chemical states Bars | Lines (PlotSpec display `chart`), LA(α, β, m) line shape (m = Gaussian FWHM in eV; `core/xps/lineshapes.py`).
 

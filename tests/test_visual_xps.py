@@ -73,6 +73,7 @@ def _open_xps_row(page: Page, url: str, name: str, size: tuple[int, int]) -> Non
     page.wait_for_selector(".kabal-xps-row", timeout=30000)
     visual_wait.idle(page, start_timeout_ms=1000)
     page.locator(".kabal-xps-row").filter(has_text=name).first.locator("button").first.click()
+    page.mouse.move(3, 3)  # the Library row's hover tooltip would stay open over the card's region chips
     visual_wait.idle(page)
     _wait_count(page, ".kabal-xps-card .js-plotly-plot", 1)
     visual_wait.idle(page)
@@ -141,7 +142,9 @@ def test_visual_xps_card_calibration(page: Page, xps_server: str, size: tuple[in
     pop = page.locator(".kabal-xps-cal-popover").first.bounding_box()
     plot_open = page.locator(".kabal-xps-card .js-plotly-plot").first.bounding_box()
     assert pop is not None and plot_before is not None and plot_open is not None
-    assert plot_open["y"] == pytest.approx(plot_before["y"], abs=1) and pop["y"] + pop["height"] > plot_open["y"]  # floats over it
+    # it floats over what is under the Sample / This region box (2026-11-21, third round: the "Acquisition details" row comes first)
+    under = page.locator(".kabal-xps-details-btn").first.bounding_box()
+    assert under is not None and plot_open["y"] == pytest.approx(plot_before["y"], abs=1) and pop["y"] + pop["height"] > under["y"]
     done = page.locator(".kabal-xps-cal-done").first.bounding_box()
     assert done is not None and done["y"] + done["height"] <= pop["y"] + pop["height"]  # the box holds its fields (no overflow)
     page.locator(".kabal-xps-ref select").first.select_option(label="C 1s (adventitious carbon)")

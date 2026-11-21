@@ -140,12 +140,16 @@ def sample_ticks(meta: Mapping[str, Any], text: Mapping[str, Any], *, html: bool
 
 
 def sample_rows(meta: Mapping[str, Any], mode: str = DEFAULT_LABEL_MODE) -> list[tuple[str, str]]:
-    """``[(sample key, its label in ``mode``)]`` of a figure's sample axis (the "Sample labels" fields: key and placeholder)."""
+    """``[(sample key, its label in ``mode``)]`` of a figure's sample axis (the "Sample labels" fields: key and placeholder), in the order
+    the plot reads: left to right on an x axis, top down on a y axis (2026-11-21, third round)."""
     desc = meta.get(SAMPLE_AXIS_META) if isinstance(meta, Mapping) else None
     if not isinstance(desc, Mapping):
         return []
+    items = list(desc.get("items") or [])
+    if desc.get("axis") == "y" and all(isinstance(it.get("tick"), (int, float)) for it in items):
+        items.sort(key=lambda it: -float(it["tick"]))
     out = []
-    for it in desc.get("items") or []:
+    for it in items:
         labels = it.get("labels") or {}
         out.append((str(it["key"]), str(labels.get(mode) or labels.get("display_name") or it["key"])))
     return out
