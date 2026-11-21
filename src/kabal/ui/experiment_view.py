@@ -887,7 +887,7 @@ class ExperimentView:
             stylesheets=[EXP_GRID_ROW_CSS],
             styles={
                 "flex-direction": "row", "gap": "14px", "width": "100%", "min-width": "0", "box-sizing": "border-box",
-                "flex": "0 0 auto", "flex-shrink": "0", "overflow": "visible",
+                "flex": "0 0 auto", "flex-shrink": "0", "overflow": "visible", "max-height": "none",
             },
             margin=0,
             visible=False,
@@ -912,7 +912,7 @@ class ExperimentView:
         self._sample_header = pn.pane.HTML("", margin=0, css_classes=["kabal-xrd-sample-header"])
         self._sample_pane = pn.Column(
             self._sample_header, sizing_mode="stretch_width", visible=False, margin=0, css_classes=["kabal-xrd-sample-pane"],
-            styles={"gap": "12px", "padding-top": "8px"},
+            styles={"gap": "12px", "padding-top": "8px", "flex-shrink": "0", "max-height": "none"},  # never capped: the XPS card grows (2026-11-21)
         )  # fmt: skip
         self._grid_flex = pn.Column(
             self._grid_row_top,

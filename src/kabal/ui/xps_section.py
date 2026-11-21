@@ -61,7 +61,7 @@ DELETE_WORD = "yes"
 CARD_STYLES = {
     "flex-direction": "column", "background": "#ffffff", "border": "1px solid #e3e1dc", "border-radius": "12px",
     "padding": "12px 16px 12px 16px", "box-sizing": "border-box", "overflow": "visible", "height": "auto",
-    "min-width": "0", "flex-shrink": "0", "container-type": "inline-size", "container-name": CARD_CONTAINER,
+    "min-width": "0", "flex-shrink": "0", "max-height": "none", "container-type": "inline-size", "container-name": CARD_CONTAINER,
 }  # fmt: skip
 AMBER_CSS = ":host input, :host select { background-color: #fef3c7 !important; border-color: #f59e0b !important; }"
 AXIS_CALIBRATED = "Calibrated"
