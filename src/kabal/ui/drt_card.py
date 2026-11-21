@@ -237,7 +237,7 @@ class DRTCard:
         # side-panel details: criterion curve of one spectrum and all its parameters
         self.exp_spectrum_sel = pn.widgets.Select(name="Details of", options=[], sizing_mode="stretch_width", margin=0)
         self.exp_criterion_pane = StyledPlotly(
-            height=260, sizing_mode="stretch_width",
+            height=260, sizing_mode="stretch_width", style_group="experiment", style_kind="drt_criterion", style_label="DRT criterion",
             config={"responsive": True, "scrollZoom": False, "displayModeBar": False},
         )  # fmt: skip
         self.exp_params = pn.pane.HTML("", sizing_mode="stretch_width")

@@ -677,6 +677,8 @@ class DashboardView:
                 footer += "<div style='font-size:12px; color:#475569;'>Not computed yet: close this view and press Compute on the panel.</div>"
             def _show() -> None:
                 self.overlay.plot.set_look(record_look(rec))  # the panel's colours, gradient and ranges (Phase 8d F2)
+                # "✎ Edit legend" in the expanded / presented panel (2026-11-21): the edit is stored in that panel's PlotSpec
+                self.overlay.plot.on_look_edited = lambda look, pid=panel_id: self._panel_look_edited(pid, look)
                 self.overlay.show(title, result.subtitle, result.figure, result.message, position, total, footer)
 
             _safe_execute(_show)

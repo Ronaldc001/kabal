@@ -23,6 +23,7 @@ import plotly.graph_objects as go
 
 from kabal.core.typeset import typeset
 from kabal.core.xrd.semiquant import LABEL, ScanSignals
+from kabal.ui.app_style import StyledPlotly
 from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
 from kabal.ui.section_card import NO_SHRINK, section_card
 
@@ -31,6 +32,7 @@ logger = logging.getLogger(__name__)
 MODE_LABELS = {"Phase signal share": "share", "Relative to internal standard": "standard"}
 X_LABELS = {"Bars per scan": "bars", "vs reaction path": "path", "vs potential": "potential"}
 PLOT_HEIGHT = 340
+STYLE_KIND = "xrd_semiquant"  # the Compare look of this plot (legend names and position, "✎ Edit legend", 2026-11-21)
 ND_HEIGHT = 10.0  # height (in % units) of the hatched "not determinable" segment drawn above a stacked share bar
 ND_TEXT = "n.d."
 SHARE_NOTE = "Shares are computed only over the phases determinable in each scan (at least one unambiguous matched peak)."
@@ -286,10 +288,16 @@ class SemiQuantCard:
         self.warn.object = "".join(
             f"<div class='kabal-xrd-sq-warn-msg' style='font-size:12px;color:#92400e;'>{html.escape(m)}</div>" for m in (msgs[:10] + ([SHARE_NOTE] if SHARE_NOTE in msgs[10:] else []))
         )
-        # a new pane each time: a Plotly pane keeps the size it was first drawn with
-        self.plot_box.objects = [pn.pane.Plotly(fig, sizing_mode="stretch_width", height=PLOT_HEIGHT, margin=0,
-                                                config={"displaylogo": False, "responsive": True, "displayModeBar": False},
-                                                css_classes=["kabal-xrd-sq-figure"])]  # fmt: skip  (no modebar: it covered the title)
+        # a new pane each time: a Plotly pane keeps the size it was first drawn with. A StyledPlotly, so the legend has "✎ Edit legend"
+        # (2026-11-21); the edit mode carries over to the new pane
+        old = self.plot_box.objects[0] if self.plot_box.objects else None
+        pane = StyledPlotly(fig, style_group="compare", style_kind=STYLE_KIND, style_label="XRD semi-quantification",
+                            sizing_mode="stretch_width", height=PLOT_HEIGHT, margin=0,
+                            config={"displaylogo": False, "responsive": True, "displayModeBar": False},
+                            css_classes=["kabal-xrd-sq-figure"])  # fmt: skip  (no modebar: it covered the title)
+        if isinstance(old, StyledPlotly) and old.legend_edit:
+            pane.legend_edit = True
+        self.plot_box.objects = [pane]
         self.table.object = table_html(columns, mode, standard, standard_name)
         return msgs
 
