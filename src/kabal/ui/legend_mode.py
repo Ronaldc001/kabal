@@ -90,12 +90,28 @@ _RENDER = """
                     btn.dataset.order = String(order);
                     style(btn, (data.editing || []).indexOf(order) >= 0);
                     const g = gd.getBoundingClientRect();
-                    const w = btn.offsetWidth || 90;
-                    let x = b.right - w, y = b.bottom + 4;
-                    if (y + 22 > g.bottom) y = b.top - 24;  // no room under the legend: above it
-                    x = Math.max(g.left + 2, Math.min(x, g.right - w - 2));
+                    const w = btn.offsetWidth || 90, h = 20;
+                    // 2026-11-21: never over an axis title, tick labels, an annotation or the mode bar (the "✓ Done" button sat on the
+                    // x-axis title of a plot whose legend is under it): the first free spot around the legend, else the plot's top right
+                    const obstacles = [];
+                    for (const el of gd.querySelectorAll('.g-xtitle, .g-ytitle, .xtick text, .ytick text, .annotation, .modebar, .gtitle')) {
+                        const r = el.getBoundingClientRect();
+                        if (r.width > 0 && r.height > 0) obstacles.push(r);
+                    }
+                    const free = (x, y) => x >= g.left + 2 && x + w <= g.right - 2 && y >= g.top + 2 && y + h <= g.bottom - 2
+                        && obstacles.every((r) => x + w + 2 <= r.left || x - 2 >= r.right || y + h + 2 <= r.top || y - 2 >= r.bottom);
+                    const spots = [
+                        [b.right - w, b.bottom + 4], [b.right - w, b.top - h - 4], [b.right + 6, b.top], [b.left - w - 6, b.top],
+                        [b.left, b.bottom + 4], [b.left, b.top - h - 4], [g.right - w - 4, g.top + 4], [g.left + 4, g.top + 4],
+                    ];
+                    let spot = spots.find(([sx, sy]) => free(sx, sy));
+                    if (!spot) {
+                        spot = [b.right - w, b.bottom + 4];
+                        if (spot[1] + h + 2 > g.bottom) spot[1] = b.top - h - 4;
+                    }
+                    const x = Math.max(g.left + 2, Math.min(spot[0], g.right - w - 2));
                     btn.style.left = Math.round(x - g.left) + 'px';
-                    btn.style.top = Math.round(y - g.top) + 'px';
+                    btn.style.top = Math.round(spot[1] - g.top) + 'px';
                     btn.style.display = 'block';
                 }
             };

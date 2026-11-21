@@ -76,6 +76,24 @@ def _wait(cond: Callable[[], bool], page: Page, timeout_s: float = 10.0) -> bool
     return bool(cond())
 
 
+#: 2026-11-21 (second round): the "✓ Done" / "✎ Edit legend" button never covers an axis title, a tick label or an annotation
+TOGGLE_OVERLAPS_JS = """(host) => {
+  const deep = (root, sel, out) => { root.querySelectorAll(sel).forEach((n) => out.push(n));
+    root.querySelectorAll('*').forEach((n) => { if (n.shadowRoot) deep(n.shadowRoot, sel, out); }); return out; };
+  const plot = deep(host, '.js-plotly-plot', [])[0] || (host.shadowRoot && deep(host.shadowRoot, '.js-plotly-plot', [])[0]);
+  const btn = plot && plot.querySelector(':scope > .kabal-legend-mode');
+  if (!btn) return {error: 'no toggle'};
+  const b = btn.getBoundingClientRect();
+  const hits = [];
+  for (const el of plot.querySelectorAll('.g-xtitle, .g-ytitle, .xtick text, .ytick text, .annotation')) {
+    const r = el.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0 && !(b.right <= r.left || b.left >= r.right || b.bottom <= r.top || b.top >= r.bottom))
+      hits.push({cls: el.getAttribute('class'), text: (el.textContent || '').slice(0, 40)});
+  }
+  return {label: btn.textContent, rect: [b.left, b.top, b.width, b.height], hits};
+}"""
+
+
 def _rename_first_entry(page: Page, scope: str, new: str, stored: Callable[[], dict]) -> None:
     """Edit mode on the plot in ``scope``, rename its first legend entry, check the look, Done."""
     toggle = page.locator(f"{scope} .kabal-legend-mode").first
@@ -159,4 +177,9 @@ def test_visual_edit_legend_on_the_xrd_semiquant_plot(page: Page, real_server: s
     assert any("LPSCl" in " ".join(p["names"]) for p in plots), plots  # the semi-quantification legend is one of them
     _rename_first_entry(page, ".kabal-xrd-sq-plot", "LPSCl (internal std)",
                         lambda: app_style.view_look("compare", "xrd_semiquant").legends)  # fmt: skip
-    page.locator(".kabal-xrd-cmp-sq").first.screenshot(path=str(ARTIFACTS / "x1121_p3_xrd_semiquant.png"))
+    page.mouse.move(3, 3)
+    page.wait_for_timeout(900)  # the bridge places the button every 400 ms
+    placed = page.locator(".kabal-xrd-sq-plot").first.evaluate(TOGGLE_OVERLAPS_JS)
+    (ARTIFACTS / "x1121b_p7_done_button.txt").write_text(json.dumps(placed, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+    assert "Done" in placed.get("label", "") and placed["hits"] == [], placed  # in edit mode, clear of the axis titles and tick labels
+    page.locator(".kabal-xrd-cmp-sq").first.screenshot(path=str(ARTIFACTS / "x1121b_p7_done_button.png"))
