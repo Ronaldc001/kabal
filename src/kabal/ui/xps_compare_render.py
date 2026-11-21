@@ -449,9 +449,31 @@ def auto_subtitle(spec: Any) -> str:
     return " · ".join(bits)
 
 
+def store_for(catalog: Any, analysis: dict[str, Any] | None) -> XpsStore:
+    """The store a Compare plot or a panel reads: the analysis it names (``xps_analysis``), else the ★ primary of each sample."""
+    from kabal.core.xps.analyses import PRIMARY
+
+    name = str((analysis or {}).get("xps_analysis") or "").strip()
+    return XpsStore(catalog, analysis=name or PRIMARY)
+
+
+def analysis_notes(store: XpsStore, ids: list[str], name: str) -> list[str]:
+    """A named analysis missing in some samples: they are drawn with their primary analysis (said in the notes)."""
+    from kabal.core.xps import analyses as an
+
+    if not name:
+        return []
+    missing = []
+    for e in ordered_entries(store, ids):
+        if an.resolve_exact(store._raw_entry(e.acq_id).sample_settings, name) is None:
+            missing.append(e.name)
+    return [f"No analysis “{name}” in {', '.join(missing)}: drawn with its ★ primary analysis"] if missing else []
+
+
 def render_xps_spec(spec: Any, catalog: Any, result: Any) -> None:
-    """Fill a dashboard panel's ``result`` from an XPS spec (the samples' current calibrations, backgrounds and fits)."""
-    store = XpsStore(catalog)
+    """Fill a dashboard panel's ``result`` from an XPS spec (the samples' current calibrations, backgrounds and fits of the analysis the
+    panel names, else of each sample's ★ primary analysis)."""
+    store = store_for(catalog, spec.analysis)
     present = [r.id for r in spec.experiments if store.get(r.id) is not None]
     result.title = auto_title(spec)
     result.subtitle = auto_subtitle(spec)
@@ -479,7 +501,7 @@ def render_xps_spec(spec: Any, catalog: Any, result: Any) -> None:
         result.message = f"This XPS panel could not be drawn: {exc}"
         return
     result.figure = fig
-    result.notes += notes
+    result.notes += notes + analysis_notes(store, present, str(spec.analysis.get("xps_analysis") or ""))
 
 
 
@@ -500,5 +522,6 @@ __all__ = [
     "render_xps_spec",
     "snapshot_changes",
     "spectra",
+    "store_for",
     "with_fresh_snapshot",
 ]

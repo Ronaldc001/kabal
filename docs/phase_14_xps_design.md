@@ -1439,3 +1439,26 @@ shows the current fit (the snapshot is a Dashboard property); its next ☆ saves
 **Decisions taken unattended.** The preset's line is matched on the element line (`S 2p`), so the peak measured is the strongest of the
 doublet (2p3/2 for S, Cl, P); one level of undo only; the preview is never stored and is dropped when the ticked samples or the region
 change.
+
+### 17.24 Round of 2026-11-21, as built: card layout, Calibrate all references, named analyses
+
+* **Card layout.** The XPS card and the sample pane were capped at the pane's height (Bokeh's default `max-height: 100%`), so in step ④
+  the step panel overflowed under the plot and "Chemical states of this sample" was hidden. Both now grow with their content
+  (`max-height: none`). `tests/test_visual_xps_layout.py` measures every leaf block of the card at 1280 px in steps ①–④ (no two
+  intersect; none is below the card's edge).
+* **Calibrate all ticked samples** (Compare) offers the same references as the Experiment calibration: C 1s, every saved preset (read
+  again at each preview) and **Internal peak** (a region measured by the ticked samples, with how many have it, and the typed BE;
+  `core.xps.calibrate_many.internal_source`). Samples without that region are listed as skipped.
+* **Named analyses (schema v20, `core.xps.analyses`).** A sample holds several analyses; each is its calibration (+ undo), backgrounds,
+  fits (components, constraints, chemical-state names, results), the lines included in atomic % and the depth-profile choices. The
+  sample's identity, region copies, RSFs, chemical-state list, doublets and presets are shared. The working fields of earlier phases are
+  always the **active** analysis (the card edits them as before); the others are snapshots in `meta.sample.analyses`. Card header:
+  Analysis ▾, + New (empty: as measured, default backgrounds, no fits), ⧉ Duplicate (independent deep copy), ✎ Rename, ★ Primary,
+  🗑 Delete (type "yes"; never the last), ⤓ Export analysis (.zip: `analysis.json`, `components.csv`, `quantification_lines.csv`,
+  `chemical_states.csv`). Compare and the Dashboard read through `XpsStore(catalog, analysis=…)`: the ★ primary of each sample, or an
+  analysis name chosen in Compare (PlotSpec `analysis.xps_analysis`, "" = primary; a sample without that name uses its primary and the
+  notes say so). A write through such a view (Calibrate all) lands in the analysis shown, never in the card's working state. The v19 → v20
+  migration writes each sample's current work as "Default" (active, primary); the project is backed up first, as for every migration.
+* **Decisions taken in this run (to review).** RSFs and the chemical-state list stay project-wide (not per analysis); region-copy
+  choices stay per sample; analysis names are matched across samples by name (case and spacing ignored); regrouping samples keeps the
+  target's analyses.

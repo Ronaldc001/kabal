@@ -167,7 +167,7 @@ def test_migration_v17_to_v18_groups_the_files_of_a_project(tmp_path: Path) -> N
     con.close()
     db = ProjectDatabase.open(path)
     try:
-        assert db.migration_message and "migrated to schema v19" in db.migration_message
+        assert db.migration_message and "migrated to schema v20" in db.migration_message
         store = XpsStore(CatalogManager(db))
         entries = store.list_acquisitions()
         assert [e.acq_id for e in entries] == [a.acq_id, d.acq_id]

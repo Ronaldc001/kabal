@@ -586,14 +586,13 @@ class DashboardView:
         card = self.cards.get(panel_id)
         if card is None or self.catalog is None or self.store is None or get_busy_controller().is_busy:
             return
-        from kabal.storage.xps import XpsStore
-        from kabal.ui.xps_compare_render import with_fresh_snapshot
+        from kabal.ui.xps_compare_render import store_for, with_fresh_snapshot
 
         parsed = ps.parse(card.record.spec_json)
         if not parsed.ok or parsed.spec is None or parsed.spec.kind not in ps.XPS_KINDS:
             return
         try:
-            fresh = with_fresh_snapshot(parsed.spec, XpsStore(self.catalog))
+            fresh = with_fresh_snapshot(parsed.spec, store_for(self.catalog, parsed.spec.analysis))
             card.record = self.store.update_panel(panel_id, spec=fresh)
         except Exception as exc:
             logger.exception("Could not refresh the XPS panel %s", panel_id)

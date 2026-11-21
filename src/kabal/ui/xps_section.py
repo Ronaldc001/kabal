@@ -43,6 +43,7 @@ from kabal.storage.xps import XpsAcquisition, XpsStore, XpsStoreError
 from kabal.ui.app_style import StyledPlotly
 from kabal.ui.drawer import Drawer
 from kabal.ui.style import ACCENT, BORDER, CARD_CONTAINER, COMPACT_CARD_MAX_PX, MUTED, SEGMENTED_CSS
+from kabal.ui.xps_analysis_bar import AnalysisBar
 from kabal.ui.xps_fit_step import FitStep
 from kabal.ui.xps_guide import StepState, status_html, step_state, stepper_items
 from kabal.ui.xps_plots import build_region_figure
@@ -590,8 +591,10 @@ class XpsSection:
             self.title, self.edit_btn, sizing_mode="stretch_width", margin=0, css_classes=["kabal-plot-card-header"],
             styles={"align-items": "center", "min-height": "32px", "flex": "0 0 auto", "gap": "8px"},
         )  # fmt: skip
+        #: named analyses (2026-11-21): which analysis of the sample the card shows and edits
+        self.analysis_bar = AnalysisBar(self)
         self.card = pn.Column(
-            header, self.header_chips, self.acq_select, self.view_select, self.region_select, self.part_select, self.steps_box,
+            header, self.header_chips, self.analysis_bar.panel, self.acq_select, self.view_select, self.region_select, self.part_select, self.steps_box,
             self.step_help_row,
             self.step_status, self.context_box, self.step_panel, self.plot_box, self.residual_help, self.survey_note, self.cal_line,
             self.profile_view.panel,
@@ -787,6 +790,7 @@ class XpsSection:
         finally:
             self._loading = False
         self.edit_drawer.set_subtitle(f"{acq.name} · {acq.acq_id}")
+        self.analysis_bar.refresh()
         self._show_controls()
         self._paint_sample()
         self._draw()

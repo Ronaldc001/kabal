@@ -21,6 +21,7 @@ import numpy as np
 import pandas as pd
 
 from kabal.core.xps import XPS_PARSER_VERSION
+from kabal.core.xps import analyses as an
 from kabal.core.xps.background import METHODS as BG_METHODS
 from kabal.core.xps.background import BackgroundResult, BackgroundSpec, compute_background
 from kabal.core.xps.calibrate_many import CalibrationSource, PlanRow
@@ -211,6 +212,14 @@ _SELECT = ", ".join(_COLUMNS)
 EDITABLE_FIELDS = {"name", "batch", "composition", "experiment_id", "state", "potential_V", "potential_source", "notes"}
 
 
+def _cal_dict(cal_json: str | None) -> dict[str, Any]:
+    try:
+        d = json.loads(cal_json) if cal_json else None
+    except ValueError:
+        d = None
+    return d if isinstance(d, dict) else {"reference": "none"}
+
+
 def _row_to_acq(row: tuple[Any, ...]) -> XpsAcquisition:
     d = dict(zip(_COLUMNS, row, strict=True))
     meta_json = d.pop("meta_json")
@@ -268,8 +277,159 @@ def atomic_rule(lines: list[dict[str, Any]]) -> tuple[dict[str, float], str | No
 class XpsStore:
     """CRUD of XPS acquisitions on top of a :class:`CatalogManager` connection."""
 
-    def __init__(self, catalog: CatalogManager) -> None:
+    def __init__(self, catalog: CatalogManager, analysis: str | None = None) -> None:
+        """``analysis`` (2026-11-21, named analyses): ``None`` = the working state (the active analysis of each sample, what the XPS card
+        edits); ``core.xps.analyses.PRIMARY`` = the ★ primary analysis of each sample (Compare, the Dashboard); a name = the analysis
+        of that name in each sample (else its primary). A write through a projection lands in the projected analysis."""
         self.catalog = catalog
+        self.analysis = analysis
+
+    # ---- named analyses (2026-11-21; ``core.xps.analyses``)
+
+    def _projected_id(self, acq: XpsAcquisition) -> str | None:
+        """The analysis this store shows for an entry when it is not the active one, else ``None``."""
+        if self.analysis is None or not acq.is_entry:
+            return None
+        aid = an.resolve(acq.sample_settings, self.analysis)
+        return None if aid == an.registry(acq.sample_settings)["active"] else aid
+
+    def _acq(self, row: tuple[Any, ...]) -> XpsAcquisition:
+        acq = _row_to_acq(row)
+        aid = self._projected_id(acq)
+        if aid is None:
+            return acq
+        sample, cal = an.project(acq.sample_settings, _cal_dict(acq.calibration_json), aid)
+        return replace(acq, meta={**acq.meta, "sample": sample}, calibration_json=json.dumps(cal))
+
+    def _raw_entry(self, entry_id: str) -> XpsAcquisition:
+        """The stored row of an entry, never projected."""
+        with self.catalog.lock:
+            row = self._con.execute(f"SELECT {_SELECT} FROM xps_acquisitions WHERE acq_id = ?", [entry_id]).fetchone()
+        if row is None:
+            raise XpsStoreError(f"XPS acquisition {entry_id} no longer exists.")
+        acq = _row_to_acq(row)
+        if not acq.is_entry:
+            raise XpsStoreError(f"{entry_id} is a file of the sample {acq.entry_id}; change the sample entry instead.")
+        return acq
+
+    def _for_write(self, entry_id: str, meta: dict[str, Any], cal_json: str | None) -> tuple[str, str | None]:
+        """``(meta_json, calibration_json)`` to store for an entry edited through this store: unchanged for the working state; for a
+        projected analysis the edit goes into that analysis' snapshot and the working fields stay as they are."""
+        if self.analysis is None:
+            return json.dumps(meta, default=str), cal_json
+        raw = self._raw_entry(entry_id)
+        aid = self._projected_id(raw)
+        if aid is None:
+            return json.dumps(meta, default=str), cal_json
+        edited = meta.get("sample") or {}
+        edited_cal = _cal_dict(cal_json if cal_json is not None else raw.calibration_json)
+        sample = an.write_back(raw.sample_settings, _cal_dict(raw.calibration_json), aid, edited, edited_cal)
+        return json.dumps({**meta, "sample": sample}, default=str), raw.calibration_json
+
+    def _write_analyses(self, entry_id: str, sample: dict[str, Any], cal: dict[str, Any] | None) -> XpsAcquisition:
+        """Store the working sample settings (with their registry) and, when given, the working calibration."""
+        raw = self._raw_entry(entry_id)
+        meta = {**raw.meta, "sample": sample}
+        cal_json = json.dumps(cal) if cal is not None else raw.calibration_json
+
+        def _do() -> None:
+            self._con.execute(
+                "UPDATE xps_acquisitions SET meta_json = ?, calibration_json = ?, updated_at = ? WHERE acq_id = ?",
+                [json.dumps(meta, default=str), cal_json, _now(), entry_id],
+            )
+
+        self._tx(_do)
+        return self.require(entry_id)
+
+    def list_analyses(self, entry_id: str) -> list[an.AnalysisInfo]:
+        """The named analyses of a sample (★ primary, the active one is what the card edits)."""
+        return an.infos(self._raw_entry(entry_id).sample_settings)
+
+    def active_analysis(self, entry_id: str) -> an.AnalysisInfo:
+        return next(i for i in self.list_analyses(entry_id) if i.active)
+
+    def primary_analysis(self, entry_id: str) -> an.AnalysisInfo:
+        return next(i for i in self.list_analyses(entry_id) if i.primary)
+
+    def _analysis_op(self, entry_id: str, fn: Any) -> Any:
+        try:
+            return fn(self._raw_entry(entry_id))
+        except an.AnalysisError as exc:
+            raise XpsStoreError(str(exc)) from exc
+
+    def switch_analysis(self, entry_id: str, analysis_id: str) -> XpsAcquisition:
+        """Open another analysis: the current one is kept as it is, the other's calibration, backgrounds, fits and quantification
+        choices become the working state."""
+        def op(raw: XpsAcquisition) -> XpsAcquisition:
+            sample, cal = an.switch(raw.sample_settings, _cal_dict(raw.calibration_json), analysis_id)
+            return self._write_analyses(entry_id, sample, cal)
+
+        out = self._analysis_op(entry_id, op)
+        logger.info("XPS %s: analysis %s opened", entry_id, analysis_id)
+        return out
+
+    def new_analysis(self, entry_id: str, name: str) -> str:
+        """A new, empty analysis (as measured, default backgrounds, no fits), opened; returns its id."""
+        def op(raw: XpsAcquisition) -> str:
+            sample, cal, new_id = an.add(raw.sample_settings, _cal_dict(raw.calibration_json), name)
+            self._write_analyses(entry_id, sample, cal)
+            return new_id
+
+        return self._analysis_op(entry_id, op)
+
+    def duplicate_analysis(self, entry_id: str, analysis_id: str | None = None, name: str | None = None) -> str:
+        """An independent copy of an analysis (default: the active one), opened; returns its id."""
+        def op(raw: XpsAcquisition) -> str:
+            src = analysis_id or an.registry(raw.sample_settings)["active"]
+            sample, cal, new_id = an.duplicate(raw.sample_settings, _cal_dict(raw.calibration_json), src, name)
+            self._write_analyses(entry_id, sample, cal)
+            return new_id
+
+        return self._analysis_op(entry_id, op)
+
+    def rename_analysis(self, entry_id: str, analysis_id: str, name: str) -> XpsAcquisition:
+        return self._analysis_op(entry_id, lambda raw: self._write_analyses(entry_id, an.rename(raw.sample_settings, analysis_id, name), None))
+
+    def set_primary_analysis(self, entry_id: str, analysis_id: str) -> XpsAcquisition:
+        """★: the analysis Compare and the Dashboard use for this sample (unless a panel names another one)."""
+        return self._analysis_op(entry_id, lambda raw: self._write_analyses(entry_id, an.set_primary(raw.sample_settings, analysis_id), None))
+
+    def delete_analysis(self, entry_id: str, analysis_id: str) -> XpsAcquisition:
+        """Delete an analysis (never the last one of a sample)."""
+        def op(raw: XpsAcquisition) -> XpsAcquisition:
+            sample, cal = an.delete(raw.sample_settings, _cal_dict(raw.calibration_json), analysis_id)
+            return self._write_analyses(entry_id, sample, cal)
+
+        out = self._analysis_op(entry_id, op)
+        logger.info("XPS %s: analysis %s deleted", entry_id, analysis_id)
+        return out
+
+    def analysis_state(self, entry_id: str, analysis_id: str) -> dict[str, Any]:
+        return self._analysis_op(entry_id, lambda r: an.state_of(r.sample_settings, _cal_dict(r.calibration_json), analysis_id))
+
+    def export_analysis(self, entry_id: str, analysis_id: str | None = None) -> dict[str, Any]:
+        """The parameters and results of one analysis (default: the active one), for ``Export analysis``: ``{"json": dict,
+        "components": rows, "quantification": rows, "species": rows}`` (rows = lists of dicts, one CSV each)."""
+        raw = self._raw_entry(entry_id)
+        reg = an.registry(raw.sample_settings)
+        aid = analysis_id or reg["active"]
+        info = next((i for i in an.infos(raw.sample_settings) if i.analysis_id == aid), None)
+        if info is None:
+            raise XpsStoreError(f"This sample has no analysis {aid}.")
+        view = XpsStore(self.catalog, analysis=f"id:{aid}")
+        state = an.state_of(raw.sample_settings, _cal_dict(raw.calibration_json), aid)
+        q = view.quantify(entry_id)
+        components = []
+        for r in q["lines"]:
+            _model, result, _stale = view.fit_record(entry_id, r["key"])
+            fitted = ((result or {}).get("model") or {}).get("components") or []
+            for c in fitted:  # the fitted values of every component (its parameters, limits, links and chemical-state name)
+                components.append({"line": r["line"], "region": r["key"], **{k: v for k, v in c.items() if not isinstance(v, (dict, list))}})
+        out = an.export_dict(info.name, aid, info.primary, state)
+        out.update(sample=raw.name, sample_id=entry_id, batch=raw.batch, calibration=view.calibration_label(view.require(entry_id).calibration),
+                   quantification={k: v for k, v in q.items() if k != "lines"} | {"lines": [{k: v for k, v in r.items() if k != "shares"} for r in q["lines"]]})  # fmt: skip
+        lines = [{k: v for k, v in r.items() if k not in ("shares",)} for r in q["lines"]]
+        return {"json": out, "components": components, "quantification": lines, "species": q["species"]}
 
     @property
     def _con(self) -> Any:
@@ -459,10 +619,12 @@ class XpsStore:
         meta["filename_tokens"] = tokens
         sets = ", ".join(f"{k} = ?" for k in vals)
 
+        meta_json, _cal = self._for_write(acq_id, meta, None)
+
         def _do() -> None:
             self._con.execute(
                 f"UPDATE xps_acquisitions SET {sets}, meta_json = ?, updated_at = ? WHERE acq_id = ?",
-                [*vals.values(), json.dumps(meta, default=str), _now(), acq_id],
+                [*vals.values(), meta_json, _now(), acq_id],
             )
 
         self._tx(_do)
@@ -477,11 +639,12 @@ class XpsStore:
         }
         meta["filename_tokens"] = tokens
         pot_source = "user" if acq.potential_V is not None else None
+        meta_json, _cal = self._for_write(acq_id, meta, None)
 
         def _do() -> None:
             self._con.execute(
                 "UPDATE xps_acquisitions SET meta_json = ?, potential_source = ?, updated_at = ? WHERE acq_id = ?",
-                [json.dumps(meta, default=str), pot_source, _now(), acq_id],
+                [meta_json, pot_source, _now(), acq_id],
             )
 
         self._tx(_do)
@@ -496,11 +659,12 @@ class XpsStore:
         if entry.calibration.to_json() != cal.to_json():
             sample["calibration_previous"] = json.loads(entry.calibration.to_json())
             meta["sample"] = sample
+        meta_json, cal_json = self._for_write(acq_id, meta, cal.to_json())
 
         def _do() -> None:
             self._con.execute(
                 "UPDATE xps_acquisitions SET calibration_json = ?, meta_json = ?, updated_at = ? WHERE acq_id = ?",
-                [cal.to_json(), json.dumps(meta, default=str), _now(), acq_id],
+                [cal_json, meta_json, _now(), acq_id],
             )
 
         self._tx(_do)
@@ -589,11 +753,12 @@ class XpsStore:
         else:
             sample[key] = value
         meta["sample"] = sample
+        meta_json, _cal = self._for_write(entry_id, meta, None)
 
         def _do() -> None:
             self._con.execute(
                 "UPDATE xps_acquisitions SET meta_json = ?, updated_at = ? WHERE acq_id = ?",
-                [json.dumps(meta, default=str), _now(), entry_id],
+                [meta_json, _now(), entry_id],
             )
 
         self._tx(_do)
@@ -1446,6 +1611,8 @@ class XpsStore:
         which keeps its own settings and takes the values it lacked (experiment link, state, potential, composition), the absorbed
         entry's backgrounds / fits / region choices (the target's win on a clash) and its calibration when the target has none. The
         points and files are never changed; :meth:`detach_file` undoes one merge."""
+        if self.analysis is not None:
+            raise XpsStoreError("Regrouping is done on the samples themselves, not on a view of one analysis.")
         plan = plan or self.regroup_plan()
         for step in plan.steps:
             target = self.require_entry(step.target)
@@ -1483,6 +1650,8 @@ class XpsStore:
     def detach_file(self, acq_id: str) -> XpsAcquisition:
         """Make a file that is not the first of its sample an entry of its own (two samples grouped by mistake). It keeps the batch /
         name / state values stored when it was imported, with no calibration; its regions leave the old entry."""
+        if self.analysis is not None:
+            raise XpsStoreError("Detach a file from the sample itself, not from a view of one analysis.")
         acq = self.require(acq_id)
         if acq.is_entry:
             raise XpsStoreError(f"{acq_id} is the sample entry itself; detach its other files instead.")
@@ -1516,7 +1685,7 @@ class XpsStore:
     def get(self, acq_id: str) -> XpsAcquisition | None:
         with self.catalog.lock:
             row = self._con.execute(f"SELECT {_SELECT} FROM xps_acquisitions WHERE acq_id = ?", [acq_id]).fetchone()
-        return _row_to_acq(row) if row else None
+        return self._acq(row) if row else None
 
     def require(self, acq_id: str) -> XpsAcquisition:
         acq = self.get(acq_id)
@@ -1544,7 +1713,7 @@ class XpsStore:
                 f"SELECT {_SELECT} FROM xps_acquisitions WHERE coalesce(sample_id, acq_id) = ? ORDER BY (acq_id <> ?), acq_id",
                 [entry_id, entry_id],
             ).fetchall()
-        return [_row_to_acq(r) for r in rows]
+        return [self._acq(r) for r in rows]
 
     def sample_regions(self, entry_id: str, scope: str | None = None) -> list[SampleRegion]:
         """Every region of every file of a sample: the survey(s) first, then file order (``core.xps.samples.order_regions``). With
@@ -1601,7 +1770,7 @@ class XpsStore:
         """Every stored file (entries and the files that joined them), in id order."""
         with self.catalog.lock:
             rows = self._con.execute(f"SELECT {_SELECT} FROM xps_acquisitions ORDER BY acq_id").fetchall()
-        return [_row_to_acq(r) for r in rows]
+        return [self._acq(r) for r in rows]
 
     def list_acquisitions(self, experiment_id: str | None = None, batch: str | None = None) -> list[XpsAcquisition]:
         """Sample entries in batch / date / name order; ``batch=""`` selects the ones without a batch."""
@@ -1617,12 +1786,12 @@ class XpsStore:
             rows = self._con.execute(
                 sql + " ORDER BY coalesce(batch, ''), coalesce(acquired_date, ''), name, acq_id", params
             ).fetchall()
-        return [_row_to_acq(r) for r in rows]
+        return [self._acq(r) for r in rows]
 
     def find_by_hash(self, file_hash: str) -> list[XpsAcquisition]:
         with self.catalog.lock:
             rows = self._con.execute(f"SELECT {_SELECT} FROM xps_acquisitions WHERE file_hash = ?", [file_hash]).fetchall()
-        return [_row_to_acq(r) for r in rows]
+        return [self._acq(r) for r in rows]
 
     def file_bytes(self, acq_id: str) -> bytes | None:
         with self.catalog.lock:

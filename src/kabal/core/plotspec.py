@@ -377,7 +377,9 @@ XPS_ALIGN_FIELDS: dict[str, Field] = {
     "target_eV": _f("float", None, nullable=True),
 }
 #: what each XPS sample contributed when the panel was saved (``ui/xps_compare_render.capture_snapshot``); empty = follow the samples
-_XPS_SNAPSHOT = {"snapshot": _f("json", {})}
+#: 2026-11-21, named analyses: which analysis of each sample the panel draws ("" = the ★ primary of each sample; else an analysis
+#: name, matched in each sample, the primary where a sample has no analysis of that name)
+_XPS_SNAPSHOT = {"snapshot": _f("json", {}), "xps_analysis": _f("str", "")}
 _XPS_REGION = {
     **_XPS_SNAPSHOT,
     "samples": _f("strlist", []),

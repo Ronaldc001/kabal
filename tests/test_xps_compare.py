@@ -167,7 +167,7 @@ def test_spec_round_trip_and_dashboard_panel(samples, app: KabalApp) -> None:  #
         display={"show_grid": False},
     )  # fmt: skip
     back = ps.parse(ps.to_json(spec))
-    assert back.ok and back.spec.analysis == {**spec.analysis, "snapshot": {}} and back.spec.kind == "xps_overlay"  # no snapshot: follows the samples
+    assert back.ok and back.spec.analysis == {**spec.analysis, "snapshot": {}, "xps_analysis": ""} and back.spec.kind == "xps_overlay"  # no snapshot: follows the samples
     res = panel_render.render_spec(back.spec, app.catalog)
     assert res.figure is not None and len(res.figure.data) == 3 and res.title.startswith("XPS overlay · S 2p")
     assert "aligned" in res.subtitle

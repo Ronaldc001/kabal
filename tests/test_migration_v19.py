@@ -39,7 +39,7 @@ def test_v18_project_migrates_typed_names_kept_file_names_demoted(tmp_path: Path
     _make_v18(path)
     db = ProjectDatabase.open(path)
     try:
-        assert CURRENT_SCHEMA_VERSION == 19
+        assert CURRENT_SCHEMA_VERSION == 20  # v20 = XPS named analyses (2026-11-21)
         cat = CatalogManager(db)
         e1, e2, e3 = (cat.get_experiment(f"EXP-000{i}") for i in (1, 2, 3))
         assert (e1["name_source"], e1["name_confirmed"]) == ("user", True)

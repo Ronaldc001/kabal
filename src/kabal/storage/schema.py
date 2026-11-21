@@ -20,7 +20,7 @@ import duckdb
 
 logger = logging.getLogger(__name__)
 
-CURRENT_SCHEMA_VERSION = 19
+CURRENT_SCHEMA_VERSION = 20
 
 
 class DatabaseVersionError(Exception):
@@ -1424,6 +1424,44 @@ def migrate_v18_to_v19(con: duckdb.DuckDBPyConnection) -> None:
     if archive:
         con.execute("INSERT OR REPLACE INTO app_meta (key, value) VALUES (?, ?)", [NAME_SOURCE_ARCHIVE_KEY, json.dumps(archive)])
         logger.info("v19: experiment name sources: %s", archive)
+    con.execute("CHECKPOINT;")
+
+
+@register_migration(from_version=19)
+def migrate_v19_to_v20(con: duckdb.DuckDBPyConnection) -> None:
+    """Migrate schema from v19 to v20 (the user's request of 2026-11-21): named XPS analyses. Each sample entry's current analysis (its
+    calibration, backgrounds, fits, chemical-state names and quantification choices, which stay where they are as the working state)
+    becomes its first analysis "Default", active and ★ primary (``meta.sample.analyses``; ``core.xps.analyses``). No column changes;
+    nothing else is touched (the automatic backup of the project is made before any migration)."""
+    import json
+
+    from kabal.core.xps import analyses as an
+
+    tables = {r[0] for r in con.execute("SELECT table_name FROM information_schema.tables").fetchall()}
+    if "xps_acquisitions" not in tables:
+        con.execute("CHECKPOINT;")
+        return
+    rows = con.execute(
+        "SELECT acq_id, meta_json FROM xps_acquisitions WHERE sample_id IS NULL OR sample_id = acq_id ORDER BY acq_id"
+    ).fetchall()
+    done = []
+    for acq_id, meta_json in rows:
+        try:
+            meta = json.loads(meta_json) if meta_json else {}
+        except ValueError:
+            logger.warning("v20: XPS %s has unreadable settings; left as it is (it opens with one analysis, Default)", acq_id)
+            continue
+        if not isinstance(meta, dict):
+            continue
+        sample = meta.get("sample") if isinstance(meta.get("sample"), dict) else {}
+        if sample.get("analyses"):
+            continue
+        sample["analyses"] = an.registry(sample)
+        meta["sample"] = sample
+        con.execute("UPDATE xps_acquisitions SET meta_json = ? WHERE acq_id = ?", [json.dumps(meta, default=str), acq_id])
+        done.append(acq_id)
+    if done:
+        logger.info("v20: XPS samples given their first analysis 'Default': %s", ", ".join(done))
     con.execute("CHECKPOINT;")
 
 

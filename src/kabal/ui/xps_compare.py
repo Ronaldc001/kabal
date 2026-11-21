@@ -16,6 +16,7 @@ from typing import Any
 import panel as pn
 
 from kabal.core.plotspec import ExperimentRef, PlotSpec
+from kabal.core.xps import analyses as an
 from kabal.core.xps.calibrate_many import (
     C1S_SOURCE_ID,
     INTERNAL_SOURCE_ID,
@@ -53,6 +54,7 @@ PRIMARY = """
 .bk-btn:hover { background: #2a4a75 !important; }
 """
 HEAD = "<div style='font-size:13px; font-weight:700; color:#1f3a5f; margin-top:8px;'>{}</div>"
+PRIMARY_LABEL = "★ Primary analysis of each sample"
 
 
 def _num(text: Any) -> float | None:
@@ -79,6 +81,9 @@ class XpsCompare:
         self.samples = pn.widgets.MultiChoice(name="XPS samples", options={}, value=[], visible=False, css_classes=["kabal-xps-cmp-samples"], **w)
         self.samples_note = pn.pane.HTML("", margin=(2, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-cmp-ticked"])
         self.line = pn.widgets.Select(name="Region", options=[], css_classes=["kabal-xps-cmp-line"], **w)
+        #: named analyses (2026-11-21): the ★ primary analysis of each sample, or the analysis of one name in every sample
+        self.analysis_sel = pn.widgets.Select(name="Analysis", options={PRIMARY_LABEL: ""}, value="", css_classes=["kabal-xps-cmp-analysis"],
+                                              description="Which analysis of each sample is drawn (and calibrated by Calibrate all)", **w)  # fmt: skip
         self.show = pn.widgets.RadioButtonGroup(
             name="Show", options=list(SHOW), value="Data", stylesheets=[SEGMENTED_CSS], css_classes=["kabal-xps-cmp-show"],
             margin=(8, 0, 0, 0),
@@ -152,10 +157,10 @@ class XpsCompare:
             pn.pane.HTML(HEAD.format("XPS samples and region"), margin=0),
             pn.pane.HTML(HELP.format("Tick XPS samples in the Library; each keeps its own calibration, background and fit. "
                                      "Dashed curves are sputtered depth profiles."), margin=(2, 0, 0, 0)),
-            self.samples_note, self.samples, self.line, self._spectra_part, self.cal_box, self.shares_x, self.grid, self.notes,
+            self.samples_note, self.samples, self.line, self.analysis_sel, self._spectra_part, self.cal_box, self.shares_x, self.grid, self.notes,
             margin=(8, 0, 0, 0), sizing_mode="stretch_width", visible=False, css_classes=["kabal-xps-compare-box"],
         )  # fmt: skip
-        for wd in (self.samples, self.line, self.show, self.norm, self.offset, self.align_on, self.align_lo, self.align_hi,
+        for wd in (self.samples, self.line, self.analysis_sel, self.show, self.norm, self.offset, self.align_on, self.align_lo, self.align_hi,
                    self.align_target, self.align_eV, self.shares_x, self.grid):  # fmt: skip
             wd.param.watch(self._changed, "value")
         self._synced_for: tuple | None = None
@@ -167,8 +172,32 @@ class XpsCompare:
 
     @property
     def store(self) -> XpsStore | None:
+        """The samples as the chosen analysis shows them (the ★ primary of each sample unless an analysis name is chosen)."""
         cat = getattr(self.host, "catalog", None)
-        return XpsStore(cat) if cat is not None else None
+        return XpsStore(cat, analysis=(self.analysis_sel.value or an.PRIMARY)) if cat is not None else None
+
+    def _fill_analyses(self, store: XpsStore) -> None:
+        """★ primary, then every analysis name found in the chosen samples (with how many have it)."""
+        ids = list(self.samples.value)
+        counts: dict[str, tuple[str, int]] = {}
+        for e in xr.ordered_entries(store, ids):
+            for info in store.list_analyses(e.acq_id):
+                key = info.name.casefold()
+                name, n = counts.get(key, (info.name, 0))
+                counts[key] = (name, n + 1)
+        n_all = len(xr.ordered_entries(store, ids))
+        opts = {PRIMARY_LABEL: ""}
+        for name, n in counts.values():
+            opts[f"{name} ({'all' if n == n_all else f'{n} of {n_all}'})"] = name
+        cur = self.analysis_sel.value
+        if cur and cur not in opts.values():
+            opts[f"{cur} (not in these samples)"] = cur
+        was, self._silent = self._silent, True
+        try:
+            self.analysis_sel.options = opts
+            self.analysis_sel.value = cur if cur in opts.values() else ""
+        finally:
+            self._silent = was
 
     def available(self) -> bool:
         store = self.store
@@ -277,6 +306,7 @@ class XpsCompare:
         store = self.store
         if store is None:
             return
+        self._fill_analyses(store)
         lines = xr.line_options(store, list(self.samples.value))
         cur = self.line.value
         self.line.options = lines
@@ -306,7 +336,7 @@ class XpsCompare:
                 self._fill_lines()
             finally:
                 self._silent = False
-        if event.obj in (self.samples, self.line):
+        if event.obj in (self.samples, self.line, self.analysis_sel):
             self._clear_plan()  # a preview belongs to the samples it was made for
         if event.obj in (self.align_lo, self.align_hi):
             self._auto_window = False  # typed by the user: keep it
@@ -513,11 +543,12 @@ class XpsCompare:
         align = {"mode": "off", "window": None, "target": TARGETS[self.align_target.value], "target_eV": _num(self.align_eV.value)}
         if self.align_on.value and lo is not None and hi is not None and lo != hi:
             align.update(mode="peak", window=[min(lo, hi), max(lo, hi)])
+        which = {"xps_analysis": self.analysis_sel.value} if self.analysis_sel.value else {}
         if self.is_active() and self.kind == "xps_shares":
-            return {"samples": list(self.samples.value), "line": self.line.value or "", "x_mode": SHARES_X[self.shares_x.value]}
+            return {"samples": list(self.samples.value), "line": self.line.value or "", "x_mode": SHARES_X[self.shares_x.value], **which}
         return {
             "samples": list(self.samples.value), "line": self.line.value or "", "show": SHOW[self.show.value],
-            "normalise": NORMS[self.norm.value], "align": align,
+            "normalise": NORMS[self.norm.value], "align": align, **which,
         }  # fmt: skip
 
     def display(self) -> dict[str, Any]:
@@ -537,6 +568,7 @@ class XpsCompare:
         else:
             extra = []
         fig, notes = xr.build(store, self.kind, a, self.display())
+        notes = notes + xr.analysis_notes(store, list(self.samples.value), self.analysis_sel.value or "")
         if self.align_on.value and self.kind != "xps_shares":
             self._add_select_helper(fig)
             self._watch_pane()
@@ -576,7 +608,12 @@ class XpsCompare:
             self.samples.value = present
             self.host.selected_xps_ids = list(present)
             self.samples_note.object = self._ticked_note(present, {f"{r.name or r.id} ({r.id})": r.id for r in spec.experiments}, True)
+            self.analysis_sel.value = ""
             self._fill_lines()
+            want = str(a.get("xps_analysis") or "")
+            if want and want not in self.analysis_sel.options.values():
+                self.analysis_sel.options = {**self.analysis_sel.options, f"{want} (not in these samples)": want}
+            self.analysis_sel.value = want
             if a.get("line") in self.line.options:
                 self.line.value = a["line"]
             inv = {v: k for k, v in SHOW.items()}

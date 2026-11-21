@@ -65,6 +65,13 @@ def test_visual_calibrate_all_offers_presets_and_an_internal_peak(page: Page, ca
         visual_wait.idle(page)
     visual_wait.compare_plot(page, "XPS")
     page.wait_for_selector(".kabal-xps-compare-box", state="visible", timeout=15000)
+    # named analyses (2026-11-21): Compare draws the ★ primary analysis of each sample unless a name is chosen
+    an_opts = page.locator(".kabal-xps-cmp-analysis select").first.evaluate("s => [...s.options].map(o => o.textContent)")
+    lines.append(f"Analysis options: {an_opts!r}")
+    assert an_opts == ["★ Primary analysis of each sample", "Default (all)"]
+    page.locator(".kabal-xps-cmp-analysis").first.scroll_into_view_if_needed()
+    page.mouse.move(5, 995)
+    page.locator(".kabal-xps-compare-box").first.screenshot(path=str(ARTIFACTS / "x1121_p5_compare_analysis.png"))
     sel = page.locator(".kabal-xps-cmp-cal-source select").first
     sel.scroll_into_view_if_needed()
     options = sel.evaluate("s => [...s.options].map(o => o.textContent)")

@@ -62,4 +62,7 @@ Also open: the rest of section 19.6 (asymmetric labels, standalone CA, section 9
 Round of 2026-11-19/20 (awaiting review, `docs/run_report_1119_xrd.md`): legend "✎ Edit legend" mode; labels: a name read from a
 file is not a display name (schema **v19** = `experiments.name_source` / `name_confirmed`); XRD heatmap saturation and two-scale colour
 bar, several CIF files at once, scan order (Potential | Reaction path | Acquisition order), Identify peaks (`core/xrd/identify.py`).
+Round of 2026-11-21 (awaiting review, `docs/phase_14_xps_design.md` 17.24): XRD semi-quant "not determinable" phases, XPS card
+layout, "✎ Edit legend" on every plot, Calibrate all with presets / Internal peak, named XPS analyses (schema **v20**,
+`core/xps/analyses.py`).
 

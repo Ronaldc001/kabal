@@ -83,7 +83,7 @@ def _check(page: Page, name: str, log: list[str]) -> None:
     (ARTIFACTS / f"x1121_p2_overlaps_{name}.txt").write_text("\n".join(log) + "\n", encoding="utf-8", newline="\n")
     page.mouse.move(5, 5)
     # the card sits in an inner scroll area: a window as tall as the card for the picture only (the width stays 1280)
-    page.set_viewport_size({"width": 1280, "height": int(card["y"] + card["h"] + 60)})
+    page.set_viewport_size({"width": 1280, "height": int(card["h"] + 400)})  # the card plus the app header above it
     visual_wait.idle(page)
     page.wait_for_timeout(300)
     page.locator(".kabal-xps-card").first.screenshot(path=str(ARTIFACTS / f"x1121_p2_{name}.png"))
