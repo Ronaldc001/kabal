@@ -99,7 +99,7 @@ def test_overlay_in_reaction_path_order_on_each_calibrated_axis(samples) -> None
     prist = fig.data[0]
     assert float(np.asarray(prist.x)[int(np.argmax(prist.y))]) == pytest.approx(163.3, abs=0.06)
     assert not any("different energy references" in (a.text or "") for a in fig.layout.annotations)
-    assert notes == ["All spectra are surface-only (no sputtering)."]
+    assert notes == ["3 samples", "All spectra are surface-only (no sputtering)."]  # 2026-11-21: the count is a note (no title)
 
 
 def test_align_spectra_is_reversible_and_shown_in_the_legend(samples) -> None:
@@ -150,10 +150,12 @@ def test_shares_by_chemical_state_name_across_samples(samples) -> None:
     assert {t.name for t in fig.data} == {"Li2S", "PS4^3-"} and all(t.type == "bar" for t in fig.data)
     li2s = next(t for t in fig.data if t.name == "Li2S")
     assert len(li2s.x) == 2 and all(0 < v <= 100 for v in li2s.y)
-    assert any("B21_prist_01" in n and "not fitted" in n for n in notes)  # the pristine sample has no fit
-    vs, _ = xr.figure_shares(store, {"samples": ids, "line": "S 2p", "x_mode": "potential"}, {})
+    # 2026-11-21: never silent: "N of M samples" and each skipped sample with why
+    assert notes[0] == "2 of 3 samples" and "Skipped B21_prist_01: not fitted in its primary analysis (step ③)" in notes
+    vs, _ = xr.figure_shares(store, {"samples": ids, "line": "S 2p", "x_mode": "potential"}, {})  # an older spec: Potential order
     li = next(t for t in vs.data if t.name == "Li2S")
-    assert sorted(li.x) == [-0.13, 2.1] and vs.layout.xaxis.title.text == "Potential (V)"
+    pots = {i: store.require(i).potential_V for i in ids}
+    assert [pots[x] for x in li.x] == sorted(pots[x] for x in li.x) and vs.layout.xaxis.title.text == "Potential"
 
 
 def test_spec_round_trip_and_dashboard_panel(samples, app: KabalApp) -> None:  # noqa: F811
@@ -202,6 +204,6 @@ def test_the_compare_view_offers_xps(samples, app: KabalApp) -> None:  # noqa: F
     notes = cv.apply_plot_spec(spec)
     assert notes == [] and x.align_on.value and x.norm.value == "Maximum = 1"
     cv._one_plot_selector.value = "XPS chemical states"
-    assert cv.active_one_plot_type == "XPS chemical states" and x.shares_x.visible and not x._spectra_part.visible
+    assert cv.active_one_plot_type == "XPS chemical states" and x.shares_part.visible and not x._spectra_part.visible
     x.view.value = "Stacked"  # the view selector of the XPS controls
     assert cv.active_one_plot_type == "XPS stacked" and x.offset.visible

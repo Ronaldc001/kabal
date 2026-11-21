@@ -15,6 +15,7 @@ from typing import Any
 
 import panel as pn
 
+from kabal.core import plot_text as ptx
 from kabal.core.plotspec import ExperimentRef, PlotSpec
 from kabal.core.xps import analyses as an
 from kabal.core.xps.calibrate_many import (
@@ -39,7 +40,9 @@ XPS_PLOT_TYPES = xr.XPS_PLOT_TYPES
 SHOW = {"Data": "data", "Data − background": "subtracted"}
 NORMS = {"None (counts/s)": "none", "Maximum = 1": "max", "Area = 1": "area"}
 TARGETS = {"First sample's peak": "first", "Typed energy": "typed"}
-SHARES_X = {"By sample": "samples", "Vs potential": "potential"}
+X_ORDERS = xr.X_ORDERS
+PATH_DIRECTIONS = xr.PATH_DIRECTIONS
+Y_MODES = xr.Y_MODES
 VIEWS = {"Overlay": "XPS overlay", "Stacked": "XPS stacked", "Chemical states": "XPS chemical states"}
 SELECT_HELPER = "align-select-helper"
 HELP = "<div style='font-size:12px; line-height:1.35; color:#5b5e64;'>{}</div>"
@@ -142,9 +145,25 @@ class XpsCompare:
         self.cal_source.param.watch(lambda _e: self._sync_boxes(), "value")
         for wd in (self.cal_internal_line, self.cal_internal_ev, self.cal_c1s_ev):
             wd.param.watch(lambda _e: self._clear_plan(), "value")
-        self.shares_x = pn.widgets.RadioButtonGroup(
-            name="Shares", options=list(SHARES_X), value="By sample", stylesheets=[SEGMENTED_CSS], margin=(8, 0, 0, 0),
-            css_classes=["kabal-xps-cmp-shares-x"],
+        # ---- "Chemical states" (2026-11-21): the x order of the samples, the y quantity, the sample labels
+        self.x_order = pn.widgets.RadioButtonGroup(
+            name="X order", options=list(X_ORDERS), value="Reaction path", stylesheets=[SEGMENTED_CSS], margin=(8, 0, 0, 0),
+            css_classes=["kabal-xps-cmp-x-order"],
+        )  # fmt: skip
+        self.reverse = pn.widgets.Checkbox(name="Reverse axis", value=False, margin=(4, 0, 0, 0), css_classes=["kabal-xps-cmp-reverse"])
+        self.path_dir = pn.widgets.Select(name="Reaction path", options=list(PATH_DIRECTIONS), value="Pristine → Discharge → Charge",
+                                          css_classes=["kabal-xps-cmp-path-dir"], **w)  # fmt: skip
+        self.y_mode = pn.widgets.Select(name="Y", options=list(Y_MODES), value="% of region", css_classes=["kabal-xps-cmp-y-mode"],
+                                        description="% of region: each state's share of the fitted region. Relative: each state's area ÷ "
+                                        "the area of a component of the region or of another line (±1σ)", **w)  # fmt: skip
+        self.y_ref = pn.widgets.Select(name="Reference", options={}, css_classes=["kabal-xps-cmp-y-ref"], **w)
+        #: the sample labels of the x axis: part of the plot's look (Style ▸ Titles & labels holds the same setting and the typed labels)
+        self.label_mode = pn.widgets.Select(name="Sample labels", options=ptx.LABEL_MODE_LABELS, value=ptx.DEFAULT_LABEL_MODE,
+                                            css_classes=["kabal-xps-cmp-label-mode"], **w)  # fmt: skip
+        self.label_mode.param.watch(lambda e: None if self._silent else self._label_mode_changed(e.new), "value")
+        self.shares_part = pn.Column(
+            pn.pane.HTML(HEAD.format("Chemical states"), margin=0), self.x_order, self.reverse, self.path_dir, self.y_mode, self.y_ref,
+            self.label_mode, margin=0, sizing_mode="stretch_width", css_classes=["kabal-xps-cmp-shares"],
         )  # fmt: skip
         self.grid = pn.widgets.Checkbox(name="Grid", value=False, margin=(8, 0, 0, 0))
         self.notes = pn.pane.HTML("", margin=(8, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-cmp-notes"])
@@ -157,11 +176,11 @@ class XpsCompare:
             pn.pane.HTML(HEAD.format("XPS samples and region"), margin=0),
             pn.pane.HTML(HELP.format("Tick XPS samples in the Library; each keeps its own calibration, background and fit. "
                                      "Dashed curves are sputtered depth profiles."), margin=(2, 0, 0, 0)),
-            self.samples_note, self.samples, self.line, self.analysis_sel, self._spectra_part, self.cal_box, self.shares_x, self.grid, self.notes,
+            self.samples_note, self.samples, self.line, self.analysis_sel, self._spectra_part, self.shares_part, self.cal_box, self.grid, self.notes,
             margin=(8, 0, 0, 0), sizing_mode="stretch_width", visible=False, css_classes=["kabal-xps-compare-box"],
         )  # fmt: skip
         for wd in (self.samples, self.line, self.analysis_sel, self.show, self.norm, self.offset, self.align_on, self.align_lo, self.align_hi,
-                   self.align_target, self.align_eV, self.shares_x, self.grid):  # fmt: skip
+                   self.align_target, self.align_eV, self.x_order, self.reverse, self.path_dir, self.y_mode, self.y_ref, self.grid):  # fmt: skip
             wd.param.watch(self._changed, "value")
         self._synced_for: tuple | None = None
         #: True while the Align window is the one suggested from the spectra (not typed or dragged by the user)
@@ -251,7 +270,11 @@ class XpsCompare:
             finally:
                 self._silent = was
         self._spectra_part.visible = k != "xps_shares"
-        self.shares_x.visible = k == "xps_shares"
+        self.shares_part.visible = k == "xps_shares"
+        self.reverse.visible = self.x_order.value == "Potential"
+        self.path_dir.visible = self.x_order.value == "Reaction path"
+        self.y_ref.visible = self.y_mode.value != "% of region"
+        self._show_label_mode()
         self.offset.visible = k == "xps_stack"
         self.align_box.visible = bool(self.align_on.value) and k != "xps_shares"
         self.align_eV.visible = self.align_target.value == "Typed energy"
@@ -312,6 +335,42 @@ class XpsCompare:
         self.line.options = lines
         self.line.value = cur if cur in lines else (next((x for x in ("S 2p", "C 1s") if x in lines), lines[0] if lines else None))
         self._fill_internal_lines(store)
+        self._fill_references(store)
+
+    def _fill_references(self, store: XpsStore) -> None:
+        """"Relative to a component or line": the chemical states of the region's fits and the other lines (``xr.reference_options``)."""
+        opts = xr.reference_options(store, list(self.samples.value), self.line.value or "") if self.line.value else {}
+        cur = self.y_ref.value
+        if cur and cur not in opts.values():
+            opts[f"{cur.split(':', 1)[-1]} (not in these samples)"] = cur
+        was, self._silent = self._silent, True
+        try:
+            self.y_ref.options = opts
+            self.y_ref.value = cur if cur in opts.values() else (next(iter(opts.values())) if opts else None)
+        finally:
+            self._silent = was
+
+    # ---- the sample labels (part of the plot's look: shared with Style ▸ Titles & labels)
+
+    def _look(self) -> Any:
+        from kabal.ui import app_style
+
+        return app_style.view_look("compare", "xps_shares")
+
+    def _show_label_mode(self) -> None:
+        mode = self._look().text.get("label_mode") or ptx.DEFAULT_LABEL_MODE
+        if self.label_mode.value != mode:
+            was, self._silent = self._silent, True
+            try:
+                self.label_mode.value = mode
+            finally:
+                self._silent = was
+
+    def _label_mode_changed(self, mode: str) -> None:
+        from kabal.ui import app_style
+
+        look = self._look()
+        app_style.set_view_look("compare", "xps_shares", look.replace(text={**dict(look.text), "label_mode": mode}))
 
     def _fill_internal_lines(self, store: XpsStore) -> None:
         """The regions of the ticked samples for "Internal peak", with how many samples have each (the others are skipped)."""
@@ -338,6 +397,12 @@ class XpsCompare:
                 self._silent = False
         if event.obj in (self.samples, self.line, self.analysis_sel):
             self._clear_plan()  # a preview belongs to the samples it was made for
+        if event.obj in (self.line, self.analysis_sel) and self.store is not None:
+            self._silent = True
+            try:
+                self._fill_references(self.store)
+            finally:
+                self._silent = False
         if event.obj in (self.align_lo, self.align_hi):
             self._auto_window = False  # typed by the user: keep it
             self._order_window()
@@ -545,7 +610,13 @@ class XpsCompare:
             align.update(mode="peak", window=[min(lo, hi), max(lo, hi)])
         which = {"xps_analysis": self.analysis_sel.value} if self.analysis_sel.value else {}
         if self.is_active() and self.kind == "xps_shares":
-            return {"samples": list(self.samples.value), "line": self.line.value or "", "x_mode": SHARES_X[self.shares_x.value], **which}
+            order = X_ORDERS[self.x_order.value]
+            return {
+                "samples": list(self.samples.value), "line": self.line.value or "", "x_mode": "potential" if order == "potential" else "samples",
+                "x_order": order, "reverse": bool(self.reverse.value), "path_direction": PATH_DIRECTIONS[self.path_dir.value],
+                "y_mode": Y_MODES[self.y_mode.value], "y_ref": (self.y_ref.value or "") if Y_MODES[self.y_mode.value] == "relative" else "",
+                **which,
+            }  # fmt: skip
         return {
             "samples": list(self.samples.value), "line": self.line.value or "", "show": SHOW[self.show.value],
             "normalise": NORMS[self.norm.value], "align": align, **which,
@@ -627,7 +698,15 @@ class XpsCompare:
             self.align_hi.value = "" if win[1] is None else f"{win[1]:g}"
             self.align_target.value = {v: k for k, v in TARGETS.items()}.get(al.get("target", "first"), "First sample's peak")
             self.align_eV.value = "" if al.get("target_eV") is None else f"{al['target_eV']:g}"
-            self.shares_x.value = {v: k for k, v in SHARES_X.items()}.get(a.get("x_mode", "samples"), "By sample")
+            self.x_order.value = {v: k for k, v in X_ORDERS.items()}[xr.x_order(a)]
+            self.reverse.value = bool(a.get("reverse"))
+            self.path_dir.value = {v: k for k, v in PATH_DIRECTIONS.items()}.get(a.get("path_direction", "discharge_first"), "Pristine → Discharge → Charge")
+            self.y_mode.value = {v: k for k, v in Y_MODES.items()}.get(a.get("y_mode", "share"), "% of region")
+            want_ref = str(a.get("y_ref") or "")
+            if want_ref and want_ref not in self.y_ref.options.values():
+                self.y_ref.options = {**self.y_ref.options, f"{want_ref.split(':', 1)[-1]} (not in these samples)": want_ref}
+            if want_ref:
+                self.y_ref.value = want_ref
             self.offset.value = float(d.get("offset", 0.3))
             self.grid.value = bool(d.get("show_grid"))
         finally:

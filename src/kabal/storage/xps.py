@@ -66,9 +66,11 @@ from kabal.core.xps.profile import (
 )
 from kabal.core.xps.quant import (
     SensitivityFactor,
+    StateRatio,
     StateShare,
     atomic_percent,
     integrated_area,
+    state_ratios,
     state_shares,
     validate_sensitivity_factors,
 )
@@ -1206,12 +1208,12 @@ class XpsStore:
             )
         return clean
 
-    def region_shares(self, entry_id: str, key: str) -> tuple[list[StateShare], str | None]:
-        """The chemical-state shares of one region from its stored fit, and why there are none or they may be wrong (no fit, or an
-        outdated one: the shares of the last fit are still given, flagged)."""
+    def _fitted_components(self, entry_id: str, key: str) -> tuple[list[Any], Any, dict[str, float], str | None] | None:
+        """``(fitted components with the current names, area covariance, {cid: σ of the total area}, why outdated)`` of a region's
+        stored fit, or None when it has no successful fit."""
         model, result, why = self.fit_status(entry_id, key)
         if result is None or not result.get("ok"):
-            return [], "not fitted (step ③ Fit)"
+            return None
         fitted = FitModel.from_dict(result.get("model"))
         # the names live on the stored model (a label edit updates both); the current model wins when it has the same components
         names = {c.cid: c.state for c in model.components}
@@ -1223,8 +1225,44 @@ class XpsStore:
             s = sigma.get(f"{c.cid}.area")
             if s is not None:
                 area_sigma[c.cid] = float(s) * ((1.0 + c.ratio) if c.doublet else 1.0)
-        shares = state_shares(fitted.components, result.get("area_cov"), area_sigma)
+        return fitted.components, result.get("area_cov"), area_sigma, why
+
+    def region_shares(self, entry_id: str, key: str) -> tuple[list[StateShare], str | None]:
+        """The chemical-state shares of one region from its stored fit, and why there are none or they may be wrong (no fit, or an
+        outdated one: the shares of the last fit are still given, flagged)."""
+        got = self._fitted_components(entry_id, key)
+        if got is None:
+            return [], "not fitted (step ③ Fit)"
+        comps, cov, area_sigma, why = got
+        shares = state_shares(comps, cov, area_sigma)
         return shares, (f"outdated: {why}" if why else None)
+
+    def region_ratios(self, entry_id: str, key: str, reference: str | float) -> tuple[list[StateRatio], str | None]:
+        """Each chemical state's area ÷ ``reference`` (a state label of this region, or the area of another line), ±1σ (2026-11-21), and
+        why there are none or they may be wrong (``core.xps.quant.state_ratios``)."""
+        got = self._fitted_components(entry_id, key)
+        if got is None:
+            return [], "not fitted (step ③ Fit)"
+        comps, cov, area_sigma, why = got
+        ratios = state_ratios(comps, reference, cov, area_sigma)
+        if not ratios:
+            return [], (f"no component named {reference}" if isinstance(reference, str) else "the reference line has no positive area")
+        return ratios, (f"outdated: {why}" if why else None)
+
+    def line_area(self, entry_id: str, line: str) -> tuple[float | None, str | None]:
+        """The area (data − background over the background range) of a sample's ``line`` (the copy in use), as in Quantify, and why
+        there is none (no such region, no background)."""
+        entry = self.require_entry(entry_id)
+        regions = chosen_regions(self.sample_regions(entry_id, self.main_scope(entry_id)), entry.region_choice)
+        region = regions.get(line) or next((r for k, r in regions.items() if k.split(" (")[0] == line), None)
+        if region is None or region.is_survey:
+            return None, f"no {line} region"
+        try:
+            e, y, _bg = self.subtracted(entry_id, region.key)
+        except XpsStoreError as exc:
+            return None, f"{line}: {exc}"
+        area = integrated_area(e, y)
+        return (area, None) if math.isfinite(area) and area > 0 else (None, f"{line} has no positive area")
 
     def quantify(self, entry_id: str) -> dict[str, Any]:
         """The sample's quantification: one row per line in use (survey left out) with its area (data − background, integrated

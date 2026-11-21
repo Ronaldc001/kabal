@@ -483,7 +483,8 @@ EXAMPLES: dict[str, dict[str, Any]] = {
         "analysis": {
             "samples": ["XPS-0001"], "line": "S 2p", "x_mode": "potential",
             "snapshot": {"XPS-0001": {"key": "XPS-0001:2", "shares": [["Li2S", 0.6, 0.02], ["PS4^3-", 0.4, 0.02]], "why": ""}},
-            "xps_analysis": "",
+            "xps_analysis": "", "x_order": "path", "reverse": False, "path_direction": "charge_first", "y_mode": "relative",
+            "y_ref": "state:Li2S",
         },
         "display": {"show_grid": False},
     },

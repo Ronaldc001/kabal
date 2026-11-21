@@ -70,6 +70,9 @@ RATE_KINDS = ("rate_summary",)
 #: Phase 14f: one XPS region across sample entries (overlay, stacked) and the chemical-state shares by name; ``experiments`` holds the
 #: XPS sample-entry ids (``XPS-0003``) with their names
 XPS_KINDS = ("xps_overlay", "xps_stack", "xps_shares")
+XPS_X_ORDERS = ("", "potential", "path", "acquisition")
+XPS_PATH_DIRECTIONS = ("discharge_first", "charge_first")
+XPS_Y_MODES = ("share", "relative")
 KINDS = CYCLING_KINDS + EIS_KINDS + XRD_KINDS + RATE_KINDS + XPS_KINDS
 DRT_KINDS = ("drt_overlay", "drt_cascade", "drt_heatmap", "drt_tracking")
 #: the kinds with a potential axis: only these depend on the potential scale
@@ -404,7 +407,14 @@ ANALYSIS_FIELDS: dict[str, dict[str, Field]] = {
     "rate_summary": {"retention_mode": _f("enum", "first_step", choices=RATE_RETENTION_MODES), **_ORIGINS, **_WINDOW},
     "xps_overlay": dict(_XPS_REGION),
     "xps_stack": dict(_XPS_REGION),
-    "xps_shares": {**_XPS_SNAPSHOT, "samples": _f("strlist", []), "line": _f("str", ""), "x_mode": _f("enum", "samples", choices=XPS_SHARES_X)},
+    "xps_shares": {
+        **_XPS_SNAPSHOT, "samples": _f("strlist", []), "line": _f("str", ""), "x_mode": _f("enum", "samples", choices=XPS_SHARES_X),
+        # 2026-11-21: the x order of the samples ("" = from the older x_mode: potential, else the reaction path), "Reverse axis" (Potential),
+        # the reaction path's direction, and the y quantity: % of the region or relative to a component ("state:<name>") or line ("line:<line>")
+        "x_order": _f("enum", "", choices=XPS_X_ORDERS), "reverse": _f("bool", False),
+        "path_direction": _f("enum", "discharge_first", choices=XPS_PATH_DIRECTIONS),
+        "y_mode": _f("enum", "share", choices=XPS_Y_MODES), "y_ref": _f("str", ""),
+    },
     "retention": {
         **_RATE,
         # 0 = each experiment's own reference (2026-11-17); ``reference_cycles`` = the cycle used for each experiment when saved

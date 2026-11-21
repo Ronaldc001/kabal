@@ -37,15 +37,8 @@ class StateShare:
         return {**asdict(self), "components": list(self.components)}
 
 
-def state_shares(components: list[Component], area_cov: object = None, area_sigma: dict[str, float] | None = None) -> list[StateShare]:
-    """The shares of each chemical state in one fitted region (order: first appearance in the component list).
-
-    ``area_cov`` = covariance of the components' total areas (``FitResult.area_cov``); without it, the per-component 1σ of
-    ``area_sigma`` (``{cid: σ of the total area}``) is used as if the areas were independent; without either, no 1σ."""
-    areas = np.array([c.total_area for c in components], dtype=float)
-    total = float(areas.sum())
-    if not components or not total > 0:
-        return []
+def _area_cov(components: list[Component], area_cov: object, area_sigma: dict[str, float] | None) -> np.ndarray | None:
+    """The covariance of the components' total areas: ``area_cov`` when it fits, else the diagonal of ``area_sigma``, else None."""
     cov = None
     if area_cov is not None:
         try:
@@ -57,6 +50,12 @@ def state_shares(components: list[Component], area_cov: object = None, area_sigm
         sd = [area_sigma.get(c.cid) for c in components]
         if all(s is not None and math.isfinite(s) for s in sd):
             cov = np.diag(np.square(np.asarray(sd, dtype=float)))
+    return cov
+
+
+def _state_groups(components: list[Component]) -> tuple[dict[str, list[int]], dict[str, bool]]:
+    """``({label: component indices}, {label: named})``: the components grouped by chemical-state name (an unnamed component is its own
+    group, labelled by its name)."""
     groups: dict[str, list[int]] = {}
     named: dict[str, bool] = {}
     for i, c in enumerate(components):
@@ -65,6 +64,20 @@ def state_shares(components: list[Component], area_cov: object = None, area_sigm
             label = f"{c.name} (no chemical state)"
         groups.setdefault(label, []).append(i)
         named[label] = bool(c.state)
+    return groups, named
+
+
+def state_shares(components: list[Component], area_cov: object = None, area_sigma: dict[str, float] | None = None) -> list[StateShare]:
+    """The shares of each chemical state in one fitted region (order: first appearance in the component list).
+
+    ``area_cov`` = covariance of the components' total areas (``FitResult.area_cov``); without it, the per-component 1σ of
+    ``area_sigma`` (``{cid: σ of the total area}``) is used as if the areas were independent; without either, no 1σ."""
+    areas = np.array([c.total_area for c in components], dtype=float)
+    total = float(areas.sum())
+    if not components or not total > 0:
+        return []
+    cov = _area_cov(components, area_cov, area_sigma)
+    groups, named = _state_groups(components)
     out = []
     for label, idx in groups.items():
         s = float(areas[idx].sum())
@@ -75,6 +88,56 @@ def state_shares(components: list[Component], area_cov: object = None, area_sigm
             grad[idx] += 1.0 / total
             sigma = math.sqrt(max(float(grad @ cov @ grad), 0.0))
         out.append(StateShare(label, named[label], tuple(components[i].name for i in idx), s, frac, sigma))
+    return out
+
+
+@dataclass(frozen=True)
+class StateRatio:
+    """One chemical state of a region relative to a reference (2026-11-21): its summed area ÷ the reference area, with 1σ (None when not
+    estimated)."""
+
+    state: str
+    named: bool
+    value: float
+    sigma: float | None
+
+
+def state_ratios(
+    components: list[Component], reference: str | float, area_cov: object = None, area_sigma: dict[str, float] | None = None,
+) -> list[StateRatio]:
+    """Each chemical state's summed area ÷ a reference area (XPS Compare "Relative to a component or line", 2026-11-21).
+
+    ``reference`` = a chemical-state label of the same region (its summed area; the 1σ then takes the covariance of both sums, delta
+    method; the reference itself is 1 ± 0), or a number (the area of another line, taken without uncertainty: only the fitted area's
+    1σ is propagated). Empty when the reference state is missing or the reference area is not positive."""
+    areas = np.array([c.total_area for c in components], dtype=float)
+    if not components:
+        return []
+    cov = _area_cov(components, area_cov, area_sigma)
+    groups, named = _state_groups(components)
+    if isinstance(reference, str):
+        ref_idx = groups.get(reference)
+        if not ref_idx:
+            return []
+        ref = float(areas[ref_idx].sum())
+    else:
+        ref_idx, ref = [], float(reference)
+    if not (math.isfinite(ref) and ref > 0):
+        return []
+    out = []
+    for label, idx in groups.items():
+        s = float(areas[idx].sum())
+        sigma = None
+        if label == reference:
+            value, sigma = 1.0, 0.0
+        else:
+            value = s / ref
+            if cov is not None:
+                grad = np.zeros(len(components))
+                grad[idx] += 1.0 / ref
+                grad[ref_idx] -= s / ref**2
+                sigma = math.sqrt(max(float(grad @ cov @ grad), 0.0))
+        out.append(StateRatio(label, named[label], value, sigma))
     return out
 
 

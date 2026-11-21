@@ -20,9 +20,10 @@ from typing import Any
 import numpy as np
 import plotly.graph_objects as go
 
+from kabal.core import plot_text as ptx
 from kabal.core.xps.calibration import mixed_references_warning
 from kabal.core.xps.compare import align_shifts, normalise, stack_offsets
-from kabal.core.xrd.path import path_order
+from kabal.core.xrd.path import format_potential, path_order, scan_order, state_missing
 from kabal.storage.xps import XpsAcquisition, XpsStore, XpsStoreError
 from kabal.ui.plot_style import apply_plotly_publication_theme, get_dataset_color
 
@@ -122,8 +123,12 @@ def capture_snapshot(store: XpsStore, kind: str, analysis: dict[str, Any]) -> di
             continue
         item: dict[str, Any] = {"key": key}
         if kind == "xps_shares":
-            shares, why = store.region_shares(e.acq_id, key)
-            item["shares"] = [[s.state if s.named else f"{s.state} (no name)", _sig(s.fraction), _sig(s.sigma)] for s in shares]
+            if str(analysis.get("y_mode") or "share") == "relative":  # 2026-11-21: the ratios as plotted
+                values, why = state_values(store, e, key, analysis)
+                item["values"] = [[n, _sig(v), _sig(sg)] for n, v, sg in values]
+            else:
+                shares, why = store.region_shares(e.acq_id, key)
+                item["shares"] = [[s.state if s.named else f"{s.state} (no name)", _sig(s.fraction), _sig(s.sigma)] for s in shares]
             item["why"] = why or ""
         else:
             cal = store.region_calibration(e.acq_id, key)
@@ -171,7 +176,7 @@ def spectra(
     for e in ordered_entries(store, ids):
         key = _region_key(store, e, line)
         if key is None:
-            notes.append(f"{e.name} has no {line} region.")
+            notes.append(skipped_note(e.name, f"no {line} region"))
             continue
         saved = (snapshot or {}).get(e.acq_id)
         sputtered = store.main_scope(e.acq_id) == "profile"
@@ -270,10 +275,9 @@ def figure_regions(
     fig.update_yaxes(title_text=y_title, showgrid=bool(display.get("show_grid")), showticklabels=not stacked or mode != "none")
     head = [w for w in (reference_warning(items), aligned_note) if w]
     n_chosen = len(ordered_entries(store, ids))
-    count = f"{len(items)} sample{'s' if len(items) != 1 else ''}"
-    if len(items) < n_chosen:  # never silent: the samples without this region are named in the notes and counted in the title
-        count = f"{len(items)} of {n_chosen} ticked samples (the others have no {line})"
-    _layout(fig, f"{line} · {count}", head)
+    notes.insert(0, count_note(len(items), n_chosen))  # never silent: "N of M samples", each skipped one in the notes with why
+    what = {"none": "", "max": " normalised to max", "area": " normalised to area"}[mode]
+    _layout(fig, f"{line} {'stacked' if stacked else 'overlay'}{what}" + (" aligned" if align.get("mode") == "peak" else ""), head)
     notes.append(
         "Solid: surface-only spectra; dashed: a sputtered depth profile (its template cycle)." if any(s.sputtered for s in items)
         else "All spectra are surface-only (no sputtering)."
@@ -298,75 +302,204 @@ def _draw_align_window(fig: go.Figure, items: list[SampleSpectrum], shifts: list
         )  # fmt: skip
 
 
-def figure_shares(
-    store: XpsStore, analysis: dict[str, Any], display: dict[str, Any], snapshot: dict[str, Any] | None = None
-) -> tuple[go.Figure, list[str]]:
-    """The chemical-state shares of one region across samples, matched by chemical-state NAME (an unnamed component stays its own
-    group, "S 2p #2 (no name)"): grouped bars per sample, or shares vs potential."""
-    ids = list(analysis.get("samples") or [])
-    line = str(analysis.get("line") or "")
-    if not ids or not line:
-        return _message("Choose the XPS samples and a region."), []
-    notes: list[str] = []
-    rows: list[tuple[XpsAcquisition, str, dict[str, tuple[float, float | None]]]] = []
+#: the x order of the samples in "Chemical states" (2026-11-21; as the XRD scan order)
+X_ORDERS = {"Potential": "potential", "Reaction path": "path", "Acquisition order": "acquisition"}
+X_ORDER_WORDS = {"potential": "potential", "path": "reaction path", "acquisition": "acquisition order"}
+PATH_DIRECTIONS = {"Pristine → Discharge → Charge": "discharge_first", "Pristine → Charge → Discharge": "charge_first"}
+Y_MODES = {"% of region": "share", "Relative to a component or line": "relative"}
+UNNAMED_WARNING = ("Unnamed components are matched by number and may be different species across samples: name them "
+                   "(Chemical states…)")  # fmt: skip
+_BRANCH = {"pristine": "P", "discharged": "D", "charged": "C"}
+
+
+def x_order(analysis: dict[str, Any]) -> str:
+    """The x order of a shares plot: ``x_order``, else from the older ``x_mode`` (potential, else the reaction path)."""
+    o = str(analysis.get("x_order") or "")
+    return o if o in X_ORDER_WORDS else ("potential" if analysis.get("x_mode") == "potential" else "path")
+
+
+def skipped_note(name: str, why: str) -> str:
+    return f"Skipped {name}: {why}"
+
+
+def count_note(shown: int, chosen: int) -> str:
+    """``3 of 4 samples`` (every ticked sample is counted; the skipped ones are listed with why)."""
+    return f"{shown} of {chosen} samples" if shown < chosen else f"{shown} sample{'s' if shown != 1 else ''}"
+
+
+def _acq_key(e: XpsAcquisition) -> float | None:
+    """The acquisition order of a sample: its date (the PHI header has no time of day), then the instrument's file number."""
+    from datetime import date
+
+    if not e.acquired_date:
+        return None
+    try:
+        day = date.fromisoformat(e.acquired_date).toordinal()
+    except ValueError:
+        return None
+    num = e.file_number
+    return day * 1e6 + (float(num) if num and str(num).isdigit() else 0.0)
+
+
+def ordered_for_x(entries: list[XpsAcquisition], order: str, reverse: bool = False, direction: str = "discharge_first") -> list[XpsAcquisition]:
+    """The samples in the chosen x order (``core.xrd.path.scan_order``): Potential (increasing; ``reverse`` = decreasing), Reaction path
+    (pristine → discharge by falling potential → charge by rising potential, or charge first), Acquisition order. Samples without the
+    value the order needs (state, potential, date) go last, in the order given."""
+    states = [e.state or "unknown" for e in entries]
+    pots = [e.potential_V for e in entries]
+    idx = scan_order(order, states, [1] * len(entries), pots, [_acq_key(e) for e in entries], direction)
+    if order == "potential" and reverse:
+        have = [i for i in idx if pots[i] is not None]
+        idx = have[::-1] + [i for i in idx if pots[i] is None]
+    return [entries[i] for i in idx]
+
+
+def axis_labels(e: XpsAcquisition) -> dict[str, str]:
+    """A sample's tick label in every sample-label mode (``core.plot_text.LABEL_MODES``): ``P 1.65 V`` / ``Pristine`` (no potential),
+    ``D 0.50 V``, ``C 2.10 V``, ``? 0.50 V`` (no state); ``0.50 V``; the sample's name; the file name it was read from."""
+    pot = format_potential(e.potential_V)
+    state = e.state or "unknown"
+    if state == "pristine" and not pot:
+        sp = "Pristine"
+    else:
+        letter = _BRANCH.get(state, "?")
+        sp = f"{letter} {pot} V" if pot else letter
+    words = {"pristine": "Pristine", "discharged": "Discharged", "charged": "Charged"}
+    full = (e.source_filename or e.name).rsplit(".", 1)[0] if e.source_filename else e.name
+    return {"state_potential": sp, "potential": f"{pot} V" if pot else words.get(state, "?"), "display_name": e.name, "full_name": full}
+
+
+def reference_options(store: XpsStore, ids: list[str], line: str) -> dict[str, str]:
+    """The choices of "Relative to a component or line": the chemical states found in the fits of ``line`` (``state:<name>``) and the
+    other lines the samples measured (``line:<line>``)."""
     states: list[str] = []
     for e in ordered_entries(store, ids):
         key = _region_key(store, e, line)
         if key is None:
-            notes.append(f"{e.name} has no {line} region.")
+            continue
+        shares, _why = store.region_shares(e.acq_id, key)
+        for sh in shares:
+            if sh.named and sh.state not in states:
+                states.append(sh.state)
+    out = {f"Component: {s}": f"state:{s}" for s in states}
+    out.update({f"Line: {ln} (area)": f"line:{ln}" for ln in line_options(store, ids) if ln != line})
+    return out
+
+
+def state_values(
+    store: XpsStore, e: XpsAcquisition, key: str, analysis: dict[str, Any]
+) -> tuple[list[tuple[str, float, float | None]], str | None]:
+    """``([(state label, value, 1σ)], why)`` of one sample for the chosen y quantity: the share of the region (fraction 0–1) or the
+    area relative to a component (``state:<name>``) or to the area of another line (``line:<line>``)."""
+    if str(analysis.get("y_mode") or "share") != "relative":
+        live, why = store.region_shares(e.acq_id, key)
+        return [(s.state if s.named else f"{s.state} (no name)", s.fraction, s.sigma) for s in live], why
+    ref = str(analysis.get("y_ref") or "")
+    if ref.startswith("state:"):
+        ratios, why = store.region_ratios(e.acq_id, key, ref[6:])
+    elif ref.startswith("line:"):
+        area, why_area = store.line_area(e.acq_id, ref[5:])
+        if area is None:
+            return [], why_area
+        ratios, why = store.region_ratios(e.acq_id, key, area)
+    else:
+        return [], "choose what the areas are relative to"
+    return [(r.state if r.named else f"{r.state} (no name)", r.value, r.sigma) for r in ratios], why
+
+
+def _fit_word(analysis: dict[str, Any]) -> str:
+    name = str(analysis.get("xps_analysis") or "")
+    return f"not fitted in its analysis “{name}” (step ③)" if name else "not fitted in its primary analysis (step ③)"
+
+
+def figure_shares(
+    store: XpsStore, analysis: dict[str, Any], display: dict[str, Any], snapshot: dict[str, Any] | None = None
+) -> tuple[go.Figure, list[str]]:
+    """The chemical states of one region across samples, matched by chemical-state NAME (an unnamed component stays its own group,
+    "S 2p #2 (no name)"): grouped bars per sample, the samples in the chosen order (Potential | Reaction path | Acquisition order), the y
+    quantity as chosen (% of the region, or relative to a component or line), ±1σ. Every ticked sample is counted ("N of M samples"); a
+    skipped one is named in the notes with why (2026-11-21)."""
+    ids = list(analysis.get("samples") or [])
+    line = str(analysis.get("line") or "")
+    if not ids or not line:
+        return _message("Choose the XPS samples and a region."), []
+    relative = str(analysis.get("y_mode") or "share") == "relative"
+    ref = str(analysis.get("y_ref") or "")
+    if relative and not ref.startswith(("state:", "line:")):
+        return _message("Choose what the areas are relative to (Reference)."), []
+    order = x_order(analysis)
+    entries = ordered_for_x(ordered_entries(store, ids), order, bool(analysis.get("reverse")), str(analysis.get("path_direction") or "discharge_first"))
+    skipped: list[str] = []
+    notes: list[str] = []
+    rows: list[tuple[XpsAcquisition, dict[str, tuple[float, float | None]]]] = []
+    states: list[str] = []
+    for e in entries:
+        key = _region_key(store, e, line)
+        if key is None:
+            skipped.append(skipped_note(e.name, f"no {line} region"))
             continue
         saved = (snapshot or {}).get(e.acq_id)
-        if saved is not None and "shares" in saved:  # the fit as saved with the panel
-            pairs = [(str(n), f, sg) for n, f, sg in saved["shares"]]
+        field = "values" if relative else "shares"
+        if saved is not None and field in saved:  # the fit as saved with the panel
+            pairs = [(str(n), f, sg) for n, f, sg in saved[field]]
             why = saved.get("why") or None
         else:
-            live, why = store.region_shares(e.acq_id, key)
-            pairs = [(s.state if s.named else f"{s.state} (no name)", s.fraction, s.sigma) for s in live]
+            pairs, why = state_values(store, e, key, analysis)
         if not pairs:
-            notes.append(f"{e.name}: {why or 'no fit'}")
+            reason = why or "no fit"
+            skipped.append(skipped_note(e.name, _fit_word(analysis) if reason.startswith("not fitted") else reason))
             continue
         if why:
             notes.append(f"{e.name}: {why}")
         d = {}
-        for name, fraction, sigma in pairs:
-            d[name] = (fraction, sigma)
+        for name, value, sigma in pairs:
+            d[name] = (value, sigma)
             if name not in states:
                 states.append(name)
-        sputtered = store.main_scope(e.acq_id) == "profile"
-        rows.append((e, sample_label(store, e, sputtered, short=True), d))
+        rows.append((e, d))
+    head = [count_note(len(rows), len(entries)), *skipped]
     if not rows:
-        return _message(f"No fitted {line} among the chosen samples (fit it in ③ Fit of each sample)."), notes
+        return _message(f"No fitted {line} among the chosen samples (fit it in ③ Fit of each sample)."), head + notes
+    scale = 1.0 if relative else 100.0
     fig = go.Figure()
-    by_potential = analysis.get("x_mode") == "potential"
+    ticks = [e.acq_id for e, _d in rows]
+    labels = {e.acq_id: axis_labels(e) for e, _d in rows}
     for i, state in enumerate(states):
         color = get_dataset_color(i)
-        xs, ys, err = [], [], []
-        for e, label, d in rows:
-            if by_potential and e.potential_V is None:
-                continue
+        ys, err, hover = [], [], []
+        for e, d in rows:
             v = d.get(state)
-            xs.append(e.potential_V if by_potential else label)
-            ys.append(100.0 * v[0] if v else (np.nan if by_potential else 0.0))
-            err.append(100.0 * v[1] if (v and v[1] is not None) else 0.0)
-        kw = {"error_y": {"type": "data", "array": err, "visible": True, "thickness": 1.2, "width": 4}}
-        if by_potential:
-            fig.add_trace(go.Scatter(x=xs, y=ys, mode="lines+markers", name=state, marker={"size": 8, "color": color},
-                                     line={"color": color}, **kw))  # fmt: skip
-        else:
-            fig.add_trace(go.Bar(x=xs, y=ys, name=state, marker={"color": color}, **kw))
-    if by_potential:
-        missing = [e.name for e, _l, _d in rows if e.potential_V is None]
-        if missing:
-            notes.append("No potential (left out): " + ", ".join(missing))
+            ys.append(scale * v[0] if v else (np.nan if relative else 0.0))
+            err.append(scale * v[1] if (v and v[1] is not None) else 0.0)
+            shown = "—" if not v else (f"{scale * v[0]:.3g}" + (f" ± {scale * v[1]:.2g}" if v[1] is not None else "") + ("" if relative else " %"))
+            hover.append(f"{html.escape(state)}<br>{html.escape(labels[e.acq_id]['state_potential'])} · {html.escape(e.name)}: {shown}")
+        fig.add_trace(go.Bar(
+            x=ticks, y=ys, name=state, marker={"color": color}, hovertext=hover, hoverinfo="text",
+            error_y={"type": "data", "array": err, "visible": True, "thickness": 1.2, "width": 4},
+        ))  # fmt: skip
     apply_plotly_publication_theme(fig)
-    fig.update_layout(barmode="group")
-    fig.update_xaxes(title_text="Potential (V)" if by_potential else "", showgrid=bool(display.get("show_grid")))
-    fig.update_yaxes(title_text=f"Share of {line} (%)", range=[0, 105], showgrid=bool(display.get("show_grid")))
-    _layout(fig, f"{line}: chemical states by name", [])
-    unnamed = [s for s in states if s.endswith("(no name)")]
-    if unnamed:
-        notes.append("Unnamed components cannot be matched across samples: name them in ③ Fit (State).")
-    return fig, notes
+    fig.update_layout(barmode="group", meta=ptx.sample_axis_meta("x", [
+        {"key": e.acq_id, "tick": e.acq_id, "labels": labels[e.acq_id], "amber": state_missing(e.state)} for e, _d in rows
+    ]))  # fmt: skip
+    x_title = {"potential": "Potential", "path": "Reaction path", "acquisition": "Acquisition order"}[order]
+    fig.update_xaxes(title_text=x_title, type="category", tickmode="array", tickvals=ticks,
+                     ticktext=ptx.sample_ticks(fig.layout.meta, {})[2], showgrid=bool(display.get("show_grid")))  # fmt: skip
+    if relative:
+        what = ref.split(":", 1)[1]
+        y_title = f"Area ÷ area of {what}" if ref.startswith("state:") else f"{line} component area ÷ {what} area"
+        fig.update_yaxes(title_text=y_title, rangemode="tozero", showgrid=bool(display.get("show_grid")))
+        desc = f"{line} chemical states relative to {what} vs {X_ORDER_WORDS[order]}"
+    else:
+        fig.update_yaxes(title_text=f"Share of {line} (%)", range=[0, 105], showgrid=bool(display.get("show_grid")))
+        desc = f"{line} chemical states vs {X_ORDER_WORDS[order]}"
+    _layout(fig, desc, [])  # the description: no title is drawn unless "Show plot title"; it names the exported file
+    if any(s.endswith("(no name)") for s in states):
+        notes.insert(0, UNNAMED_WARNING)
+    if any(state_missing(e.state) for e, _d in rows) and order == "path":
+        notes.append("Samples without a state (amber labels) are placed last.")
+    if relative and ref.startswith("line:"):
+        notes.append(f"Relative to the {ref[5:]} area (data − background, as in Quantify; no RSF, no uncertainty on that area): ±1σ of the fit only.")
+    return fig, head + notes
 
 
 def _wrap(text: str, width: int = 70) -> list[str]:
@@ -442,7 +575,8 @@ def auto_title(spec: Any) -> str:
 def auto_subtitle(spec: Any) -> str:
     a = spec.analysis
     if spec.kind == "xps_shares":
-        return "shares by chemical-state name" + (" vs potential" if a.get("x_mode") == "potential" else "")
+        what = "shares by chemical-state name" if a.get("y_mode") != "relative" else f"relative to {str(a.get('y_ref') or '').split(':', 1)[-1]}"
+        return f"{what} · vs {X_ORDER_WORDS[x_order(a)]}"
     bits = ["data − background" if a.get("show") == "subtracted" else "data", f"normalised: {a.get('normalise', 'none')}"]
     if (a.get("align") or {}).get("mode") == "peak":
         bits.append("aligned")
@@ -518,6 +652,8 @@ __all__ = [
     "figure_shares",
     "line_options",
     "ordered_entries",
+    "ordered_for_x",
+    "reference_options",
     "reference_warning",
     "render_xps_spec",
     "snapshot_changes",
