@@ -55,3 +55,31 @@ def test_this_region_marks_each_copy_and_quantify_names_the_copy_used(app: Kabal
     quant = sec.quant_step
     quant.refresh()
     assert f"C 1s from file {dup.acq_id} · PE 27 eV (of 2)" in quant.sample_note.object
+
+
+# ---------------------------------------------------------------------------------------------------------------- acquisition details
+
+
+def test_acquisition_details_one_row_per_file_and_region(app: KabalApp) -> None:  # noqa: F811
+    from kabal.ui.xps_details import ADVICE
+
+    store = XpsStore(app.catalog)
+    first = _by_name(app, "B25_prist_01")
+    two = c1s_survey_spectrum(283.0).replace(b"DefectPosName: B25_035V_Dch_01", b"DefectPosName: B25_prist_01")
+    dup = store.add_acquisition(parse_phi_bytes(two, "Ronal_01_7_12_B25_prist_01.spe"), two, batch="B25")
+    rows = store.acquisition_details(first)
+    regs = store.sample_regions(first)
+    assert len(rows) == len(regs) and {r["key"] for r in rows} == {r.key for r in regs}
+    c1s = [r for r in rows if r["line"] == "C 1s"]
+    assert [r["file"] for r in c1s] == [first, dup.acq_id] and [r["in_use"] for r in c1s] == [True, False]
+    for r in rows:
+        reg = next(x for x in regs if x.key == r["key"])
+        assert r["pass_energy"] == reg.pass_energy_eV and r["step"] == abs(reg.step_eV) and r["points"] == reg.n_points
+        assert r["be_hi"] == max(reg.start_eV, reg.end_eV) and r["be_lo"] == min(reg.start_eV, reg.end_eV)
+        assert r["time"] is None  # the PHI header has a date only
+    app._open_xps(first)
+    sec = app.experiment_view._xps
+    assert not sec.details.is_open and sec.details.table.object == ""  # closed by default, built when opened
+    sec.details.toggle.clicks += 1
+    assert sec.details.is_open and sec.details.table.object.count("kabal-xps-details-row") == len(rows)
+    assert ADVICE in sec.details.table.object and "not decoded" in sec.details.table.object

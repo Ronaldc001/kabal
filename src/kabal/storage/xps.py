@@ -1791,6 +1791,29 @@ class XpsStore:
                 )  # fmt: skip
         return order_regions(out)
 
+    def acquisition_details(self, entry_id: str) -> list[dict[str, Any]]:
+        """One row per file and region of a sample (2026-11-21, third round: "Acquisition details"): file number and name, region,
+        line, pass energy, energy step, points, binding-energy range, the date of the file (the PHI header has no time of day) and
+        whether the region is the copy in use. Sweeps and dwell time are NOT decoded (design section 1.2): ``sweeps_raw`` is the
+        header field that is probably the sweep count (``SpectralRegDef2`` field 3), shown as unconfirmed and never used."""
+        entry = self.require_entry(entry_id)
+        in_use = {r.key for r in chosen_regions(self.sample_regions(entry_id), entry.region_choice).values()}
+        out: list[dict[str, Any]] = []
+        for m in self.members(entry_id):
+            for r in self.regions(m.acq_id):
+                key = region_key(m.acq_id, r.region_index)
+                end = r.start_eV + r.step_eV * (r.n_points - 1)
+                def2 = r.raw_fields.get("def2") if isinstance(r.raw_fields, dict) else None
+                sweeps = def2[1] if isinstance(def2, list) and len(def2) > 1 else None
+                out.append({
+                    "key": key, "file": m.file_number or m.acq_id, "filename": m.source_filename or "", "region": r.label,
+                    "line": region_line(r.name, r.atomic_number).label, "pass_energy": r.pass_energy_eV, "step": abs(r.step_eV),
+                    "points": r.n_points, "be_hi": max(r.start_eV, end), "be_lo": min(r.start_eV, end), "date": m.acquired_date,
+                    "time": None, "sweeps_raw": None if sweeps in (None, "") else str(sweeps), "in_use": key in in_use,
+                    "profile": m.file_type == PHI_DEPTH_PROFILE,
+                })  # fmt: skip
+        return out
+
     def key_data(self, key: str, cycle_index: int = 0) -> tuple[np.ndarray, np.ndarray]:
         """``(binding energy as stored, counts per second)`` of the region ``XPS-0003:2``."""
         acq_id, idx = split_region_key(key)

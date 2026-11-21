@@ -44,6 +44,7 @@ from kabal.ui.app_style import StyledPlotly
 from kabal.ui.drawer import Drawer
 from kabal.ui.style import ACCENT, BORDER, CARD_CONTAINER, COMPACT_CARD_MAX_PX, MUTED, SEGMENTED_CSS
 from kabal.ui.xps_analysis_bar import AnalysisBar
+from kabal.ui.xps_details import AcquisitionDetails
 from kabal.ui.xps_fit_step import FitStep
 from kabal.ui.xps_guide import StepState, status_html, step_state, stepper_items
 from kabal.ui.xps_plots import build_region_figure
@@ -413,6 +414,8 @@ class XpsSection:
             self.sample_row, self.region_row, margin=(16, 0, 0, 0), sizing_mode="stretch_width", styles=dict(CONTEXT_BOX_STYLES),
             css_classes=["kabal-xps-context"],
         )  # fmt: skip
+        # 2026-11-21 (third round): Acquisition details, one row per file and region (collapsible, closed by default)
+        self.details = AcquisitionDetails(self._details_rows)
         self.cal_primary = pn.widgets.Button(
             name="Calibrate…", button_type="primary", margin=(0, 16, 0, 0), stylesheets=[LARGE_BUTTON_CSS],
             css_classes=["kabal-xps-cal-primary"],
@@ -600,7 +603,7 @@ class XpsSection:
         self.card = pn.Column(
             header, self.header_chips, self.analysis_bar.panel, self.acq_select, self.view_select, self.region_select, self.part_select, self.steps_box,
             self.step_help_row,
-            self.step_status, self.context_box, self.step_panel, self.plot_box, self.residual_help, self.survey_note, self.cal_line,
+            self.step_status, self.context_box, self.details.panel, self.step_panel, self.plot_box, self.residual_help, self.survey_note, self.cal_line,
             self.profile_view.panel,
             sizing_mode="stretch_width", css_classes=["kabal-xps-card"], visible=False, margin=0, styles=dict(CARD_STYLES),
         )  # fmt: skip
@@ -719,6 +722,7 @@ class XpsSection:
             return
         fresh = store.require(self.current_acq)
         self.acquisitions = [fresh if a.acq_id == fresh.acq_id else a for a in self.acquisitions]
+        self.details.refresh()
         if self.source_select.visible and not self._loading:  # the copies' marks follow a new fit / background
             was = self._loading
             self._loading = True
@@ -764,6 +768,7 @@ class XpsSection:
                     narrow = [r.key for r in in_use.values() if not r.is_survey]
                     self.current_region = narrow[0] if narrow else self.regions[0].key
             self._fill_region_chips()
+            self.details.refresh()
             # every NARROW region of every file of the sample can hold the reference peak (Cl 2p, S 2p, ...); never the survey, whose
             # coarse step and high pass energy do not locate a peak well enough (review of 2026-11-16)
             self.ref_region.options = region_options(self.regions, survey=False)
@@ -840,6 +845,10 @@ class XpsSection:
             self.source_note.object = ""
         in_profile = self.scope == "profile"
         self.template_label.visible = self.template_select.visible = in_profile
+
+    def _details_rows(self) -> list[dict[str, Any]]:
+        store, acq = self.store, self.acquisition
+        return store.acquisition_details(acq.acq_id) if store is not None and acq is not None else []
 
     def _copy_status(self, copies: list[SampleRegion]) -> dict[str, str]:
         store, acq = self.store, self.acquisition
