@@ -44,6 +44,7 @@ from kabal.ui.app_style import StyledPlotly
 from kabal.ui.drawer import Drawer
 from kabal.ui.style import ACCENT, BORDER, CARD_CONTAINER, COMPACT_CARD_MAX_PX, MUTED, SEGMENTED_CSS
 from kabal.ui.xps_analysis_bar import AnalysisBar
+from kabal.ui.xps_calibration_check import CalibrationCheck
 from kabal.ui.xps_details import AcquisitionDetails
 from kabal.ui.xps_fit_step import FitStep
 from kabal.ui.xps_guide import StepState, status_html, step_state, stepper_items
@@ -427,8 +428,11 @@ class XpsSection:
             name="Continue as measured", margin=0, stylesheets=[OUTLINE_BUTTON_CSS], css_classes=["kabal-xps-cal-skip"],
             description="Keep the axis as measured (no calibration) and go on to the background",
         )  # fmt: skip
+        #: 2026-11-22: the sample shown and the samples ticked in the Library, side by side (method, reference peak, FWHM, PE)
+        self.cal_check = CalibrationCheck(self._check_rows)
         self.step_calibrate = pn.Column(
             pn.Row(self.cal_primary, self.cal_skip, margin=0, styles={"align-items": "center", "flex-wrap": "wrap"}),
+            self.cal_check.panel,
             margin=(16, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-step-calibrate"],
         )  # fmt: skip
         # ---- step 2: background (Phase 14b): method, range (on the axis shown), an optional split, data + background or subtracted
@@ -741,6 +745,7 @@ class XpsSection:
         fresh = store.require(self.current_acq)
         self.acquisitions = [fresh if a.acq_id == fresh.acq_id else a for a in self.acquisitions]
         self.details.refresh()
+        self.cal_check.refresh()
         if self.source_select.visible and not self._loading:  # the copies' marks follow a new fit / background
             was = self._loading
             self._loading = True
@@ -787,6 +792,7 @@ class XpsSection:
                     self.current_region = narrow[0] if narrow else self.regions[0].key
             self._fill_region_chips()
             self.details.refresh()
+            self.cal_check.refresh()
             # every NARROW region of every file of the sample can hold the reference peak (Cl 2p, S 2p, ...); never the survey, whose
             # coarse step and high pass energy do not locate a peak well enough (review of 2026-11-16)
             self.ref_region.options = region_options(self.regions, survey=False)
@@ -863,6 +869,13 @@ class XpsSection:
             self.source_note.object = ""
         in_profile = self.scope == "profile"
         self.template_label.visible = self.template_select.visible = in_profile
+
+    def _check_rows(self) -> tuple[list, dict]:
+        """The Calibration check of the sample shown (first) and the samples ticked in the Library."""
+        store, acq = self.store, self.acquisition
+        if store is None or acq is None:
+            return [], {}
+        return store.calibration_check([acq.acq_id, *[x for x in (self.ticked() or []) if x != acq.acq_id]])
 
     def _details_rows(self) -> list[dict[str, Any]]:
         store, acq = self.store, self.acquisition

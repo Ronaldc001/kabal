@@ -32,6 +32,7 @@ from kabal.core.xps.compare import default_window
 from kabal.storage.xps import XpsStore, XpsStoreError
 from kabal.ui import xps_compare_render as xr
 from kabal.ui.style import SEGMENTED_CSS
+from kabal.ui.xps_calibration_check import CalibrationCheck
 from kabal.ui.xps_fit_transfer import FitTransferBox
 
 logger = logging.getLogger(__name__)
@@ -142,6 +143,9 @@ class XpsCompare:
             self.cal_source, self.cal_presets_note, self.cal_c1s_ev, self.cal_internal_line, self.cal_internal_ev, pn.FlexBox(self.cal_preview_btn, self.cal_apply_btn, self.cal_cancel_btn, margin=0, flex_wrap="wrap"), self.cal_table,
             margin=0, sizing_mode="stretch_width", css_classes=["kabal-xps-cmp-cal-box"],
         )  # fmt: skip
+        #: 2026-11-22: one row per ticked sample (method, reference line, shift, calibrated position, FWHM, PE, file), amber flags
+        self.cal_check = CalibrationCheck(lambda: self.store.calibration_check(list(self.samples.value)) if self.store else ([], {}),
+                                          css="kabal-xps-cmp-calcheck")  # fmt: skip
         self._plan: list[PlanRow] = []
         self._plan_source: CalibrationSource | None = None
         self.cal_preview_btn.on_click(lambda _e: self._preview_calibration())
@@ -193,7 +197,7 @@ class XpsCompare:
             pn.pane.HTML(HELP.format("Tick XPS samples in the Library; each keeps its own calibration, background and fit. "
                                      "Dashed curves are sputtered depth profiles."), margin=(2, 0, 0, 0)),
             self.samples_note, self.samples, pn.Row(self.line, self.pe, margin=0, sizing_mode="stretch_width"), self.pe_banner,
-            self.analysis_sel, self._spectra_part, self.shares_part, self.cal_box,
+            self.analysis_sel, self._spectra_part, self.shares_part, self.cal_box, self.cal_check.panel,
             self.transfer.panel, self.grid, self.notes,
             margin=(8, 0, 0, 0), sizing_mode="stretch_width", visible=False, css_classes=["kabal-xps-compare-box"],
         )  # fmt: skip
@@ -713,6 +717,7 @@ class XpsCompare:
             f"border-radius:6px; padding:6px 8px;'>⚠ {html.escape(mixed)}</div>" if mixed else ""
         )
         all_notes = extra + notes
+        self.cal_check.refresh()  # the ticked samples or their calibrations may have changed (only rebuilt while open)
         self.notes.object = (
             "<div style='font-size:12px; line-height:1.4; color:#92400e;'>" + "<br>".join(html.escape(n) for n in all_notes) + "</div>"
             if all_notes else ""

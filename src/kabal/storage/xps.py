@@ -26,6 +26,7 @@ from kabal.core.xps.background import METHODS as BG_METHODS
 from kabal.core.xps.background import BackgroundResult, BackgroundSpec, compute_background
 from kabal.core.xps.calibrate_many import CalibrationSource, PlanRow
 from kabal.core.xps.calibration import Calibration, CalibrationResult, compute_shift
+from kabal.core.xps.calibration_check import NO_FIT, CheckRow, check_flags, measure_unfitted
 from kabal.core.xps.doublets import FACTORY_DEFAULTS, DoubletDefault, doublet_for
 from kabal.core.xps.doublets import validate as validate_doublet
 from kabal.core.xps.filename import CHECK_SIGN_BELOW_V, CHECK_SIGN_MAX_V, check_sign_hint
@@ -725,6 +726,75 @@ class XpsStore:
                 done.append(r.acq_id)
         logger.info("Calibrated %d XPS sample(s)", len(done))
         return done
+
+    def calibration_check_row(self, entry_id: str) -> CheckRow:
+        """One row of the "Calibration check" (2026-11-22, ``core.xps.calibration_check``): the sample's calibration method and
+        reference line, the shift, the reference peak's calibrated position and FWHM (its current fit's largest component, the 2p3/2
+        centre of a doublet; else measured on the background-subtracted peak, "(no fit)"), its pass energy and file."""
+        e = self.require_entry(entry_id)
+        cal = e.calibration
+        kind = cal.reference
+        method = {"c1s": "C 1s", "internal": "internal peak", "manual": "manual shift", "none": "none"}.get(kind, "")
+        if kind == "preset":
+            method = cal.preset_name or "preset"
+        key = {"c1s": ("c1s", cal.reference_eV if cal.reference_eV is not None else 284.8),
+               "preset": ("preset", cal.preset_name, cal.reference_eV), "internal": ("internal", cal.reference_eV)}.get(kind, (kind,))
+        res = self.calibration_result(entry_id)
+        row = CheckRow(e.acq_id, e.name, method, key, None, float(res.shift_eV) if res.ok else None)
+        if kind in ("none", "manual"):
+            row.problem = "no reference peak" if kind == "none" else "a typed shift: no reference peak"
+            return row
+        if not res.ok:
+            row.problem = res.message
+        ref_key = res.reference_region if res.ok else (cal.region_key if kind != "c1s" else None)
+        if kind == "c1s" and ref_key is None:
+            regs = self.sample_regions(entry_id, self.main_scope(entry_id))
+            c1s = chosen_regions(regs, e.region_choice).get("C 1s")
+            ref_key = c1s.key if c1s else None
+        region = next((r for r in self.sample_regions(entry_id) if r.key == ref_key), None)
+        if region is None:
+            row.line = cal.preset_line if kind == "preset" else ("C 1s" if kind == "c1s" else None)
+            row.problem = row.problem or "the reference region is not in this sample"
+            return row
+        row.line = region.line
+        row.pass_energy_eV = region.pass_energy_eV
+        row.filename = region.source_filename or region.source
+        shift = row.shift_eV or 0.0
+        got = self._fitted_components(entry_id, region.key)
+        if got is not None and got[0]:
+            main = max(got[0], key=lambda c: c.total_area)
+            row.position_eV, row.fwhm_eV, row.source = float(main.center) + shift, float(main.fwhm), "fit"
+            if got[3]:
+                row.source = f"fit (outdated: {got[3]})"
+            return row
+        try:
+            be, sub, _bg = self.subtracted(entry_id, region.key)
+            pos, fwhm = measure_unfitted(be, sub)
+        except (XpsStoreError, ValueError) as exc:
+            row.problem = row.problem or f"{region.line}: {exc}"
+            return row
+        row.position_eV, row.fwhm_eV, row.source = pos + shift, fwhm, NO_FIT
+        return row
+
+    def calibration_check(self, entry_ids: list[str]) -> tuple[list[CheckRow], dict[str, float | None]]:
+        """The rows of the samples ``entry_ids`` (a file id counts as its sample; each sample once) with their flags, and the
+        spread of the calibrated positions and the median FWHM."""
+        rows: list[CheckRow] = []
+        seen: set[str] = set()
+        for i in entry_ids:
+            a = self.get(i)
+            if a is None:
+                continue
+            eid = a.acq_id if a.is_entry else a.entry_id
+            if eid in seen:
+                continue
+            seen.add(eid)
+            try:
+                rows.append(self.calibration_check_row(eid))
+            except Exception as exc:  # one sample that cannot be read never hides the others; logged and said in its row
+                logger.exception("XPS: calibration check of %s failed", eid)
+                rows.append(CheckRow(eid, self.require_entry(eid).name, "?", ("?",), None, None, problem=str(exc)))
+        return rows, check_flags(rows)
 
     def delete_acquisition(self, acq_id: str) -> bool:
         """Delete a sample entry with EVERY file of it (regions and points; one transaction), or one file that is not the entry.
