@@ -153,6 +153,12 @@ class Component:
     fwhm_min: float | None = None
     fwhm_max: float | None = None
     fwhm_bounds_typed: bool = False
+    #: the core line of this component (round 1122f, mixed regions: a V 2p doublet measured inside the O 1s window); ``None`` = the
+    #: region's line. Its doublet settings and its shares follow this line (:func:`component_line`, :meth:`apply_line`)
+    line: str | None = None
+    #: ``None`` = singlet or doublet as the component's line says (s: singlet; p/d/f: the doublet table's row); ``"singlet"`` /
+    #: ``"doublet"`` = the user's override for a special case
+    peak_kind: str | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -173,6 +179,24 @@ class Component:
             fwhm_ratio=1.0 if not separate else max(1.0, min(self.fwhm_ratio, d.fwhm_ratio_max)),
             fwhm_ratio_max=d.fwhm_ratio_max if separate else 1.0,
         )  # fmt: skip
+
+    def apply_line(self, line: str | None, doublet: DoubletDefault | None, region_line: str = "") -> Component:
+        """This component on ``line`` (``None`` or the region's line = the region's line), singlet or doublet as that line's doublet-
+        table row ``doublet`` says (``None`` = a singlet line, or a line without a row), unless :attr:`peak_kind` overrides it."""
+        same = line is None or not str(line).strip() or _line_key(line) == _line_key(region_line)
+        out = replace(self, line=None if same else " ".join(str(line).split()))
+        return out.apply_kind(doublet)
+
+    def apply_kind(self, doublet: DoubletDefault | None) -> Component:
+        """Singlet or doublet by :attr:`peak_kind` (``None`` = by the line's row ``doublet``). A doublet needs that row (its splitting,
+        ratio and FWHM policy are never guessed)."""
+        if self.peak_kind == "singlet":
+            return self.apply_doublet(None)
+        if self.peak_kind == "doublet" and doublet is None:
+            raise FitError(f"{self.name}: no row for its line in the doublet table, so it cannot be a doublet (Doublet table…).")
+        if self.doublet and doublet is not None and self.splitting_source is not None:
+            return self  # a splitting taken from another fit stays
+        return self.apply_doublet(doublet)
 
     def with_fixed_splitting(self, value: float, source: str) -> Component:
         """This doublet with its splitting fixed at ``value`` (eV), taken from another fit; ``source`` says which."""
@@ -198,8 +222,23 @@ class Component:
 LATE_FIELD_DEFAULTS: dict[str, object] = {
     "splitting_source": None, "center_min": None, "center_max": None, "la_alpha": LA_DEFAULTS[0], "la_beta": LA_DEFAULTS[1],
     "la_m": LA_DEFAULTS[2], "fix_la_alpha": False, "fix_la_beta": False, "fix_la_m": False, "fwhm_min": None, "fwhm_max": None,
-    "fwhm_bounds_typed": False,
+    "fwhm_bounds_typed": False, "line": None, "peak_kind": None,
 }  # fmt: skip
+
+#: the per-component override of singlet / doublet (round 1122f); ``None`` = as the component's line says
+PEAK_KINDS = ("singlet", "doublet")
+
+
+def _line_key(text: object) -> str:
+    """A line compared as the region labels are: case, spaces and a ``(2)`` copy suffix ignored (``V 2p`` = ``v2p``)."""
+    s = str(text or "").split(" (")[0]
+    return "".join(s.split()).casefold()
+
+
+def component_line(c: Component, region_line: str) -> str:
+    """The line a component belongs to (round 1122f): its own :attr:`Component.line`, else the region's line (without a copy suffix)."""
+    own = " ".join(str(c.line or "").split())
+    return own if own else str(region_line or "").split(" (")[0].strip()
 
 #: default FWHM bounds of a seeded / templated component: these multiples of the measured main peak's FWHM, the upper one never above
 #: :data:`FWHM_AUTO_CEILING_EV` unless typed (user's rule, round 1122c)
@@ -292,7 +331,7 @@ class FitModel:
         """The components as the digest sees them: without the chemical-state name (a label), and without fields added later while
         they hold their default (:data:`LATE_FIELD_DEFAULTS`), so fits stored before those fields keep matching."""
         return [
-            {k: v for k, v in c.to_dict().items() if k != "state" and not (k in LATE_FIELD_DEFAULTS and v == LATE_FIELD_DEFAULTS[k])}
+            {k: v for k, v in c.to_dict().items() if k not in ("state", "line") and not (k in LATE_FIELD_DEFAULTS and v == LATE_FIELD_DEFAULTS[k])}
             for c in self.components
         ]
 
@@ -1131,6 +1170,7 @@ __all__ = [
     "FWHM_MIN_EV",
     "LATE_FIELD_DEFAULTS",
     "NORMAL",
+    "PEAK_KINDS",
     "WEAK",
     "Candidate",
     "Component",
@@ -1145,6 +1185,7 @@ __all__ = [
     "close_components",
     "component_curve",
     "component_label",
+    "component_line",
     "components_at_limit",
     "components_table",
     "default_fwhm_bounds",

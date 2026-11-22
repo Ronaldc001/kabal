@@ -39,6 +39,7 @@ from kabal.core.xps.fit import (
     FitLimits,
     FitModel,
     FitResult,
+    component_line,
     components_at_limit,
     detect_and_fit,
     fit_region,
@@ -55,7 +56,7 @@ from kabal.core.xps.identify import (
     identify_peaks,
     label_measured_lines,
 )
-from kabal.core.xps.line_match import energy_candidates, match_by_energy, no_match_message, same_line
+from kabal.core.xps.line_match import energy_candidates, line_base, match_by_energy, no_match_message, same_line
 from kabal.core.xps.lines import region_labels, region_line
 from kabal.core.xps.model import PHI_DEPTH_PROFILE, STATES, ParsedXps
 from kabal.core.xps.presets import CalibrationPreset, PresetError, make_preset, presets_from_json, presets_to_json
@@ -76,10 +77,13 @@ from kabal.core.xps.quant import (
     StateShare,
     atomic_percent,
     integrated_area,
+    line_split,
+    lines_of,
     state_ratios,
     state_shares,
     validate_sensitivity_factors,
 )
+from kabal.core.xps.region_lines import lines_in_window, parse_lines
 from kabal.core.xps.regroup import RegroupItem, RegroupPlan, RegroupStep, plan_regroup
 from kabal.core.xps.samples import (
     SCOPE_PROFILE,
@@ -128,6 +132,10 @@ ENTRY_SQL = "coalesce(sample_id, acq_id) = acq_id"
 
 class XpsStoreError(ValueError):
     """An XPS request that cannot be honoured (message for the user)."""
+
+
+#: "Choose chemical states" of a region with several lines tags each choice with its line: ``"V 2p · V5+"`` (round 1122f)
+SEED_SEP = " · "
 
 
 @dataclass
@@ -960,6 +968,81 @@ class XpsStore:
         """The project's doublet default of the region's line (``None`` = a singlet)."""
         return doublet_for(self.region_line(entry_id, key), self.list_line_defaults())
 
+    def line_doublet(self, line: str) -> DoubletDefault | None:
+        """The project's doublet-table row of any line (round 1122f: a component's own line), ``None`` = a singlet."""
+        return doublet_for(line_base(line) if line else "", self.list_line_defaults())
+
+    # ---- mixed regions (round 1122f): the lines inside one region's window (``meta.sample.region_lines``)
+
+    def auto_region_lines(self, entry_id: str, key: str) -> list[str]:
+        """The region's line, then the levels of the shipped table inside its window whose line the project knows for this sample (a
+        line of the chemical-state library or another measured region): ``core.xps.region_lines.lines_in_window``."""
+        reg = next((r for r in self.sample_regions(entry_id) if r.key == key), None)
+        if reg is None:
+            return []
+        shift = self.fit_axis(entry_id, key)[0]
+        known = [s.line for s in self.list_state_names()] + [r.line for r in self.sample_regions(entry_id) if not r.is_survey]
+        return lines_in_window(reg.line, min(reg.start_eV, reg.end_eV) + shift, max(reg.start_eV, reg.end_eV) + shift, known)
+
+    def stored_region_lines(self, entry_id: str, key: str) -> list[str] | None:
+        """The lines the user typed for this region, or ``None`` (the automatic list is used)."""
+        got = (self.require_entry(entry_id).sample_settings.get("region_lines") or {}).get(key)
+        return [str(x) for x in got] if isinstance(got, list) and got else None
+
+    def region_lines(self, entry_id: str, key: str) -> list[str]:
+        """"Lines in this region": the stored list, else the automatic one; the region's own line always first."""
+        own = line_base(self.region_line(entry_id, key)) if self.region_line(entry_id, key) else ""
+        got = self.stored_region_lines(entry_id, key) or self.auto_region_lines(entry_id, key)
+        rest = [ln for ln in got if line_base(ln) != own]
+        return ([own] if own else []) + rest
+
+    def set_region_lines(self, entry_id: str, key: str, text: str | list[str] | None) -> list[str]:
+        """Store "Lines in this region" (``None`` / empty = back to the automatic list). The region's own line is always kept."""
+        entry = self.require_entry(entry_id)
+        if key not in {r.key for r in self.sample_regions(entry_id)}:
+            raise XpsStoreError(f"{key} is not a region of {entry_id}.")
+        lines = parse_lines(", ".join(text) if isinstance(text, list) else str(text or ""))
+        stored = dict(entry.sample_settings.get("region_lines") or {})
+        if lines:
+            stored[key] = lines
+        else:
+            stored.pop(key, None)
+        self.set_sample_setting(entry_id, "region_lines", stored or None)
+        return self.region_lines(entry_id, key)
+
+    def set_component_line(self, entry_id: str, key: str, cid: str, line: str | None) -> XpsAcquisition:
+        """Put one component on another line of the region (round 1122f): its singlet / doublet follows that line's doublet-table row
+        (s: singlet; p, d, f: the row's splitting, ratio and FWHM policy) unless its override says otherwise."""
+        model = self.fit_model(entry_id, key)
+        comp = model.by_id(cid)
+        if comp is None:
+            raise XpsStoreError("That component no longer exists.")
+        region = self.region_line(entry_id, key)
+        target = line_base(line) if line and str(line).strip() else line_base(region)
+        allowed = {line_base(x) for x in self.region_lines(entry_id, key)}
+        if target not in allowed:
+            raise XpsStoreError(f"{target} is not in this region's lines ({', '.join(sorted(allowed))}): add it to Lines in this region first.")
+        try:
+            new = comp.apply_line(target, self.line_doublet(target), region)
+        except FitError as exc:
+            raise XpsStoreError(str(exc)) from exc
+        return self.set_fit_model(entry_id, key, FitModel([new if c.cid == cid else c for c in model.components]))
+
+    def set_component_kind(self, entry_id: str, key: str, cid: str, kind: str | None) -> XpsAcquisition:
+        """The per-component override "singlet" / "doublet" (``None`` = as its line says; round 1122f)."""
+        if kind not in (None, "singlet", "doublet"):
+            raise XpsStoreError("The peak type is singlet, doublet or as its line says.")
+        model = self.fit_model(entry_id, key)
+        comp = model.by_id(cid)
+        if comp is None:
+            raise XpsStoreError("That component no longer exists.")
+        ln = component_line(comp, self.region_line(entry_id, key))
+        try:
+            new = replace(comp, peak_kind=kind).apply_kind(self.line_doublet(ln))
+        except FitError as exc:
+            raise XpsStoreError(str(exc)) from exc
+        return self.set_fit_model(entry_id, key, FitModel([new if c.cid == cid else c for c in model.components]))
+
     # ---- peak fits (Phase 14c): one model (+ the last result) per region key, with the sample (``meta.sample.fits``)
 
     def _fit_record(self, entry_id: str, key: str) -> dict[str, Any]:
@@ -1240,12 +1323,15 @@ class XpsStore:
         line = self.region_line(entry_id, key)
         rows = self.list_state_names()
         match = library_match(line, rows, self.region_doublet(entry_id, key))
+        lines = self.region_lines(entry_id, key)  # round 1122f: every line of the region, its own first
+        matches = {line_base(line): match} | {ln: library_match(ln, rows, self.line_doublet(ln)) for ln in lines[1:]}
+        any_state = any(m.states for m in matches.values())
         shift = self.fit_axis(entry_id, key)[0]
         reg = next((r for r in self.sample_regions(entry_id) if r.key == key), None)
         lo, hi = (min(reg.start_eV, reg.end_eV) + shift, max(reg.start_eV, reg.end_eV) + shift) if reg is not None else (0.0, 0.0)
-        fallback = [] if match.states else energy_candidates(line, rows, lo, hi)
-        return {"line": line, "match": match, "fallback": fallback, "range": (lo, hi),
-                "message": "" if match.states else no_match_message(line, rows)}  # fmt: skip
+        fallback = [] if any_state else energy_candidates(line, rows, lo, hi)
+        return {"line": line, "match": match, "lines": lines, "matches": matches, "fallback": fallback, "range": (lo, hi),
+                "message": "" if any_state else no_match_message(line, rows)}  # fmt: skip
 
     def seed_states(
         self, entry_id: str, key: str, window_eV: float = SEED_WINDOW_EV, chosen: list[str] | None = None, by_energy: bool = False,
@@ -1255,28 +1341,49 @@ class XpsStore:
         ``None``); ``by_energy`` = the user accepted the energy fallback (same-element entries in the region's range). Raises with the
         line looked for and the closest library lines when nothing matches."""
         plan = self.seed_plan(entry_id, key)
-        line, match = plan["line"], plan["match"]
-        if not match.states:
+        line = plan["line"]
+        matches: dict[str, Any] = {ln: m for ln, m in plan["matches"].items() if m.states}
+        if not matches:
             if not (by_energy and plan["fallback"]):
                 raise XpsStoreError(plan["message"])
-            match = match_by_energy(line, plan["fallback"])
-        if chosen is not None and not match.chosen(chosen).states:
+            matches = {line_base(line): match_by_energy(line, plan["fallback"])}
+        own = line_base(line)
+
+        def chosen_for(ln: str) -> list[str] | None:  # "V 2p · V5+" = that line's state; a plain name = the region line's (round 1122f)
+            if chosen is None:
+                return None
+            plain = [c for c in chosen if SEED_SEP not in c]
+            tagged = [c.split(SEED_SEP, 1)[1] for c in chosen if SEED_SEP in c and line_base(c.split(SEED_SEP, 1)[0]) == ln]
+            return tagged + (plain if ln == own else [])
+
+        if chosen is not None and not any(m.chosen(chosen_for(ln)).states for ln, m in matches.items()):
             raise XpsStoreError("Tick at least one chemical state to seed.")
         e, y, sig = self.fit_data(entry_id, key)
         shift = self.fit_axis(entry_id, key)[0]
-        try:
-            seeded = seed_model(e, y, line, [], shift, self.region_doublet(entry_id, key), window_eV, self.fit_limits(), match=match,
-                                chosen=chosen)  # fmt: skip
-        except ValueError as exc:
-            raise XpsStoreError(str(exc)) from exc
-        if not seeded.model.components:
-            raise XpsStoreError("No library energy of " + line + " lies in the fitted range: " + "; ".join(seeded.skipped) + ".")
-        self.set_fit_model(entry_id, key, seeded.model)
-        res = fit_region(e, y, seeded.model, limits=self.fit_limits(), sigma=sig)
+        comps: list[Any] = []
+        skipped: list[str] = []
+        notes: list[str] = []
+        warnings: list[str] = []
+        for ln, m in matches.items():
+            try:
+                part = seed_model(e, y, ln, [], shift, self.line_doublet(ln), window_eV, self.fit_limits(), match=m, chosen=chosen_for(ln))
+            except ValueError as exc:
+                raise XpsStoreError(str(exc)) from exc
+            tag = "" if ln == own else f"{ln}: "
+            skipped.extend(tag + s for s in part.skipped)
+            notes.extend(tag + s for s in part.notes)
+            warnings.extend(tag + s for s in part.warnings)
+            for c in part.model.components:
+                comps.append(replace(c, cid=f"c{len(comps) + 1}", line=None if ln == own else ln))
+        model = FitModel(comps)
+        if not model.components:
+            raise XpsStoreError("No library energy of " + " / ".join(matches) + " lies in the fitted range: " + "; ".join(skipped) + ".")
+        self.set_fit_model(entry_id, key, model)
+        res = fit_region(e, y, model, limits=self.fit_limits(), sigma=sig)
         if res.ok:
             self._store_result(entry_id, key, res, not_detected=[])
-        logger.info("XPS: %s %s seeded with %d chemical states", entry_id, key, len(seeded.model.components))
-        return SeedOutcome(res, seeded.skipped, seeded.notes, seeded.warnings)
+        logger.info("XPS: %s %s seeded with %d chemical states (%s)", entry_id, key, len(model.components), ", ".join(matches))
+        return SeedOutcome(res, skipped, notes, warnings)
 
     def seed_from_states(self, entry_id: str, key: str, window_eV: float = SEED_WINDOW_EV) -> tuple[FitResult, list[str]]:
         """:meth:`seed_states` with every state of the line; returns the fit and the states skipped."""
@@ -1667,7 +1774,10 @@ class XpsStore:
                 e, y, sig = self.fit_data(tid, tkey)
                 shift = self.fit_axis(tid, tkey)[0]
                 match = library_match(self.region_line(tid, tkey), lib_rows, self.region_doublet(tid, tkey))
-                model, notes = build_model(t, e, y, shift, {s.name.casefold(): s.be_eV for s in match.states}, self.fit_limits())
+                by_line = {ln: {s.name.casefold(): s.be_eV for s in library_match(ln, lib_rows, self.line_doublet(ln)).states}
+                           for ln in t.lines[1:]}  # round 1122f: the template's other lines  # fmt: skip
+                model, notes = build_model(t, e, y, shift, {s.name.casefold(): s.be_eV for s in match.states}, self.fit_limits(),
+                                           by_line)  # fmt: skip
                 row["notes"] = notes
                 if not model.components:
                     row["reason"] = "no state of the template could be placed: " + "; ".join(notes)
@@ -1680,7 +1790,8 @@ class XpsStore:
             if not tf.result.ok:
                 row["reason"] = f"the fit failed: {tf.result.message} (the components are stored, unfitted)"
                 continue
-            nd = [{**d.to_dict(), "state": d.name, "template": t.name} for d in tf.dropped]
+            line_of = {st.name.casefold(): t.state_line(st) for st in t.states}
+            nd = [{**d.to_dict(), "state": d.name, "template": t.name, "line": line_of.get(d.name.casefold(), t.line)} for d in tf.dropped]
             self.set_fit_model(tid, tkey, tf.result.model)
             self._store_result(tid, tkey, tf.result, not_detected=nd, template=t.name)
             row.update(fitted=True, r2=tf.result.metrics.get("r2"), kept=[c.state or c.name for c in tf.result.model.components],
@@ -1800,8 +1911,9 @@ class XpsStore:
         if comp is None:
             return []
         shift = self.fit_axis(entry_id)[0]
-        dbl = self.region_doublet(entry_id, key)
-        return suggest_states(self.region_line(entry_id, key), comp.center + shift, self.list_state_names(),
+        line = component_line(comp, self.region_line(entry_id, key))  # round 1122f: the component's own line
+        dbl = self.line_doublet(line)
+        return suggest_states(line, comp.center + shift, self.list_state_names(),
                               splitting_eV=dbl.splitting_eV if dbl is not None else None)  # fmt: skip
 
     def set_component_state(self, entry_id: str, key: str, cid: str, state: str | None) -> XpsAcquisition:
@@ -1863,8 +1975,10 @@ class XpsStore:
         fitted = FitModel.from_dict(result.get("model"))
         # the names live on the stored model (a label edit updates both); the current model wins when it has the same components
         names = {c.cid: c.state for c in model.components}
+        lines = {c.cid: c.line for c in model.components}  # round 1122f: the line is a label too (it does not change the fit)
         for c in fitted.components:
             c.state = names.get(c.cid, c.state)
+            c.line = lines.get(c.cid, c.line)
         sigma = result.get("sigma") or {}
         area_sigma = {}
         for c in fitted.components:
@@ -1873,26 +1987,34 @@ class XpsStore:
                 area_sigma[c.cid] = float(s) * ((1.0 + c.ratio) if c.doublet else 1.0)
         return fitted.components, result.get("area_cov"), area_sigma, why
 
-    def region_shares(self, entry_id: str, key: str) -> tuple[list[StateShare], str | None]:
+    def region_shares(self, entry_id: str, key: str, line: str | None = None) -> tuple[list[StateShare], str | None]:
         """The chemical-state shares of one region from its stored fit, and why there are none or they may be wrong (no fit, or an
-        outdated one: the shares of the last fit are still given, flagged)."""
+        outdated one: the shares of the last fit are still given, flagged). Round 1122f: the shares of ONE line, adding up to 1 within
+        it: ``line`` (default the region's line); the components of another line in the same window are never mixed in."""
         got = self._fitted_components(entry_id, key)
         if got is None:
             return [], "not fitted (step ③ Fit)"
         comps, cov, area_sigma, why = got
-        shares = state_shares(comps, cov, area_sigma)
+        region = self.region_line(entry_id, key)
+        shares = state_shares(comps, cov, area_sigma, region, line_base(line or region))
         return shares, (f"outdated: {why}" if why else None)
+
+    def region_fit_lines(self, entry_id: str, key: str) -> list[str]:
+        """The lines of a region's fitted components (its own line first when it has components), round 1122f."""
+        got = self._fitted_components(entry_id, key)
+        return lines_of(got[0], self.region_line(entry_id, key)) if got is not None else []
 
     def nd_bounds(self, entry_id: str, key: str, reference: str | float | None = None) -> dict[str, float]:
         """The upper bounds of the states a fit template dropped from this region ("not detected", round 1122c), in the units the
         Chemical states chart plots: with ``reference`` ``None`` the share the state would have with that area (bound ÷ (fitted total
         + bound), a fraction); with a state label, bound ÷ that component's area; with a number (another line's area), bound ÷ it.
         A state whose bound cannot be expressed (no reference area) is left out."""
-        nd = self.not_detected(entry_id, key)
+        region = line_base(self.region_line(entry_id, key))
+        nd = {k: d for k, d in self.not_detected(entry_id, key).items() if line_base(d.get("line") or region) == region}
         got = self._fitted_components(entry_id, key)
         if not nd or got is None:
             return {}
-        comps = got[0]
+        comps = [c for c in got[0] if line_base(component_line(c, region)) == region]  # round 1122f: this line's components only
         total = sum(c.total_area for c in comps)
         if reference is None:
             den = None
@@ -1922,7 +2044,8 @@ class XpsStore:
         if got is None:
             return [], "not fitted (step ③ Fit)"
         comps, cov, area_sigma, why = got
-        ratios = state_ratios(comps, reference, cov, area_sigma)
+        region = self.region_line(entry_id, key)
+        ratios = state_ratios(comps, reference, cov, area_sigma, region, line_base(region))  # round 1122f: this line only
         if not ratios:
             return [], (f"no component named {reference}" if isinstance(reference, str) else "the reference line has no positive area")
         return ratios, (f"outdated: {why}" if why else None)
@@ -1963,9 +2086,8 @@ class XpsStore:
         lines = []
         regs = self.sample_regions(entry_id, self.main_scope(entry_id))
         n_copies = {line: len(copies) for line, copies in line_groups(regs).items()}
-        for line, region in chosen_regions(regs, entry.region_choice).items():
-            if region.is_survey:
-                continue
+        chosen = {k: r for k, r in chosen_regions(regs, entry.region_choice).items() if not r.is_survey}
+        for line, region in chosen.items():
             row: dict[str, Any] = {
                 "line": line, "key": region.key, "source": region.source, "pass_energy": region.pass_energy_eV, "area": None,
                 "note": None, "included": line not in excluded, "copy": region.source_text, "copies": n_copies.get(line, 1),
@@ -1980,6 +2102,7 @@ class XpsStore:
             shares, status = self.region_shares(entry_id, region.key)
             row["shares"], row["fit_status"] = [s.to_dict() for s in shares], status
             lines.append(row)
+            lines.extend(self._other_line_rows(entry_id, row, rsf, excluded, {line_base(k) for k in chosen}))
         pct, blocked, missing = atomic_rule(lines)
         for r in lines:
             r["atomic_pct"] = pct.get(r["line"])
@@ -1997,6 +2120,47 @@ class XpsStore:
             "lines": lines, "species": species, "atomic_lines": used, "lines_without_rsf": missing, "atomic_blocked": blocked,
             "excluded_lines": [r["line"] for r in lines if not r["included"]],
         }  # fmt: skip
+
+    def _other_line_rows(
+        self, entry_id: str, row: dict[str, Any], rsf: dict[str, Any], excluded: set[str], measured: set[str],
+    ) -> list[dict[str, Any]]:  # fmt: skip
+        """Round 1122f: a window holding the components of several lines (V 2p in the O 1s window) is split by the fit: each line's
+        area = the window's area × that line's part of the fitted total, and each line gets its own row with its own shares. The
+        region's row keeps its line's part. A line with its own measured region is listed (from this window) but not included in
+        atomic % (its own region is used)."""
+        got = self._fitted_components(entry_id, row["key"])
+        region_line = row["line"]
+        if got is None:
+            return []
+        comps, cov, area_sigma, why = got
+        split = line_split(comps, region_line)
+        if len(split) < 2:
+            return []
+        own = line_base(region_line)
+        full = row["area"]
+        if full is not None:
+            row["area"] = full * split.get(own, 0.0)
+        row["note"] = f"area split by the fit: {100 * split.get(own, 0.0):.1f} % of the window is {own}" + (
+            f"; {row['note']}" if row["note"] else "")
+        row["split"] = split.get(own, 0.0)
+        out = []
+        for ln, frac in split.items():
+            if ln == own:
+                continue
+            dup = line_base(ln) in measured
+            label = f"{ln} (in {own} window)" if dup else ln
+            f = rsf.get(ln.casefold())
+            shares = state_shares(comps, cov, area_sigma, region_line, ln)
+            out.append({
+                "line": label, "key": row["key"], "source": row["source"], "pass_energy": row["pass_energy"],
+                "area": None if full is None else full * frac, "split": frac, "window_of": own,
+                "note": (f"from the {own} window: {100 * frac:.1f} % of its fitted area"
+                         + (f"; {ln} has its own region, which is used in atomic %" if dup else "")),
+                "included": (not dup) and label not in excluded, "copy": row["copy"], "copies": 1,
+                "rsf": f.rsf if f else None, "rsf_source": f.source if f else None,
+                "shares": [s.to_dict() for s in shares], "fit_status": f"outdated: {why}" if why else None,
+            })  # fmt: skip
+        return out
 
     # ---- depth profiles (Phase 14e): every cycle of a .pro is stored (14a); cycle 0 is the template of the guided steps
 

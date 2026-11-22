@@ -27,6 +27,7 @@ from kabal.core.xps.fit import (
     close_components,
     component_curve,
     component_label,
+    component_line,
     describe_links,
     envelope,
     fwhm_bounds,
@@ -35,10 +36,11 @@ from kabal.core.xps.fit import (
     validate_model,
 )
 from kabal.core.xps.identify import NIST_XPS_LABEL, NIST_XPS_URL
+from kabal.core.xps.line_match import line_base
 from kabal.core.xps.lineshapes import LA_EXP_BOUNDS, LA_M_BOUNDS, SHAPE_LABELS
 from kabal.core.xps.state_seed import SEED_WINDOW_EV, SEED_WINDOW_MAX_EV
 from kabal.core.xps.states import StateName, unique_names
-from kabal.storage.xps import XpsStoreError
+from kabal.storage.xps import SEED_SEP, XpsStoreError
 from kabal.ui.style import SEGMENTED_CSS
 from kabal.ui.xps_fit_templates import FitTemplateBox
 from kabal.ui.xps_fit_transfer import FitTransferBox
@@ -108,10 +110,15 @@ CONTROL_HELP = {
 #: scrolls sideways when the card is narrow
 #: round 1122c follow-up: the centre (free | locked | → another component + ΔBE) and the area (own | → another component × k) links
 #: round 1122d: the nine columns of before are the default (collapsed) view; "Constraints ▸" adds the constraint columns after them
-COMPACT_COLUMNS = ["Name", "State", "Centre (eV)", "FWHM (eV)", "% Lor.", "Area", "± 1σ", "Doublet", "Status"]
+#: round 1122f: "Line" (the component's core line) after State, shown when the region holds more than one line; "Peak type" (singlet /
+#: doublet override) among the constraints
+COMPACT_COLUMNS = ["Name", "State", "Line", "Centre (eV)", "FWHM (eV)", "% Lor.", "Area", "± 1σ", "Doublet", "Status"]
 CONSTRAINT_COLUMNS = [
-    "Centre link", "ΔBE (eV)", "± eV", "FWHM min", "FWHM max", "FWHM lock", "FWHM link", "Area link", "Area k",
+    "Centre link", "ΔBE (eV)", "± eV", "FWHM min", "FWHM max", "FWHM lock", "FWHM link", "Area link", "Area k", "Peak type",
 ]  # fmt: skip
+#: the "Peak type" choices: as the component's line says (s: singlet; p/d/f: the doublet table), or the user's override
+KIND_AUTO = "as its line"
+KIND_CHOICES = {KIND_AUTO: None, "singlet": "singlet", "doublet": "doublet"}
 TABLE_COLUMNS = [*COMPACT_COLUMNS, *CONSTRAINT_COLUMNS]
 CONSTRAINTS_CLOSED = "Constraints ▸"
 CONSTRAINTS_OPEN = "Constraints ▾"
@@ -120,12 +127,13 @@ TABLE_CSS = """
 .tabulator-cell[tabulator-field="Status"], .tabulator-cell[tabulator-field="Doublet"] { white-space: normal !important; }
 .tabulator-col .tabulator-col-title { white-space: normal !important; }
 """
-TABLE_WIDTHS = {"Name": 96, "State": 96, "Centre (eV)": 92, "FWHM (eV)": 88, "% Lor.": 64, "Area": 72, "± 1σ": 60}
+TABLE_WIDTHS = {"Name": 96, "State": 96, "Line": 64, "Centre (eV)": 92, "FWHM (eV)": 88, "% Lor.": 64, "Area": 72, "± 1σ": 60}
 AMBER_SPAN = "<span class='{cls}' style='color:#b45309; font-weight:600;'>{text}</span>"
 EDITABLE = {
     "Name": "name", "State": "state", "Centre (eV)": "center", "FWHM (eV)": "fwhm", "% Lor.": "mix", "± eV": "window",
     "FWHM min": "fwhm_min", "FWHM max": "fwhm_max", "FWHM lock": "fix_fwhm", "FWHM link": "fwhm_link",
     "Centre link": "center_link", "ΔBE (eV)": "center_offset", "Area link": "area_link", "Area k": "area_ratio",
+    "Line": "line", "Peak type": "peak_kind",
 }  # fmt: skip
 LINK_OWN = "own"
 LINK_SHARED = "shared (region)"
@@ -184,9 +192,12 @@ def _limit_words(hits: list[str]) -> list[str]:
     return out
 
 
-def status_parts(model: FitModel, c: Any, hits: list[str], not_significant: bool) -> tuple[list[str], list[str]]:
+def status_parts(
+    model: FitModel, c: Any, hits: list[str], not_significant: bool, region_line: str = "",
+) -> tuple[list[str], list[str]]:  # fmt: skip
     """The Status line of one component (round 1122d): ``(constraints, flags)``, e.g. ``(["→ PS4 3- −1.80 eV", "FWHM locked"], [])``,
-    ``(["area = 0.25 × PS4 3-"], [])``, ``(["free"], ["FWHM at limit ⚠"])``, ``([], ["not significant"])``. Flags are shown amber."""
+    ``(["area = 0.25 × PS4 3-"], [])``, ``(["free"], ["FWHM at limit ⚠"])``, ``([], ["not significant"])``. Flags are shown amber.
+    Round 1122f: a component on another line than the region's starts with that line (``["V 2p", "free"]``)."""
     parts: list[str] = []
     ref = model.by_id(c.center_ref) if c.center_ref else None
     if ref is not None:
@@ -209,13 +220,41 @@ def status_parts(model: FitModel, c: Any, hits: list[str], not_significant: bool
         flags.append("not significant")
     if not parts and not not_significant:
         parts.append("free")
+    if region_line and c.line and line_base(c.line) != line_base(region_line):
+        parts.insert(0, line_base(c.line))
     return parts, flags
 
 
-def status_details(model: FitModel, c: Any, shift: float, limits: Any, lo_eV: float | None, hi_eV: float | None,
-                   hits: list[str], not_significant: bool) -> list[str]:  # fmt: skip
-    """The full constraint list of one component, for the hover of its Status cell (energies on the axis shown)."""
+def names_by_line(library: list[StateName], lines: list[str]) -> list[str]:
+    """The library's state names for the State choices (round 1122f): those of the region's lines first, grouped by line in the
+    order of "Lines in this region", then the rest of the library (each name once)."""
     out: list[str] = []
+    for ln in lines:
+        for r in library:
+            if line_base(r.line) == line_base(ln) and r.name not in out:
+                out.append(r.name)
+    out.extend(n for n in unique_names(library) if n not in out)
+    return out
+
+
+def line_detail(c: Any, region_line: str) -> str:
+    """The hover's first entry (round 1122f): the component's line and what it makes of the peak, e.g. "Line: V 2p · doublet Δ 7.41 eV,
+    2:1, the 2p1/2 may be broader (×1.50, up to ×2)" or "Line: O 1s · singlet"."""
+    ln = component_line(c, region_line)
+    why = {"singlet": " (set by hand)", "doublet": " (set by hand)"}.get(c.peak_kind or "", "")
+    if not c.doublet:
+        return f"Line: {ln} · singlet{why}"
+    ratio = f", {1 / c.ratio:.0f}:1" if c.ratio > 0 else ""
+    broad = (f", the partner may be broader (×{c.fwhm_ratio:.2f}, up to ×{c.fwhm_ratio_max:g})" if c.fwhm_ratio_max > 1 else
+             ", partners share one FWHM")  # fmt: skip
+    return f"Line: {ln} · doublet Δ {c.splitting:.2f} eV{ratio}{broad}{why}"
+
+
+def status_details(model: FitModel, c: Any, shift: float, limits: Any, lo_eV: float | None, hi_eV: float | None,
+                   hits: list[str], not_significant: bool, region_line: str = "") -> list[str]:  # fmt: skip
+    """The full constraint list of one component, for the hover of its Status cell (energies on the axis shown); round 1122f: its
+    line first."""
+    out: list[str] = [line_detail(c, region_line)] if region_line else []
     ref = model.by_id(c.center_ref) if c.center_ref else None
     if ref is not None:
         out.append(f"Centre: linked, = {component_label(ref)} {_signed(c.center_offset)} eV"
@@ -258,10 +297,10 @@ def status_details(model: FitModel, c: Any, shift: float, limits: Any, lo_eV: fl
 
 
 def status_cell(model: FitModel, c: Any, shift: float, limits: Any, lo_eV: float | None, hi_eV: float | None,
-                hits: list[str], not_significant: bool) -> str:  # fmt: skip
+                hits: list[str], not_significant: bool, region_line: str = "") -> str:  # fmt: skip
     """The HTML of one Status cell: the short line (flags amber) with the full constraint list as its hover."""
-    parts, flags = status_parts(model, c, hits, not_significant)
-    full = "\n".join(status_details(model, c, shift, limits, lo_eV, hi_eV, hits, not_significant))
+    parts, flags = status_parts(model, c, hits, not_significant, region_line)
+    full = "\n".join(status_details(model, c, shift, limits, lo_eV, hi_eV, hits, not_significant, region_line))
     bits = [html.escape(x) for x in parts]
     bits += [AMBER_SPAN.format(cls="kabal-xps-fit-at-limit" if "⚠" in f else "kabal-xps-fit-not-sig", text=html.escape(f)) for f in flags]
     return f"<span class='kabal-xps-fit-status' title='{html.escape(full, quote=True)}'>{' · '.join(bits)}</span>"
@@ -333,7 +372,7 @@ class FitStep:
         )  # fmt: skip
         self.table = pn.widgets.Tabulator(
             pd.DataFrame(columns=TABLE_COLUMNS), show_index=False, selectable=1, sizing_mode="stretch_width", theme="simple",
-            editors=self._table_editors([]), layout="fit_columns", margin=(8, 0, 0, 0), hidden_columns=list(CONSTRAINT_COLUMNS),
+            editors=self._table_editors([]), layout="fit_columns", margin=(8, 0, 0, 0), hidden_columns=[*CONSTRAINT_COLUMNS, "Line"],
             widths=dict(TABLE_WIDTHS), stylesheets=[TABLE_CSS],
             css_classes=["kabal-xps-fit-table"], header_tooltips={
                 "State": "Chemical state: the species this component stands for (your project's list: Chemical states…)",
@@ -351,9 +390,21 @@ class FitStep:
                 "ΔBE (eV)": "Offset of a linked centre: this centre − the centre it follows",
                 "Area link": "own area, or → another component: this area = k × that area (a doublet's own partner ratio is kept)",
                 "Area k": "Ratio of a linked area: this area ÷ the area it follows",
+                "Line": "The core line of this component (Lines in this region); its singlet / doublet follows that line",
+                "Peak type": "Singlet or doublet as the component's line says (s: singlet; p, d, f: the Doublet table row), or set by hand",
             }, formatters={"Status": {"type": "html"}, "FWHM lock": {"type": "tickCross"}},
         )  # fmt: skip
         self.table_help = _help("table")
+        # round 1122f: the lines inside this region's window (e.g. V 2p measured inside the O 1s window); editable
+        self.lines_input = pn.widgets.TextInput(name="Lines in this region", value="", width=220, margin=(4, 8, 0, 0),
+                                                css_classes=["kabal-xps-fit-lines"])  # fmt: skip
+        self.lines_auto = pn.widgets.Button(name="Automatic", button_type="light", margin=(22, 8, 0, 0), visible=False,
+                                            css_classes=["kabal-xps-fit-lines-auto"])  # fmt: skip
+        self.lines_note = pn.pane.HTML("", margin=(26, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-fit-lines-note"])
+        self.lines_row = pn.Row(self.lines_input, self.lines_auto, self.lines_note, margin=(6, 0, 0, 0), sizing_mode="stretch_width",
+                                styles={"flex-wrap": "wrap", "align-items": "flex-start"})  # fmt: skip
+        self.region_lines: list[str] = []
+        self.region_line = ""
 
         # ---- details of the selected component
         self.detail_title = pn.pane.HTML("", margin=(10, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-fit-detail-title"])
@@ -517,9 +568,9 @@ class FitStep:
         )  # fmt: skip
 
         # 2026-11-21 (third round): the region's model to the same region of the other samples ticked in the Library
-        self.transfer = FitTransferBox(self._transfer_ctx, after=lambda: self.s._library_changed(), window=lambda: self.window)
+        self.transfer = FitTransferBox(self._transfer_ctx, after=self._after_batch, window=lambda: self.window)
         # round 1122c: fit templates (save this region's model by state name; apply it to the ticked samples, parsimonious)
-        self.templates = FitTemplateBox(self._template_ctx, after=lambda: self.s._library_changed(), can_save=True)
+        self.templates = FitTemplateBox(self._template_ctx, after=self._after_batch, can_save=True)
         self.panel = pn.Column(
             pn.Row(self.detect_btn, self.weak, self.next_btn, margin=0, styles={"flex-wrap": "wrap", "align-items": "center"}),
             pn.Row(self.seed_btn, self.seed_window, margin=(8, 0, 0, 0), styles={"flex-wrap": "wrap", "align-items": "flex-end"}),
@@ -527,7 +578,7 @@ class FitStep:
             pn.Row(self.add_btn, self.place_btn, self.fit_btn, self.clear_btn, self.doublets_btn, self.states_btn,
                    self.constraints_btn, margin=(8, 0, 0, 0),
                    styles={"flex-wrap": "wrap"}),
-            self.detect_ask,
+            self.detect_ask, self.lines_row,
             self.buttons_help, self.doublet_popover, self.state_popover, self.table, self.table_help, self.details, self.metrics, self.models_box, self.limits_row,
             self.templates.panel, self.transfer.panel,
             margin=(8, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-step-fit"],
@@ -560,6 +611,8 @@ class FitStep:
         self.split_fix.on_click(lambda _e: self.s._safe(self.fix_splitting))
         self.split_table.on_click(lambda _e: self.s._safe(self.splitting_from_table))
         self.table.on_edit(lambda e: self.s._safe(lambda: self.on_table_edit(e.column, e.row, e.value)))
+        self.lines_input.param.watch(lambda _e: self.s._safe(self._on_lines_edit), "value")
+        self.lines_auto.on_click(lambda _e: self.s._safe(lambda: self._set_lines(None)))
         for w in (self.fwhm_min, self.fwhm_max):
             w.param.watch(lambda _e: self.s._safe(self._on_limits_edit), "value")
         self.models.param.watch(lambda _e: self.s._safe(self._on_model_choice), "value")
@@ -569,6 +622,14 @@ class FitStep:
                   self.fwhm_ref, self.area_ref, self.area_ratio, self.doublet, self.la_alpha, self.la_beta, self.la_m, self.fix_la_alpha,
                   self.fix_la_beta, self.fix_la_m):  # fmt: skip
             w.param.watch(lambda _e: self.s._safe(self._on_details_edit), "value")
+
+    def _after_batch(self) -> None:
+        """After "Apply" in the Templates card or in "Apply this fit model" (round 1122f): redraw step ③ (plot, components table,
+        residual, Status) at once, as Seed / Fit do, then tell the Library. Before, only the Library was told, so the region shown kept
+        its old fit until step ③ was left and opened again."""
+        self.selected = None
+        self.s._draw()
+        self.s._library_changed()
 
     def help_panes(self) -> list[Any]:
         """The longer explanations of this step (shown behind ⓘ)."""
@@ -677,12 +738,21 @@ class FitStep:
     def _fill_seed_choice(self) -> None:
         """The checklist of the library states of the region's line (ticked: the user's last choice for this region, else all)."""
         store, aid, key = self._ctx
-        match = store.seed_plan(aid, key)["match"]
-        names = match.names()
+        plan = store.seed_plan(aid, key)
+        match = plan["match"]
+        matches = plan.get("matches") or {}
+        own = line_base(plan["line"]) if plan["line"] else ""
+        if len([m for m in matches.values() if m.states]) > 1:  # round 1122f: several lines: "line · state", grouped by line
+            opts = {f"{ln}{SEED_SEP}{n}": (n if ln == own else f"{ln}{SEED_SEP}{n}") for ln, m in matches.items() for n in m.names()}
+        else:
+            opts = {n: n for m in ([match] + [m for m in matches.values() if m.states and m is not match])[:1] for n in m.names()}
+            if not opts:
+                opts = {f"{ln}{SEED_SEP}{n}": f"{ln}{SEED_SEP}{n}" for ln, m in matches.items() if m.states for n in m.names()}
+        names = list(opts.values())
         self._loading = True
         try:
             prev = self._seed_choice.get((aid, key))
-            self.seed_choose.options = names
+            self.seed_choose.options = opts
             self.seed_choose.value = [n for n in names if prev is None or n in prev]
         finally:
             self._loading = False
@@ -830,6 +900,17 @@ class FitStep:
             return
         comp = model.components[row]
         field_name = EDITABLE[column]
+        if field_name in ("line", "peak_kind"):  # round 1122f
+            text = str(value or "").strip()
+            if field_name == "line":
+                store.set_component_line(aid, key, comp.cid, text or None)
+            else:
+                if text not in KIND_CHOICES:
+                    raise XpsStoreError("Peak type: choose " + ", ".join(KIND_CHOICES) + ".")
+                store.set_component_kind(aid, key, comp.cid, KIND_CHOICES[text])
+            self.selected = comp.cid
+            self.s._draw()
+            return
         if field_name == "state":
             text = str(value or "").strip()
             store.set_component_state(aid, key, comp.cid, None if text in ("", NO_STATE) else text)
@@ -993,12 +1074,11 @@ class FitStep:
                 raise XpsStoreError("The area ratio must be positive.")
             new = replace(new, area_ratio=r)
         if self.doublet.value != comp.doublet:
-            d = store.region_doublet(aid, key) if self.doublet.value else None
+            ln = component_line(comp, store.region_line(aid, key))  # round 1122f: the component's own line
+            d = store.line_doublet(ln) if self.doublet.value else None
             if self.doublet.value and d is None:
-                raise XpsStoreError(
-                    f"No doublet for {store.region_line(aid, key)} in the doublet table: add the line there first (Doublet table…)."
-                )
-            new = new.apply_doublet(d)
+                raise XpsStoreError(f"No doublet for {ln} in the doublet table: add the line there first (Doublet table…).")
+            new = replace(new.apply_doublet(d), peak_kind="doublet" if self.doublet.value else "singlet")
         model.components = [new if c.cid == comp.cid else c for c in model.components]
         why = validate_model(model)
         if why:
@@ -1019,10 +1099,11 @@ class FitStep:
         if self.selected is None:
             return
         store, aid, key = self._ctx
-        d = store.region_doublet(aid, key)
+        model = store.fit_model(aid, key)
+        comp = model.by_id(self.selected)
+        d = store.line_doublet(component_line(comp, store.region_line(aid, key))) if comp is not None else None  # round 1122f
         if d is None:
             raise XpsStoreError("No doublet-table row for this line.")
-        model = store.fit_model(aid, key)
         model.components = [c.apply_doublet(d) if c.cid == self.selected else c for c in model.components]
         store.set_fit_model(aid, key, model)
         self.s._draw()
@@ -1056,14 +1137,55 @@ class FitStep:
         self.s._draw()
 
     @staticmethod
-    def _table_editors(names: list[str], components: list[str] | None = None, labels: list[str] | None = None) -> dict[str, Any]:
+    def _table_editors(
+        names: list[str], components: list[str] | None = None, labels: list[str] | None = None, lines: list[str] | None = None,
+    ) -> dict[str, Any]:  # fmt: skip
         eds: dict[str, Any] = {c: None for c in TABLE_COLUMNS if c not in EDITABLE}
         eds["State"] = {"type": "list", "values": ["", *names]}
         eds["Centre link"] = {"type": "list", "values": [CENTER_FREE, CENTER_LOCKED, *(LINK_ARROW + x for x in labels or [])]}
         eds["Area link"] = {"type": "list", "values": [LINK_OWN, *(LINK_ARROW + x for x in labels or [])]}
         eds["FWHM lock"] = {"type": "tickCross"}
         eds["FWHM link"] = {"type": "list", "values": [LINK_OWN, LINK_SHARED, *(components or [])]}
+        eds["Peak type"] = {"type": "list", "values": list(KIND_CHOICES)}
+        eds["Line"] = {"type": "list", "values": list(lines or [])}
         return eds
+
+    # ------------------------------------------------------------------------------------------------------------ lines (1122f)
+
+    def _fill_lines(self, store: Any, aid: str, key: str) -> None:
+        """"Lines in this region": the stored list or the automatic one; the Line column shows when there is more than one."""
+        self.region_line = store.region_line(aid, key)
+        self.region_lines = store.region_lines(aid, key)
+        typed = store.stored_region_lines(aid, key) is not None
+        self._loading = True
+        try:
+            self.lines_input.value = ", ".join(self.region_lines)
+        finally:
+            self._loading = False
+        self.lines_auto.visible = typed
+        self.lines_note.object = (
+            "<span style='font-size:12px; color:#5b5e64;'>"
+            + ("typed (Automatic = from the window again)" if typed else "automatic: lines of your library or sample in this window")
+            + "</span>"
+        )
+
+    def _on_lines_edit(self) -> None:
+        if self._loading:
+            return
+        self._set_lines(self.lines_input.value)
+
+    def _set_lines(self, text: str | None) -> None:
+        store, aid, key = self._ctx
+        store.set_region_lines(aid, key, text)
+        self.s._draw()
+
+    def _line_hidden(self) -> bool:
+        """The Line column is hidden for a one-line region whose components all sit on its line."""
+        own = line_base(self.region_line) if self.region_line else ""
+        return len(self.region_lines) < 2 and all(not c.line or line_base(c.line) == own for c in self.model.components)
+
+    def _hidden_columns(self) -> list[str]:
+        return ([] if self.show_constraints else list(CONSTRAINT_COLUMNS)) + (["Line"] if self._line_hidden() else [])
 
     # ------------------------------------------------------------------------------------------------------------ state names
 
@@ -1242,14 +1364,16 @@ class FitStep:
             return message_figure(str(exc))
         self.model, self.result, self.stale_why = store.fit_status(aid, key)
         self.stale = self.stale_why is not None
+        self._fill_lines(store, aid, key)
         self._fill_limits(store.fit_limits())
         self._library = store.list_state_names()
-        self._state_names = unique_names(self._library)
+        self._state_names = names_by_line(self._library, self.region_lines)
         self._fill_seed_choice()
         self.templates.refresh()
         self.transfer.refresh()
         self.table.editors = self._table_editors(self._state_names, [c.name for c in self.model.components],
-                                                 [component_label(c) for c in self.model.components])  # fmt: skip
+                                                 [component_label(c) for c in self.model.components], self.region_lines)  # fmt: skip
+        self.table.hidden_columns = self._hidden_columns()
         self._fill_models(store.fit_candidates(aid, key), store.region_doublet(aid, key) is not None)
         self._fill_table()
         self._fill_details()
@@ -1268,7 +1392,7 @@ class FitStep:
         self.constraints_btn.name = CONSTRAINTS_OPEN if show else CONSTRAINTS_CLOSED
         # collapsed: the nine columns share the card's width (no sideways scroll); expanded: each column at its content's width
         self.table.layout = "fit_data_stretch" if show else "fit_columns"
-        self.table.hidden_columns = [] if show else list(CONSTRAINT_COLUMNS)
+        self.table.hidden_columns = self._hidden_columns()
 
     def link_hover(self, c: Any) -> str:
         """The links of one component for its hover (round 1122c follow-up), e.g. "centre → PS4 3- +1.30 eV · FWHM = PS4 3-"."""
@@ -1304,7 +1428,7 @@ class FitStep:
             if s_area is not None and c.doublet:
                 s_area *= 1.0 + c.ratio
             links = describe_links(self.model, c)
-            status_html = status_cell(self.model, c, shift, limits, *lo_hi, at_limit.get(c.cid, []), c.cid in not_sig)
+            status_html = status_cell(self.model, c, shift, limits, *lo_hi, at_limit.get(c.cid, []), c.cid in not_sig, self.region_line)
             window = (round((c.center_max - c.center_min) / 2, 3) if c.center_min is not None and c.center_max is not None
                       and c.center_ref is None and not c.fix_center else "")  # fmt: skip
             link = LINK_SHARED if anchor is not None else (name_of.get(c.fwhm_ref, LINK_OWN) if c.fwhm_ref else LINK_OWN)
@@ -1315,11 +1439,12 @@ class FitStep:
                 else "—"
             )
             rows.append([  # COMPACT_COLUMNS, then CONSTRAINT_COLUMNS
-                c.name, c.state or "", round(c.center + shift, 3), round(c.fwhm, 3), round(c.mix, 1), f"{c.total_area:.0f}",
+                c.name, c.state or "", component_line(c, self.region_line), round(c.center + shift, 3), round(c.fwhm, 3), round(c.mix, 1), f"{c.total_area:.0f}",
                 "—" if s_area is None else f"{s_area:.0f}", dbl, status_html,
                 links.get("centre", CENTER_FREE), round(c.center_offset, 3) if c.center_ref else "", window,
                 "" if c.fwhm_min is None else round(c.fwhm_min, 3), "" if c.fwhm_max is None else round(c.fwhm_max, 3), bool(c.fix_fwhm),
                 link, links.get("area", LINK_OWN), round(c.area_ratio, 4) if c.area_ref else "",
+                next((k for k, v in KIND_CHOICES.items() if v == c.peak_kind), KIND_AUTO),
             ])  # fmt: skip
         self._loading = True
         try:

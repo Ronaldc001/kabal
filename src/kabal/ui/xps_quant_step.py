@@ -194,12 +194,20 @@ class QuantStep:
         self.last = q
         line = store.region_line(aid, key) or key
         shares, status = store.region_shares(aid, key)
-        self.region_title.object = TITLE.format(f"Shares of this region ({html.escape(line)})")
+        # round 1122f: a window holding several lines (V 2p in the O 1s window): the shares of each line, each adding up to 100 %
+        lines = store.region_fit_lines(aid, key) or [line]
+        per_line = [shares] + [store.region_shares(aid, key, ln)[0] for ln in lines[1:]]
+        several = len(lines) > 1
+        title = f"Shares of this region ({html.escape(line)})" if not several else (
+            f"Shares of this region, per line ({html.escape(', '.join(lines))}): each line adds up to 100 %")
+        self.region_title.object = TITLE.format(title)
         self.region_table.value = pd.DataFrame(
-            [[s.state if s.named else f"{s.state} (no name)", ", ".join(s.components), f"{s.area:.0f}", _pct(100 * s.fraction),
-              _pct(None if s.sigma is None else 100 * s.sigma)] for s in shares],
+            [[(s.state if s.named else f"{s.state} (no name)") + (f" · {s.line}" if several else ""), ", ".join(s.components),
+              f"{s.area:.0f}", _pct(100 * s.fraction), _pct(None if s.sigma is None else 100 * s.sigma)]
+             for group in per_line for s in group],
             columns=REGION_COLUMNS,
         )  # fmt: skip
+        shares = [s for group in per_line for s in group]
         notes = []
         if status:
             notes.append(f"This region is {status}." if not shares else f"These shares come from a fit that is {status}: press Fit.")

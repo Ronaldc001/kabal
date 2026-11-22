@@ -283,6 +283,7 @@ def test_visual_components_table_compact_and_constraints(page: Page, links_serve
     them and hides them again; Status = the constraints in short, the full list in its hover."""
     from kabal.ui.xps_fit_step import COMPACT_COLUMNS, CONSTRAINT_COLUMNS
 
+    COMPACT_COLUMNS = [c for c in COMPACT_COLUMNS if c != "Line"]  # (round 1122f: Line hidden in a one-line region)
     _to_fit(page, links_server, "B22_prist_01", "P 2p")  # 1280 px wide
     _until(page, lambda: "→ PS4 3- +1.30 eV" in _deep_text(page, ".kabal-xps-fit-table"), tries=150)
     _until(page, lambda: _visible_headers(page) == COMPACT_COLUMNS, tries=100)

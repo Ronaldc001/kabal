@@ -249,13 +249,14 @@ def test_step3_table_shows_and_edits_centre_and_area_links(app: KabalApp) -> Non
     t = fs.table.value
     assert list(t.columns) == TABLE_COLUMNS and list(t["Centre link"]) == ["free"] * 3 and list(t["Area link"]) == ["own"] * 3
     assert fs.table.editors["Centre link"]["values"] == ["free", "locked", "→ PS4 3-", "→ P2S7 4-", "→ Li3P"]
-    # round 1122d: nine columns by default, the constraint columns behind "Constraints ▸" (the same button hides them again)
-    assert fs.table.hidden_columns == CONSTRAINT_COLUMNS and fs.constraints_btn.name == "Constraints ▸"
+    # round 1122d: nine columns by default, the constraint columns behind "Constraints ▸" (the same button hides them again);
+    # round 1122f: Line stays hidden in a one-line region
+    assert fs.table.hidden_columns == [*CONSTRAINT_COLUMNS, "Line"] and fs.constraints_btn.name == "Constraints ▸"
     assert fs.table.layout == "fit_columns"
     fs.constraints_btn.clicks += 1
-    assert fs.table.hidden_columns == [] and fs.constraints_btn.name == "Constraints ▾" and fs.show_constraints
+    assert fs.table.hidden_columns == ["Line"] and fs.constraints_btn.name == "Constraints ▾" and fs.show_constraints
     fs.constraints_btn.clicks += 1
-    assert fs.table.hidden_columns == CONSTRAINT_COLUMNS and fs.constraints_btn.name == "Constraints ▸"
+    assert fs.table.hidden_columns == [*CONSTRAINT_COLUMNS, "Line"] and fs.constraints_btn.name == "Constraints ▸"
     row = {s: i for i, s in enumerate(t["State"])}
     fs.on_table_edit("Centre link", row[P2S7], "→ PS4 3-")
     fs.on_table_edit("ΔBE (eV)", row[P2S7], "1.30")
@@ -293,8 +294,10 @@ def _model() -> FitModel:
 
 
 def test_table_columns_default_nine_then_constraints() -> None:
-    assert COMPACT_COLUMNS == ["Name", "State", "Centre (eV)", "FWHM (eV)", "% Lor.", "Area", "± 1σ", "Doublet", "Status"]
-    assert TABLE_COLUMNS == [*COMPACT_COLUMNS, *CONSTRAINT_COLUMNS] and len(CONSTRAINT_COLUMNS) == 9
+    # round 1122f: "Line" after State (hidden in a one-line region, so nine show), "Peak type" last among the constraints
+    assert COMPACT_COLUMNS == ["Name", "State", "Line", "Centre (eV)", "FWHM (eV)", "% Lor.", "Area", "± 1σ", "Doublet", "Status"]
+    assert TABLE_COLUMNS == [*COMPACT_COLUMNS, *CONSTRAINT_COLUMNS] and len(CONSTRAINT_COLUMNS) == 10
+    assert CONSTRAINT_COLUMNS[-1] == "Peak type"
 
 
 def test_status_short_line_for_link_lock_ratio_at_limit_and_not_significant() -> None:

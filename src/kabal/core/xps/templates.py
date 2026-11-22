@@ -20,6 +20,10 @@ partner ratio is untouched); its FWHM may equal another state's or be shared by 
 When the anchor state is missing from a sample, or is dropped as not significant, the dependent falls back to its library energy ±
 its window (:data:`FALLBACK_WINDOW_EV` when the template has none) and the notes say so. Parsimony never drops an anchor while one of
 its dependents is still not significant: the dependents are judged first; when an anchor goes, its dependents are refitted unlinked.
+
+**Mixed regions** (round 1122f): each state keeps its component's line (``TemplateState.line``, ``None`` = the template's line) and
+its singlet / doublet override; the doublet settings are stored per line (``FitTemplate.doublets``), and on apply each state takes
+its library energy from ITS line's entries (``library_by_line``).
 """
 
 from __future__ import annotations
@@ -39,6 +43,7 @@ from kabal.core.xps.fit import (
     FitModel,
     FitResult,
     component_label,
+    component_line,
     components_at_limit,
     default_fwhm_bounds,
     fit_region,
@@ -92,6 +97,8 @@ class TemplateState:
     area_link: str | None = None
     area_ratio: float = 1.0
     doublet: bool = False
+    line: str | None = None  # round 1122f: the state's line when it is not the template's (a V 2p doublet in an O 1s window)
+    peak_kind: str | None = None  # round 1122f: the component's singlet / doublet override
 
     @classmethod
     def from_dict(cls, d: dict) -> TemplateState:
@@ -111,9 +118,32 @@ class FitTemplate:
     pass_energy_eV: float | None = None
     source: str = ""
     created: str = ""
+    #: round 1122f: the doublet settings of each OTHER line of a mixed region (``{line: DoubletDefault fields}``)
+    doublets: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+    def state_line(self, st: TemplateState) -> str:
+        """The line of one state: its own, else the template's."""
+        return " ".join(str(st.line or "").split()) or self.line
+
+    def doublet_of(self, line: str) -> DoubletDefault | None:
+        """The stored doublet settings of ``line`` (the template's own line: :attr:`doublet`)."""
+        if line_base(line) == line_base(self.line):
+            return DoubletDefault.from_dict(self.doublet) if self.doublet else None
+        d = next((v for k, v in self.doublets.items() if line_base(k) == line_base(line)), None)
+        return DoubletDefault.from_dict(d) if isinstance(d, dict) else None
+
+    @property
+    def lines(self) -> list[str]:
+        """The template's lines: its own first, then the other lines of its states."""
+        out = [self.line]
+        for st in self.states:
+            ln = self.state_line(st)
+            if line_base(ln) not in {line_base(x) for x in out}:
+                out.append(ln)
+        return out
 
     @classmethod
     def from_dict(cls, d: object) -> FitTemplate | None:
@@ -122,8 +152,10 @@ class FitTemplate:
         try:
             states = [TemplateState.from_dict(s) for s in d.get("states") or [] if isinstance(s, dict)]
             pe = d.get("pass_energy_eV")
+            dbls = d.get("doublets") if isinstance(d.get("doublets"), dict) else {}
             return cls(d["name"], d["line"], states, d.get("doublet") if isinstance(d.get("doublet"), dict) else None,
-                       None if pe is None else float(pe), str(d.get("source") or ""), str(d.get("created") or ""))  # fmt: skip
+                       None if pe is None else float(pe), str(d.get("source") or ""), str(d.get("created") or ""),
+                       {str(k): v for k, v in dbls.items() if isinstance(v, dict)})  # fmt: skip
         except (TypeError, ValueError):
             return None
 
@@ -182,16 +214,24 @@ def template_from_model(
             fix_center=bool(c.fix_center and c.center_ref is None),
             fwhm_link=SHARED if shared else state_of.get(c.fwhm_ref or ""), center_link=state_of.get(c.center_ref or ""),
             center_offset=c.center_offset, area_link=state_of.get(c.area_ref or ""), area_ratio=c.area_ratio, doublet=c.doublet,
+            line=None if line_base(component_line(c, line)) == line_base(line) else line_base(component_line(c, line)),
+            peak_kind=c.peak_kind,
         ))  # fmt: skip
-    dbl = next((c for c in comps if c.doublet), None)
-    doublet = None
-    if dbl is not None:
-        doublet = {
-            "line": line_base(line), "splitting_eV": dbl.splitting, "splitting_min": dbl.splitting_min, "splitting_max": dbl.splitting_max,
+
+    def doublet_dict(ln: str) -> dict | None:
+        dbl = next((c for c in comps if c.doublet and line_base(component_line(c, line)) == line_base(ln)), None)
+        if dbl is None:
+            return None
+        return {
+            "line": line_base(ln), "splitting_eV": dbl.splitting, "splitting_min": dbl.splitting_min, "splitting_max": dbl.splitting_max,
             "ratio": dbl.ratio, "fwhm_policy": "separate" if dbl.fwhm_ratio_max > 1.0 else "shared",
             "fwhm_ratio_max": max(dbl.fwhm_ratio_max, 1.0), "source": dbl.splitting_source or "",
         }  # fmt: skip
-    return FitTemplate(clean_template_name(name), line_base(line), states, doublet, pass_energy_eV, source, created)
+
+    others = sorted({st.line for st in states if st.line})
+    doublets = {ln: d for ln in others if (d := doublet_dict(ln)) is not None}
+    return FitTemplate(clean_template_name(name), line_base(line), states, doublet_dict(line), pass_energy_eV, source, created,
+                       doublets)  # fmt: skip
 
 
 # ---------------------------------------------------------------------------------------------------------------- template -> model
@@ -199,11 +239,12 @@ def template_from_model(
 
 def build_model(
     template: FitTemplate, e: np.ndarray, y: np.ndarray, shift_eV: float, library_be: dict[str, float],
-    limits: FitLimits | None = None,
+    limits: FitLimits | None = None, library_by_line: dict[str, dict[str, float]] | None = None,
 ) -> tuple[FitModel, list[str]]:  # fmt: skip
     """The template's components for one sample's region: subtracted data ``(e, y)`` (as-measured axis), the sample's calibration
     shift, and ``library_be`` = ``{state name (casefold): library main-peak energy (calibrated)}`` of the region's line. Returns the
-    model and notes (a state seeded from the template's own energy, a state outside the data, a link to a state left out)."""
+    model and notes (a state seeded from the template's own energy, a state outside the data, a link to a state left out).
+    ``library_by_line`` (round 1122f) = the same for the template's other lines (``{line: {name: energy}}``)."""
     e = np.asarray(e, dtype=float)
     y = np.asarray(y, dtype=float)
     if not template.states:
@@ -211,18 +252,21 @@ def build_model(
     measured = measured_peak_fwhm(e, y, limits)
     auto_lo, auto_hi = default_fwhm_bounds(measured, limits)
     lo, hi = (float(e.min()), float(e.max())) if e.size else (0.0, 0.0)
-    dbl = DoubletDefault.from_dict(template.doublet) if template.doublet else None
+    by_line = {line_base(k): v for k, v in (library_by_line or {}).items()}
     notes: list[str] = []
     comps: list[Component] = []
     cid_of: dict[str, str] = {}
     for st in template.states:
-        be = library_be.get(st.name.casefold())
+        st_line = template.state_line(st)
+        own = line_base(st_line) == line_base(template.line)
+        dbl = template.doublet_of(st_line)
+        be = (library_be if own else by_line.get(line_base(st_line), {})).get(st.name.casefold())
         if be is None:
             if st.be_eV is None:
-                notes.append(f"{st.name}: no library energy for {template.line} and none in the template; left out")
+                notes.append(f"{st.name}: no library energy for {st_line} and none in the template; left out")
                 continue
             be = float(st.be_eV)
-            notes.append(f"{st.name}: not in the library for {template.line}; the template's energy {be:g} eV is used")
+            notes.append(f"{st.name}: not in the library for {st_line}; the template's energy {be:g} eV is used")
         locked = bool(st.fix_center and not st.center_link and st.be_eV is not None)
         if locked:
             be = float(st.be_eV)  # type: ignore[arg-type]  # a locked centre keeps the source's calibrated value
@@ -240,6 +284,7 @@ def build_model(
             state=st.name, center_min=None if w is None else centre - w, center_max=None if w is None else centre + w, fix_center=locked,
             la_alpha=st.la_alpha, la_beta=st.la_beta, la_m=st.la_m, fix_la_alpha=st.fix_la_alpha, fix_la_beta=st.fix_la_beta,
             fix_la_m=st.fix_la_m, fwhm_min=f_lo, fwhm_max=f_hi, fwhm_bounds_typed=st.fwhm_typed,
+            line=None if own else st_line, peak_kind=st.peak_kind,
         )  # fmt: skip
         if st.doublet and dbl is not None:
             comp = comp.apply_doublet(dbl)

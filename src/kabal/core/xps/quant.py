@@ -9,16 +9,19 @@
   integral of its data minus its background over the background range (independent of the fit). No RSF is ever assumed by the app
   (the user types each with its source); lines without one are left out and said so.
 * A chemical state's atomic % = the line's atomic % × the state's share of that line (when the line has a current fit).
+* **Mixed regions** (round 1122f): each component carries its line (``Component.line``, default the region's line). Shares are taken
+  within each line, never across lines: the V 2p components of an O 1s window add up to 100 % of V 2p, the O 1s ones to 100 % of
+  O 1s (:func:`state_shares` with ``line``; :func:`line_split` gives each line's part of the fitted total).
 """
 
 from __future__ import annotations
 
 import math
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 
 import numpy as np
 
-from kabal.core.xps.fit import Component
+from kabal.core.xps.fit import Component, component_line
 
 
 @dataclass(frozen=True)
@@ -32,9 +35,36 @@ class StateShare:
     area: float
     fraction: float
     sigma: float | None
+    line: str = ""  # the line these components belong to (round 1122f); the shares add up to 1 within it
 
     def to_dict(self) -> dict:
         return {**asdict(self), "components": list(self.components)}
+
+
+def lines_of(components: list[Component], region_line: str = "") -> list[str]:
+    """The lines of a region's components, in order of first appearance (``region_line`` for a component without its own)."""
+    out: list[str] = []
+    for c in components:
+        ln = component_line(c, region_line)
+        if ln not in out:
+            out.append(ln)
+    return out
+
+
+def on_line(components: list[Component], line: str, region_line: str = "") -> list[int]:
+    """The indices of the components of ``line`` (lines compared without case and spaces)."""
+    key = "".join(str(line or "").split()).casefold()
+    return [i for i, c in enumerate(components) if "".join(component_line(c, region_line).split()).casefold() == key]
+
+
+def line_split(components: list[Component], region_line: str = "") -> dict[str, float]:
+    """``{line: fraction of the fitted total area}`` of a region's components (round 1122f): how a mixed window's measured area is
+    shared between its lines in Quantify. Empty without a positive total."""
+    total = float(sum(c.total_area for c in components))
+    if not total > 0:
+        return {}
+    return {ln: float(sum(components[i].total_area for i in on_line(components, ln, region_line))) / total
+            for ln in lines_of(components, region_line)}  # fmt: skip
 
 
 def _area_cov(components: list[Component], area_cov: object, area_sigma: dict[str, float] | None) -> np.ndarray | None:
@@ -67,16 +97,38 @@ def _state_groups(components: list[Component]) -> tuple[dict[str, list[int]], di
     return groups, named
 
 
-def state_shares(components: list[Component], area_cov: object = None, area_sigma: dict[str, float] | None = None) -> list[StateShare]:
+def state_shares(
+    components: list[Component], area_cov: object = None, area_sigma: dict[str, float] | None = None, region_line: str = "",
+    line: str | None = None,
+) -> list[StateShare]:  # fmt: skip
     """The shares of each chemical state in one fitted region (order: first appearance in the component list).
 
     ``area_cov`` = covariance of the components' total areas (``FitResult.area_cov``); without it, the per-component 1σ of
-    ``area_sigma`` (``{cid: σ of the total area}``) is used as if the areas were independent; without either, no 1σ."""
+    ``area_sigma`` (``{cid: σ of the total area}``) is used as if the areas were independent; without either, no 1σ.
+
+    Round 1122f: the shares are taken within each line of the region (``region_line`` = the line of a component without its own);
+    ``line`` = only that line's states, else every line's (each adding up to 1 within its line)."""
+    if not components:
+        return []
+    cov_all = _area_cov(components, area_cov, area_sigma)
+    lines = [line] if line is not None else lines_of(components, region_line)
+    out: list[StateShare] = []
+    for ln in lines:
+        idx = on_line(components, ln, region_line)
+        if not idx:
+            continue
+        sub = [components[i] for i in idx]
+        cov = None if cov_all is None else cov_all[np.ix_(idx, idx)]
+        out.extend(replace(s, line=component_line(sub[0], region_line)) for s in _shares_one_line(sub, cov))
+    return out
+
+
+def _shares_one_line(components: list[Component], cov: np.ndarray | None) -> list[StateShare]:
+    """:func:`state_shares` of components that all belong to one line."""
     areas = np.array([c.total_area for c in components], dtype=float)
     total = float(areas.sum())
     if not components or not total > 0:
         return []
-    cov = _area_cov(components, area_cov, area_sigma)
     groups, named = _state_groups(components)
     out = []
     for label, idx in groups.items():
@@ -104,16 +156,24 @@ class StateRatio:
 
 def state_ratios(
     components: list[Component], reference: str | float, area_cov: object = None, area_sigma: dict[str, float] | None = None,
+    region_line: str = "", line: str | None = None,
 ) -> list[StateRatio]:
     """Each chemical state's summed area ÷ a reference area (XPS Compare "Relative to a component or line", 2026-11-21).
 
     ``reference`` = a chemical-state label of the same region (its summed area; the 1σ then takes the covariance of both sums, delta
     method; the reference itself is 1 ± 0), or a number (the area of another line, taken without uncertainty: only the fitted area's
-    1σ is propagated). Empty when the reference state is missing or the reference area is not positive."""
-    areas = np.array([c.total_area for c in components], dtype=float)
+    1σ is propagated). Empty when the reference state is missing or the reference area is not positive. ``line`` (round 1122f) = only
+    the components of that line (``region_line`` for a component without its own)."""
     if not components:
         return []
     cov = _area_cov(components, area_cov, area_sigma)
+    if line is not None:
+        idx = on_line(components, line, region_line)
+        components = [components[i] for i in idx]
+        cov = None if cov is None else cov[np.ix_(idx, idx)]
+        if not components:
+            return []
+    areas = np.array([c.total_area for c in components], dtype=float)
     groups, named = _state_groups(components)
     if isinstance(reference, str):
         ref_idx = groups.get(reference)
@@ -204,6 +264,9 @@ __all__ = [
     "StateShare",
     "atomic_percent",
     "integrated_area",
+    "line_split",
+    "lines_of",
+    "on_line",
     "state_shares",
     "validate_sensitivity_factors",
 ]

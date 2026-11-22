@@ -75,14 +75,17 @@ def template_table_html(t: Any) -> str:
             links.append("FWHM shared" if s.fwhm_link == "__shared__" else f"FWHM = {s.fwhm_link}")
         if s.area_link:
             links.append(f"area = {s.area_ratio:g} × {s.area_link}")
+        other = f" <span style='color:#5b5e64;'>({html.escape(s.line)})</span>" if getattr(s, "line", None) else ""  # round 1122f
         rows.append(
-            f"<tr class='kabal-xps-templates-state'><td><b>{html.escape(s.name)}</b></td><td>{html.escape(centre)}</td>"
+            f"<tr class='kabal-xps-templates-state'><td><b>{html.escape(s.name)}</b>{other}</td><td>{html.escape(centre)}</td>"
             f"<td>{html.escape(fwhm)}</td><td>{html.escape(' · '.join(links) or '—')}</td></tr>"
         )
     head = "".join(f"<th align='left' style='font-weight:600; color:#5b5e64;'>{h}</th>" for h in ("State", "Centre", "FWHM", "Links"))
     bits = [html.escape(t.line)]
     if t.doublet:
         bits.append(f"doublet Δ {t.doublet['splitting_eV']:g} eV")
+    for ln, d in (getattr(t, "doublets", None) or {}).items():  # round 1122f: the other lines of a mixed region
+        bits.append(f"{html.escape(ln)} doublet Δ {d['splitting_eV']:.2f} eV")
     if t.pass_energy_eV is not None:
         bits.append(f"PE {t.pass_energy_eV:g} eV")
     bits.append(f"from {html.escape(t.source)}")
@@ -309,8 +312,9 @@ class FitTemplateBox:
             self.table.object = RED.format(f"Could not apply the template: {html.escape(str(exc))}")
             return
         self.clear()
-        self.table.object = self.result_html(name, rows)
-        self._after()
+        result = self.result_html(name, rows)
+        self._after()  # step ③ redraws at once (round 1122f); the redraw refreshes this card, so the result is written after it
+        self.table.object = result
 
     @staticmethod
     def result_html(name: str, rows: list[dict[str, Any]]) -> str:

@@ -163,6 +163,7 @@ class FitTransferBox:
             self.table.object = RED.format(f"Could not apply the model: {html.escape(str(exc))}")
             return
         self.clear()
+        self._after()  # step ③ redraws at once (round 1122f); the result is written after the redraw
         done = [r for r in rows if r["fitted"]]
         failed = [r for r in rows if r["ok"] and not r["fitted"]]
         lines = "".join(
@@ -183,7 +184,6 @@ class FitTransferBox:
             + ("<div style='font-size:12px; color:#5b5e64;'>Not significant components are flagged and kept.</div>"
                if any(r["not_significant"] for r in done) else "")
         )  # fmt: skip
-        self._after()
 
 
 __all__ = ["FitTransferBox"]
