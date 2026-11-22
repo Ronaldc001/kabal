@@ -195,13 +195,13 @@ def test_far_named_component_is_flagged_in_amber(app: KabalApp) -> None:  # noqa
     sec.select_region_label("S 2p")
     sec.steps.value = "③ Fit"
     sec._draw()
-    assert "named P-S-P but centred 1.5 eV away" in sec.fit_step.metrics.object
+    assert "named P-S-P but centred 1.5 eV away" in sec.fit_step.warn_line.object  # round 1122g: amber, under Fit quality
     sec.fit_step.seed_btn.clicks += 1  # components exist: asks first
     assert sec.fit_step.detect_ask.visible and "Seed from chemical states replaces the 2 components" in sec.fit_step.detect_ask_text.object
     sec.fit_step.detect_replace.clicks += 1
     assert [c.name for c in store.fit_model(aid, key).components] == ["Li2S", "PS4", "P-S-P"]
     assert "Not significant (flagged in the table, kept): P-S-P" in sec.fit_step.last_seed_note
-    assert "not significant" in sec.fit_step.table.value.iloc[2]["Status"] and "centre ± 0.3 eV" in sec.fit_step.table.value.iloc[0]["Status"]
+    assert "not significant" in sec.fit_step.table.value.iloc[2]["Status"] and "Centre: free within ± 0.3 eV" in sec.fit_step.table.value.iloc[0]["Status"]  # hover, since 1122d
 
 
 # ---------------------------------------------------------------------------------------------------------------- one model for a series
@@ -255,7 +255,8 @@ def test_apply_fit_model_to_ticked_samples(app: KabalApp) -> None:  # noqa: F811
     assert store.fit_axis(shifted, key)[0] != store.fit_axis(src, key)[0]
 
 
-def test_apply_fit_model_from_the_experiment_view_and_compare(app: KabalApp) -> None:  # noqa: F811
+def test_apply_fit_model_only_in_compare(app: KabalApp) -> None:  # noqa: F811
+    """Round 1122g: "Apply this fit model to ticked samples" left the Experiment view (step ③ has no transfer box); Compare keeps it."""
     store = XpsStore(app.catalog)
     src = _sample(store, "B21_050V_Dch_01", "discharged", 0.50)
     other = _sample(store, "B21_100V_Dch_01", "discharged", 1.00)
@@ -266,13 +267,8 @@ def test_apply_fit_model_from_the_experiment_view_and_compare(app: KabalApp) -> 
     app._open_xps(src)
     sec = app.experiment_view._xps
     sec.select_region_label("S 2p")
-    box = sec.fit_step.transfer
-    box.preview_btn.clicks += 1
-    assert box.apply_btn.visible and box.apply_btn.name == "Apply to 1 sample" and "B21_100V_Dch_01" in box.table.object
-    box.apply_btn.clicks += 1
-    assert "Model applied and refitted in 1 sample" in box.table.object
-    tkey = next(r.key for r in store.sample_regions(other) if r.line == "S 2p")
-    assert [c.state for c in store.fit_model(other, tkey).components] == ["Li2S", "PS4"]
+    assert not hasattr(sec.fit_step, "transfer")
+    assert "Apply this fit model" not in str([getattr(o, "object", "") for o in sec.fit_step.help_panes()])
     # Compare: the model of the sample chosen in "Model from", for the Compare region
     xc = app.compare_view._xps
     xc.samples.options = {"B21_050V_Dch_01 (x)": src, "B21_100V_Dch_01 (y)": other}
@@ -283,7 +279,11 @@ def test_apply_fit_model_from_the_experiment_view_and_compare(app: KabalApp) -> 
     store_, s, key, ticked = xc._transfer_ctx()
     assert (s, ticked) == (src, [src, other]) and store_.region_line(s, key) == "S 2p"
     xc.transfer.preview_btn.clicks += 1
-    assert "replaces its components" in xc.transfer.table.object
+    assert "no components yet" in xc.transfer.table.object and "B21_100V_Dch_01" in xc.transfer.table.object
+    xc.transfer.apply_btn.clicks += 1
+    assert "Model applied and refitted in 1 sample" in xc.transfer.table.object
+    tkey = next(r.key for r in store.sample_regions(other) if r.line == "S 2p")
+    assert [c.state for c in store.fit_model(other, tkey).components] == ["Li2S", "PS4"]
 
 
 # ---------------------------------------------------------------------------------------------------------------- Bars | Lines
@@ -388,7 +388,7 @@ def test_la_shape_in_the_component_details(app: KabalApp) -> None:  # noqa: F811
     assert comp.la_beta == 2.5 and comp.fix_la_beta
     fs.run_fit()
     comp = store.fit_model(aid, key).components[0]
-    assert comp.la_beta == 2.5 and "LA α" in fs.table.value.iloc[0]["Status"]
+    assert comp.la_beta == 2.5 and "LA line shape: α" in fs.table.value.iloc[0]["Status"]  # in the Status hover since round 1122d
 
 
 # ---------------------------------------------------------------------------------------------------------------- step 2 range line

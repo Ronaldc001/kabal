@@ -159,7 +159,7 @@ def test_line_and_peak_type_of_a_detected_component(app: KabalApp) -> None:  # n
     store.set_component_line(aid, key, "c1", None)  # back to the region's line: O 1s, a singlet
     c = store.fit_model(aid, key).components[0]
     assert c.line is None and not c.doublet
-    with pytest.raises(XpsStoreError, match="no row for its line"):
+    with pytest.raises(XpsStoreError, match="O 1s is an s level"):  # round 1122g (B e)
         store.set_component_kind(aid, key, "c1", "doublet")  # O 1s has no doublet-table row
     assert store.set_region_lines(aid, key, "O 1s") == ["O 1s"] and store.stored_region_lines(aid, key) == ["O 1s"]
     with pytest.raises(XpsStoreError, match="not in this region's lines"):
@@ -203,7 +203,12 @@ def test_step3_lines_box_line_column_and_seed_checklist(app: KabalApp) -> None: 
     aid, key = mixed_sample(store, "B23_mixed_01")
     sec = _open_fit(app, aid)
     fs = sec.fit_step
-    assert fs.lines_input.value == "O 1s, V 2p" and not fs.lines_auto.visible and "automatic" in fs.lines_note.object
+    # round 1122g: chips (the region's own line fixed), "Add line ▾" from the table's levels in the window, Automatic hidden
+    ed = fs.lines_editor
+    assert ed.lines == ["O 1s", "V 2p"] and not ed.auto.visible and "automatic" in ed.note.object
+    chips = [b.name for b in ed.chips.objects]
+    assert chips[0] == "O 1s" and ed.chips.objects[0].disabled and chips[1].startswith("V 2p") and "✕" in chips[1]
+    assert ed.add.options[0] == ed.ADD and "V 2p" not in ed.add.options and "O 1s" not in ed.add.options
     assert list(fs.seed_choose.options) == ["O 1s · Lattice O", "O 1s · OH", "V 2p · V5+"]  # grouped by line
     assert fs.seed_choose.value == ["Lattice O", "OH", "V 2p · V5+"]
     assert "Line" not in fs.table.hidden_columns and fs.table.editors["Line"]["values"] == ["O 1s", "V 2p"]
@@ -215,10 +220,16 @@ def test_step3_lines_box_line_column_and_seed_checklist(app: KabalApp) -> None: 
     assert t.iloc[v_row]["Doublet"].startswith("Δ 7.") and list(t["Peak type"]) == ["as its line"] * 3
     fs.on_table_edit("Peak type", v_row, "singlet")
     assert fs.table.value.iloc[v_row]["Doublet"] == "—"
-    fs.lines_input.value = "O 1s"
-    assert store.stored_region_lines(aid, key) == ["O 1s"] and fs.lines_auto.visible
-    fs.lines_auto.clicks += 1
-    assert store.stored_region_lines(aid, key) is None and fs.lines_input.value == "O 1s, V 2p"
+    # V 2p cannot leave the list while V5+ sits on it
+    with pytest.raises(XpsStoreError, match="Components sit on V 2p"):
+        fs._set_lines(["O 1s"])
+    assert store.stored_region_lines(aid, key) is None
+    extra = [o for o in fs.lines_editor.add.options if o != ed.ADD]
+    if extra:  # another level of the table in 537.5–504.5 eV (calibrated): added by hand, then Automatic undoes it
+        fs.lines_editor.add.value = extra[0]
+        assert store.stored_region_lines(aid, key) == ["O 1s", "V 2p", extra[0]] and fs.lines_editor.auto.visible
+        fs.lines_editor.auto.clicks += 1
+        assert store.stored_region_lines(aid, key) is None and fs.lines_editor.lines == ["O 1s", "V 2p"]
 
 
 def test_step3_refreshes_at_once_after_apply_template_this_sample(app: KabalApp) -> None:  # noqa: F811

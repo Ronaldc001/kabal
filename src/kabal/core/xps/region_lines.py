@@ -22,18 +22,19 @@ def _base(text: object) -> str:
     return k.base if k is not None else " ".join(str(text or "").split(" (")[0].split())
 
 
-def lines_in_window(region_line: str, lo_eV: float, hi_eV: float, known: list[str], photon_eV: float = AL_KA_EV) -> list[str]:
+def lines_in_window(region_line: str, lo_eV: float, hi_eV: float, known: list[str] | None, photon_eV: float = AL_KA_EV) -> list[str]:
     """The lines of a region whose binding-energy window is ``[lo_eV, hi_eV]`` (see the module doc): the region's line first, then
-    the table's levels in the window whose line is in ``known``, by energy, each once."""
+    the table's levels in the window whose line is in ``known`` (``None``: every level of the table, round 1122g's "Add line"), by
+    energy, each once."""
     lo, hi = min(lo_eV, hi_eV), max(lo_eV, hi_eV)
     own = _base(region_line)
-    want = {line_base(k) for k in known if str(k or "").strip()}
+    want = {line_base(k) for k in known or [] if str(k or "").strip()}
     out = [own] if own else []
     for lv in core_levels(photon_eV):
         if not lo <= lv.energy_eV <= hi:
             continue
         b = _base(lv.label)
-        if line_base(b) in want and line_base(b) not in {line_base(x) for x in out}:
+        if (known is None or line_base(b) in want) and line_base(b) not in {line_base(x) for x in out}:
             out.append(b)
     return out
 

@@ -1310,6 +1310,9 @@ class StyledPlotly(pn.pane.Plotly):
         self.kind_fn = kind_fn
         #: a dashboard pane: called with the new look when the legend is dragged or a legend text is edited on the plot (the panel stores it)
         self.on_look_edited: Callable[[PlotLook], None] | None = None
+        #: round 1122g: a plot whose curve colours live elsewhere (XPS chemical states: one colour per state in the project) takes a
+        #: colour picked in the Style panel here; it returns True when it stored the colour itself (the look is then left unchanged)
+        self.on_curve_color: Callable[[str, str], bool] | None = None
         _panes.add(self)
         self.apply_camera_options()
         self.param.watch(self._relayout_event, "relayout_data")

@@ -117,6 +117,8 @@ def build_fit_figure(
     hover_info: list[str] | None = None,
     sigma: np.ndarray | None = None,
     component_info: list[str] | None = None,
+    component_colors: list[str | None] | None = None,
+    component_keys: list[str] | None = None,
 ) -> go.Figure:
     """Step ③ Fit: the background-subtracted data (points), each component (filled), the envelope (sum) and, under it, the residuals
     (data − envelope) on the same energy axis. ``e`` = as-measured binding energies of the fit range; ``components`` = ``(name, curve
@@ -126,7 +128,11 @@ def build_fit_figure(
     weighted fit). The residual strip then shows ±2σ as a shaded band behind the residual: a residual outside it, or a pattern inside
     it, is structure the model does not describe.
 
-    ``component_info`` (one text per component, round 1122c follow-up): its links, added to its hover ("centre → PS4 3- +1.30 eV")."""
+    ``component_info`` (one text per component, round 1122c follow-up): its links, added to its hover ("centre → PS4 3- +1.30 eV").
+
+    ``component_colors`` / ``component_keys`` (round 1122g): a component's colour (its chemical state's project colour; ``None`` = the
+    palette by position) and its curve key (``state:<name>``, carried in ``meta.kabal_key`` so the Style panel's colour of that curve is
+    the state's colour)."""
     from plotly.subplots import make_subplots
 
     x = np.asarray(e, dtype=float) + (float(shift_eV) if calibrated else 0.0)
@@ -143,12 +149,14 @@ def build_fit_figure(
         **kw,
     )  # fmt: skip
     for i, (name, curve) in enumerate(components):
-        color = get_dataset_color(i + 1)
+        own = component_colors[i] if component_colors is not None and i < len(component_colors) else None
+        color = own or get_dataset_color(i + 1)
+        key = component_keys[i] if component_keys is not None and i < len(component_keys) else ""
         info = component_info[i] if component_info is not None and i < len(component_info) else ""
         fig.add_trace(
             go.Scatter(
                 x=x, y=np.asarray(curve, dtype=float), mode="lines", name=name, fill="tozeroy", fillcolor=_rgba(color, FILL_ALPHA),
-                line={"color": color, "width": 1.2},
+                line={"color": color, "width": 1.2}, meta={"kabal_key": key} if key else None,
                 hovertemplate="%{x:.2f} eV<br>%{y:.0f} c/s" + (f"<br>{info}" if info else "") + "<extra>" + name + "</extra>",
             ),
             **kw,

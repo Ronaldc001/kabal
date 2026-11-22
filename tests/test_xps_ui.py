@@ -534,8 +534,9 @@ def test_guided_workflow_progress_status_help_and_one_shift_for_every_region(app
     sec.bg_next.clicks += 1
     fs = sec.fit_step
     assert sec.steps.value == STEPS[2] and "No fit of S 2p yet: press Detect peaks." in sec.step_status.object
-    assert fs.advanced.collapsed and "kabal-xps-fit-advanced" in fs.advanced.css_classes and not fs.next_btn.visible
-    assert any("height: 40px" in s for s in fs.detect_btn.stylesheets)
+    # round 1122g: the constraints are a grid in the details card (no collapsed "Advanced" card); Fit is the one primary (L) action
+    assert "kabal-xps-fit-advanced" in fs.advanced.css_classes and not fs.next_btn.visible
+    assert any("height: 40px" in s for s in fs.fit_btn.stylesheets) and not any("height: 40px" in s for s in fs.detect_btn.stylesheets)
     fs.detect_btn.clicks += 1
     assert "✓ Fitted 1 doublet · χ²/dof" in sec.step_status.object and done_count(sec.guide) == 3
     assert fs.next_btn.visible and sec.steps.items[2]["state"] == "done" and sec.steps.items[2]["sub"].startswith("1 doublet · χ²/dof")

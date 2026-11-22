@@ -271,3 +271,49 @@ Colour, line and marker of each series.                 ← one 12 px muted help
 
 * Switching Experiment / Compare / Dashboard shows the busy overlay at once ("Switching to Compare…") and it stays, blocking clicks,
   until the new view has drawn every plot ("Drawing plots…" once the server is done). Heavy re-renders that show the overlay keep it the same way.
+
+## Step ③ Fit (round 1122g redesign)
+
+```
+[ Fit ] [Detect peaks] ☐ Weak signal [Seed from chemical states] [+ Add] [Place peak]      Doublet table…  Chemical states…  Constraints ▸  ⋯
+CHEMICAL STATES TO SEED   O 1s (Lattice O ✕) (OH ✕)  V 2p (V5+ ✕)                                                  Choose ▾
+± WINDOW (EV) [0.3]
+LINES IN THIS REGION  (O 1s) (V 2p ✕)  [+ Add line ▾]  automatic
+components table (no column sorting: rows are the model's order) … 🗑 per row
+┌ details card: name · line · details                                                                             🗑
+│ CHEMICAL STATE [▾] (suggestion)          LINE SHAPE [GL | Pseudo-Voigt | LA]  ☑ fix % Lorentzian
+│ CENTRE [free | locked | linked] (+ follows, offset)   FWHM Min · Max · ☐ locked · Equals
+│ AREA Follows · × ratio · ☐ fixed                     DOUBLET ☐ Doublet · splitting info
+└
+▸ Fit quality ● good  R² 0.9995 · χ²/dof 1.28 · Abbe 0.82        (statistics, models tried, FWHM limits inside; amber warnings under it)
+┌ Templates (?)  [Template ▾] [Preview] [Apply]  Contents ▸                                    Save as template…
+plot
+                                                                                         [ Next: ④ Quantify → ]
+```
+
+* **One primary action**: Fit (size L, accent). Detect peaks, Seed, + Add and Place peak are outline buttons (M); the project tables and
+  Constraints ▸ are quiet text buttons; destructive "Remove all components" sits in the ⋯ menu behind a red confirm.
+* The toolbar is two groups (actions left, settings right); when the card is narrow the settings group wraps as a whole.
+* Removing one component (row trash icon or the details header's) shows a dark floating note "Removed “OH”. [Undo]" for 5 s at the
+  bottom of the window; Undo puts the whole fit record back (a current fit stays current).
+* Chips: 28 px pills (pale navy, accent text) with ✕; a line name heading a group of chips keeps its case ("O 1s").
+* "Next" of steps ② and ③ sits at the bottom right of the card, under the plot (size L, primary).
+* Help text never runs wider than 72 characters; longer explanations go behind ⓘ or a ? tooltip.
+* Traffic light of Fit quality: poor = R² < 0.90 or the fit failed; check residual = Abbe < 0.5, χ²/dof > 2 (weighted fit) or any
+  warning; good otherwise. The rule is the header's tooltip.
+
+## Chemical-state colours (round 1122g)
+
+One colour per chemical-state name for the whole project: the same in every sample's fit (step ③) and in Compare's Chemical states
+chart. Default = the state's place in the project's chemical-state library, in this palette of 10 (`core/xps/state_colors.STATE_PALETTE`):
+
+| # | colour | | # | colour |
+|---|---|---|---|---|
+| 1 | `#0072B2` blue | | 6 | `#CC79A7` reddish purple |
+| 2 | `#D55E00` vermillion | | 7 | `#3B4A6B` dark grey-blue |
+| 3 | `#009E73` bluish green | | 8 | `#8C564B` brown |
+| 4 | `#E69F00` orange | | 9 | `#7A7A00` olive |
+| 5 | `#56B4E9` sky blue | | 10 | `#A50F15` dark red |
+
+Okabe–Ito without yellow (too pale on white) and black (the envelope and the data are dark), plus four darker hues. Edited in the plot's
+"✎ Edit legend" mode (a swatch per state under the step) or in the Style panel's curve colours; "Default colours" goes back to the palette.

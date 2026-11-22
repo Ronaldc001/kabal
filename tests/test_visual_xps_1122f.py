@@ -62,12 +62,13 @@ def _component_traces(page: Page) -> list[str]:
 def test_visual_apply_template_refreshes_step3_and_mixed_components_table(page: Page, mixed_server: str) -> None:
     _to_fit(page, mixed_server, "B23_mixed_02", "O 1s")  # 1280 px wide
     _until(page, lambda: TEMPLATE in _deep_text(page, ".kabal-xps-templates-select"), tries=100)
-    assert "O 1s, V 2p" in page.locator(".kabal-xps-fit-lines input").first.input_value()
+    chips = _deep_text(page, ".kabal-xps-fit-lines-chips")  # round 1122g: chips, no text box
+    assert "O 1s" in chips and "V 2p" in chips
     assert _component_traces(page) == []  # no fit yet
-    page.locator(".kabal-xps-templates-preview .bk-btn").first.click()  # "This sample" is the default
+    page.locator(".kabal-xps-templates-preview .bk-btn").first.click()  # round 1122g: step ③ applies to this sample only
     visual_wait.idle(page)
-    _until(page, lambda: page.locator(".kabal-xps-templates-apply").first.is_visible(), tries=100)
-    assert "Apply to 1 sample" in _deep_text(page, ".kabal-xps-templates-apply")
+    _until(page, lambda: "B23_mixed_02" in _deep_text(page, ".kabal-xps-templates-table"), tries=100)
+    assert _deep_text(page, ".kabal-xps-templates-apply").strip() == "Apply"
     page.locator(".kabal-xps-templates-apply .bk-btn").first.click()
     visual_wait.idle(page)
     _until(page, lambda: "applied and fitted" in _deep_text(page, ".kabal-xps-templates-table"), tries=200)

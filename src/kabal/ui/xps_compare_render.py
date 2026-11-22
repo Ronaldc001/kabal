@@ -24,6 +24,7 @@ from kabal.core import plot_text as ptx
 from kabal.core.typeset import typeset
 from kabal.core.xps.calibration import mixed_references_warning
 from kabal.core.xps.compare import align_shifts, normalise, stack_offsets
+from kabal.core.xps.line_match import line_base
 from kabal.core.xrd.path import format_potential, path_order, scan_order, state_missing
 from kabal.storage.xps import XpsAcquisition, XpsStore, XpsStoreError
 from kabal.ui.plot_style import apply_plotly_publication_theme, get_dataset_color
@@ -80,13 +81,59 @@ def ordered_entries(store: XpsStore, ids: list[str]) -> list[XpsAcquisition]:
 
 
 def line_counts(store: XpsStore, ids: list[str]) -> list[tuple[str, int]]:
-    """``[(line, number of chosen samples that measured it)]`` for the narrow lines (most common first, then alphabetically)."""
+    """``[(line, number of chosen samples that measured it)]`` for the narrow lines (most common first, then alphabetically). Round
+    1122g (B a): a line that only the components of another region carry (V 2p fitted inside the O 1s window) is listed too."""
     per: dict[str, set[str]] = {}
     for e in ordered_entries(store, ids):
         for r in store.sample_regions(e.acq_id, store.main_scope(e.acq_id)):
             if not r.is_survey:
                 per.setdefault(r.line.split(" (")[0], set()).add(e.acq_id)
+                for ln in _fit_lines(store, e.acq_id, r.key)[1:]:
+                    per.setdefault(ln, set()).add(e.acq_id)
     return sorted(((k, len(v)) for k, v in per.items()), key=lambda kv: (-kv[1], kv[0]))
+
+
+def _fit_lines(store: XpsStore, entry_id: str, key: str) -> list[str]:
+    try:
+        return store.region_fit_lines(entry_id, key)
+    except Exception:  # a broken fit record never hides the other lines; logged
+        logger.exception("XPS Compare: the fitted lines of %s / %s could not be read", entry_id, key)
+        return []
+
+
+def _not_measured(store: XpsStore, entry_id: str, key: str, line: str) -> dict[str, str]:
+    """``{state: reason}`` of the template's states outside the region's measured BE range, for ``line`` (round 1122g, B f)."""
+    try:
+        got = store.not_measured(entry_id, key)
+    except Exception:  # never worth hiding the chart; logged
+        logger.exception("XPS Compare: the not-measured states of %s / %s could not be read", entry_id, key)
+        return {}
+    own = store.region_line(entry_id, key)
+    return {k: str(d.get("reason") or "outside the measured BE range") for k, d in got.items()
+            if line_base(d.get("line") or own) == line_base(line)}  # fmt: skip
+
+
+def line_source(store: XpsStore, entry: XpsAcquisition, line: str, pe: float | None = None) -> tuple[Any, str | None, str, str]:
+    """Where a sample's ``line`` comes from (round 1122g, B a): ``(region, line inside it, note, why there is none)``.
+
+    The sample's own region of that line when it has one (``line inside it`` = ``None``: the region's own line); else the region
+    whose fitted components sit on that line (V 2p fitted inside the O 1s window). When both exist, the own region is used and the note
+    says so; the two are never summed."""
+    region, why = region_for(store, entry, line, pe)
+    want = line_base(line)
+    inside = [
+        r for r in store.sample_regions(entry.acq_id, store.main_scope(entry.acq_id))
+        if not r.is_survey and line_base(r.line) != want and want in {line_base(x) for x in _fit_lines(store, entry.acq_id, r.key)[1:]}
+        and (pe is None or r.pass_energy_eV is None or abs(float(r.pass_energy_eV) - pe) < 1e-6)
+    ]  # fmt: skip
+    if region is not None:
+        note = (f"{entry.name}: {line} is also fitted inside its {inside[0].line} window; its own {line} region is used (never both)"
+                if inside else "")  # fmt: skip
+        return region, None, note, ""
+    if inside:
+        r = inside[0]
+        return r, want, f"{entry.name}: {line} from the components on {line} inside the {r.line} window (no {line} region of its own)", ""
+    return None, None, "", why
 
 
 def line_options(store: XpsStore, ids: list[str]) -> list[str]:
@@ -187,21 +234,29 @@ def capture_snapshot(store: XpsStore, kind: str, analysis: dict[str, Any]) -> di
     if not ids or not line:
         return out
     for e in ordered_entries(store, ids):
-        key = _region_key(store, e, line, analysis_pe(analysis))
+        inner = None
+        if kind == "xps_shares":  # round 1122g (B a): a line may come from the components inside another region's window
+            region, inner, _note, _why = line_source(store, e, line, analysis_pe(analysis))
+            key = region.key if region is not None else None
+        else:
+            key = _region_key(store, e, line, analysis_pe(analysis))
         if key is None:
             continue
         item: dict[str, Any] = {"key": key}
         if kind == "xps_shares":
             if str(analysis.get("y_mode") or "share") == "relative":  # 2026-11-21: the ratios as plotted
-                values, why = state_values(store, e, key, analysis)
+                values, why = state_values(store, e, key, analysis, inner)
                 item["values"] = [[n, _sig(v), _sig(sg)] for n, v, sg in values]
             else:
-                shares, why = store.region_shares(e.acq_id, key)
+                shares, why = store.region_shares(e.acq_id, key, inner)
                 item["shares"] = [[s.state if s.named else f"{s.state} (no name)", _sig(s.fraction), _sig(s.sigma)] for s in shares]
             item["why"] = why or ""
-            nd = nd_for(store, e, key, analysis)
+            nd = nd_for(store, e, key, analysis, inner)
             if nd:
                 item["nd"] = {k: _sig(v) for k, v in nd.items()}
+            nm = _not_measured(store, e.acq_id, key, inner or line)
+            if nm:
+                item["nm"] = nm
         else:
             cal = store.region_calibration(e.acq_id, key)
             item["shift"] = _sig(cal.shift_eV) if cal.ok else 0.0
@@ -464,39 +519,41 @@ def reference_options(store: XpsStore, ids: list[str], line: str, pe: float | No
 
 
 def state_values(
-    store: XpsStore, e: XpsAcquisition, key: str, analysis: dict[str, Any]
-) -> tuple[list[tuple[str, float, float | None]], str | None]:
+    store: XpsStore, e: XpsAcquisition, key: str, analysis: dict[str, Any], line: str | None = None,
+) -> tuple[list[tuple[str, float, float | None]], str | None]:  # fmt: skip
     """``([(state label, value, 1σ)], why)`` of one sample for the chosen y quantity: the share of the region (fraction 0–1) or the
-    area relative to a component (``state:<name>``) or to the area of another line (``line:<line>``)."""
+    area relative to a component (``state:<name>``) or to the area of another line (``line:<line>``). ``line`` (round 1122g): another
+    line fitted inside the region's window (its own shares, never mixed with the region's line)."""
     if str(analysis.get("y_mode") or "share") != "relative":
-        live, why = store.region_shares(e.acq_id, key)
+        live, why = store.region_shares(e.acq_id, key, line)
         return [(s.state if s.named else f"{s.state} (no name)", s.fraction, s.sigma) for s in live], why
     ref = str(analysis.get("y_ref") or "")
     if ref.startswith("state:"):
-        ratios, why = store.region_ratios(e.acq_id, key, ref[6:])
+        ratios, why = store.region_ratios(e.acq_id, key, ref[6:], line)
     elif ref.startswith("line:"):  # 2026-11-22: the other line's copy at the SAME pass energy as this region's copy, never mixed
         pe = next((r.pass_energy_eV for r in store.sample_regions(e.acq_id) if r.key == key), None)
         area, why_area = store.line_area(e.acq_id, ref[5:], pe)
         if area is None:
             return [], why_area
-        ratios, why = store.region_ratios(e.acq_id, key, area)
+        ratios, why = store.region_ratios(e.acq_id, key, area, line)
     else:
         return [], "choose what the areas are relative to"
     return [(r.state if r.named else f"{r.state} (no name)", r.value, r.sigma) for r in ratios], why
 
 
-def nd_for(store: XpsStore, e: XpsAcquisition, key: str, analysis: dict[str, Any]) -> dict[str, float]:
+def nd_for(store: XpsStore, e: XpsAcquisition, key: str, analysis: dict[str, Any], line: str | None = None) -> dict[str, float]:
     """``{state: upper bound}`` of the states a fit template dropped from this sample's region ("not detected", round 1122c), in the
-    plotted y quantity (a fraction of the region, or relative to the chosen component / line); ``{}`` without any."""
+    plotted y quantity (a fraction of the region, or relative to the chosen component / line); ``{}`` without any. ``line``: as in
+    :func:`state_values`."""
     if str(analysis.get("y_mode") or "share") != "relative":
-        return store.nd_bounds(e.acq_id, key, None)
+        return store.nd_bounds(e.acq_id, key, None, line)
     ref = str(analysis.get("y_ref") or "")
     if ref.startswith("state:"):
-        return store.nd_bounds(e.acq_id, key, ref[6:])
+        return store.nd_bounds(e.acq_id, key, ref[6:], line)
     if ref.startswith("line:"):
         pe = next((r.pass_energy_eV for r in store.sample_regions(e.acq_id) if r.key == key), None)
         area, _why = store.line_area(e.acq_id, ref[5:], pe)
-        return store.nd_bounds(e.acq_id, key, area) if area is not None else {}
+        return store.nd_bounds(e.acq_id, key, area, line) if area is not None else {}
     return {}
 
 
@@ -534,14 +591,17 @@ def figure_shares(
     notes: list[str] = []
     rows: list[tuple[XpsAcquisition, dict[str, tuple[float, float | None]]]] = []
     nd_bound: dict[str, dict[str, float]] = {}
+    not_measured: dict[str, dict[str, str]] = {}  # round 1122g (B f): outside the measured BE range = a gap, never n.d.
     states: list[str] = []
     drawn: dict[str, Any] = {}
     pe = analysis_pe(analysis)
     for e in entries:
-        region, why_none = region_for(store, e, line, pe)
+        region, inner, source_note, why_none = line_source(store, e, line, pe)  # round 1122g (B a): a line inside another window
         if region is None:
             skipped.append(skipped_note(e.name, why_none))
             continue
+        if source_note:
+            notes.append(source_note)
         key = region.key
         saved = (snapshot or {}).get(e.acq_id)
         field = "values" if relative else "shares"
@@ -549,9 +609,11 @@ def figure_shares(
             pairs = [(str(n), f, sg) for n, f, sg in saved[field]]
             why = saved.get("why") or None
             nd_bound[e.acq_id] = {str(k): float(v) for k, v in (saved.get("nd") or {}).items() if v is not None}
+            not_measured[e.acq_id] = {str(k): str(v) for k, v in (saved.get("nm") or {}).items()}
         else:
-            pairs, why = state_values(store, e, key, analysis)
-            nd_bound[e.acq_id] = nd_for(store, e, key, analysis) if pairs else {}
+            pairs, why = state_values(store, e, key, analysis, inner)
+            nd_bound[e.acq_id] = nd_for(store, e, key, analysis, inner) if pairs else {}
+            not_measured[e.acq_id] = _not_measured(store, e.acq_id, key, inner or line)
         if not pairs:
             reason = why or "no fit"
             skipped.append(skipped_note(e.name, _fit_word(analysis) if reason.startswith("not fitted") else reason))
@@ -582,8 +644,11 @@ def figure_shares(
     missing = str(display.get("missing") or "nd")
     show_bound = bool(display.get("show_bound"))
     unit = "" if relative else " %"
+    # round 1122g: a named state takes its project colour (the same as in every sample's fit in step ③); an unnamed one the palette
+    known = {n for n in store.state_color_map()}
+    cmap = store.state_color_map([s for s in states if s in known])
     for i, state in enumerate(states):
-        color = get_dataset_color(i)
+        color = cmap.get(state) or get_dataset_color(i)
         shown_state = typeset(html.escape(state))
         ys, err, hover, symbols, nd_flags, bounds, texts, fills = [], [], [], [], [], [], [], []
         for e, d in rows:
@@ -595,6 +660,17 @@ def figure_shares(
                 err.append(scale * v[1] if v[1] is not None else 0.0)
                 shown = f"{scale * v[0]:.3g}" + (f" ± {scale * v[1]:.2g}" if v[1] is not None else "") + unit
                 hover.append(f"{shown_state}<br>{where}: {shown}<br>{region_txt}")
+                symbols.append("circle")
+                nd_flags.append(False)
+                bounds.append(None)
+                texts.append("")
+                fills.append(color)
+                continue
+            gap_why = not_measured.get(e.acq_id, {}).get(state)
+            if gap_why is not None:  # round 1122g (B f): not measured is a gap in every mode, never "not detected"
+                ys.append(np.nan)
+                err.append(0.0)
+                hover.append(f"{shown_state}<br>{where}: not measured ({html.escape(gap_why)})<br>{region_txt}")
                 symbols.append("circle")
                 nd_flags.append(False)
                 bounds.append(None)

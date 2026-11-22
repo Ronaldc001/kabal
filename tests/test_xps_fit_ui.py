@@ -101,7 +101,8 @@ def test_add_component_details_links_and_remove(app: KabalApp) -> None:  # noqa:
     m = store.fit_model(aid, key)
     c1, c2 = m.components
     assert c2.fwhm_ref == "c1" and c2.center_ref == "c1" and c2.center_offset == pytest.approx(round(c2.center - c1.center, 3))
-    assert "→ S 2p #1" in fs.table.value.iloc[1]["Status"] and "FWHM = S 2p #1" in fs.table.value.iloc[1]["Status"]
+    # round 1122d: with two components, #2 = #1 is one FWHM for the whole region, shown "FWHM shared" (the hover names the link)
+    assert "→ S 2p #1" in fs.table.value.iloc[1]["Status"] and "FWHM shared" in fs.table.value.iloc[1]["Status"]
     fs.center_offset.value = 2.0
     assert store.fit_model(aid, key).components[1].center_offset == 2.0
     # keep fixed, and the doublet switch
@@ -114,8 +115,14 @@ def test_add_component_details_links_and_remove(app: KabalApp) -> None:  # noqa:
     fs.remove_btn.clicks += 1
     m = store.fit_model(aid, key)
     assert [c.name for c in m.components] == ["S 2p #2"] and m.components[0].center_ref is None and m.components[0].fwhm_ref is None
+    # round 1122g: the row's trash icon removed #1 above through the details header; Undo brings it back
+    fs.undo.undo_btn.clicks += 1
+    assert [c.name for c in store.fit_model(aid, key).components] == ["S 2p #1", "S 2p #2"]
+    # ⋯ ▸ Remove all components asks first (red confirm), then clears; Undo is offered again
+    fs.more_menu.clicked = "clear"
+    assert fs.clear_ask.visible and "Remove all 2 components" in fs.clear_ask_text.object
     fs.clear_btn.clicks += 1
-    assert store.fit_model(aid, key).components == [] and fs.table.value.empty
+    assert store.fit_model(aid, key).components == [] and fs.table.value.empty and not fs.clear_ask.visible and fs.undo.panel.visible
 
 
 def test_a_singlet_line_cannot_become_a_doublet_without_a_table_row(app: KabalApp) -> None:  # noqa: F811
@@ -125,7 +132,7 @@ def test_a_singlet_line_cannot_become_a_doublet_without_a_table_row(app: KabalAp
     assert not comp.doublet and comp.name == "C 1s #1"
     fs.doublet.value = True  # refused with a message (no C 1s row in the doublet table); the switch shows the stored value again
     assert fs.doublet.value is False and not XpsStore(app.catalog).fit_model(aid, sec.current_region).components[0].doublet
-    with pytest.raises(XpsStoreError, match="No doublet for C 1s"):
+    with pytest.raises(XpsStoreError, match="C 1s is an s level"):  # round 1122g (B e): says why and what to do
         fs._loading = True
         fs.doublet.value = True
         fs._loading = False
@@ -226,7 +233,8 @@ def test_fits_follow_the_calibration_and_warn_when_uncalibrated(app: KabalApp) -
     key = sec.current_region
     assert store.fit_axis(aid) == (0.0, store.fit_axis(aid)[1]) and "not calibrated" in store.fit_axis(aid)[1]
     fs.detect_btn.clicks += 1
-    assert "not calibrated" in fs.metrics.object and "step ① Calibrate" in fs.metrics.object
+    # round 1122g: warnings are amber lines under the Fit quality card (``warn_line``), the statistics inside the card
+    assert "not calibrated" in fs.warn_line.object and "step ① Calibrate" in fs.warn_line.object
     measured = store.fit_model(aid, key).components[0].center
     assert fs.table.value.iloc[0]["Centre (eV)"] == pytest.approx(measured, abs=1e-3)
     sec.steps.value = STEPS[0]
@@ -234,7 +242,7 @@ def test_fits_follow_the_calibration_and_warn_when_uncalibrated(app: KabalApp) -
     sec.steps.value = STEPS[2]
     _model, _result, why = store.fit_status(aid, key)
     assert why == "the calibration changed: the centres moved by +2.800 eV with it"
-    assert "calibration changed" in fs.metrics.object and "not calibrated" not in fs.metrics.object
+    assert "calibration changed" in fs.metrics.object and "not calibrated" not in fs.warn_line.object
     assert fs.table.value.iloc[0]["Centre (eV)"] == pytest.approx(measured + 2.8, abs=0.01)  # the centre moved with the axis
     assert store.fit_candidates(aid, key) == []  # the models tried were on the old axis
     fs.fit_btn.clicks += 1
@@ -293,7 +301,7 @@ def test_state_names_do_not_change_the_fit_digest_and_14c_fits_stay_current() ->
     named = FitModel([Component("c1", "S 2p #1", 160.0, 0.9, 30.0, 100.0, state="Li2S")])
     assert m.digest() == named.digest()
     old_fields = {"state", "splitting_source", "center_min", "center_max", "la_alpha", "la_beta", "la_m", "fix_la_alpha", "fix_la_beta",
-                  "fix_la_m", "fwhm_min", "fwhm_max", "fwhm_bounds_typed"}  # a 14c-1 record has none of these fields
+                  "fix_la_m", "fwhm_min", "fwhm_max", "fwhm_bounds_typed", "line", "peak_kind", "line_by_hand"}  # a 14c-1 record has none
     comps = [{k: v for k, v in c.to_dict().items() if k not in old_fields} for c in m.components]
     legacy = hashlib.sha256(json.dumps({"components": comps, "engine": "14c-1"}, sort_keys=True).encode()).hexdigest()[:16]
     assert m.matches_digest(legacy) and not m.matches_digest("0" * 16)

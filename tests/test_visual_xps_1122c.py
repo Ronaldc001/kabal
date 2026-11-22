@@ -94,13 +94,6 @@ def _table_overflow(page: Page) -> list[int]:
     return page.locator(".kabal-xps-fit-table .tabulator-tableholder").first.evaluate("el => [el.scrollWidth, el.clientWidth]")
 
 
-def _choose_samples(page: Page) -> None:
-    """Round 1122e: "Apply to" → "Choose samples…" (the in-card checklist, pre-ticked from the Library ticks)."""
-    page.locator(".kabal-xps-templates-target label").filter(has_text="Choose samples").first.click()
-    visual_wait.idle(page)
-    _until(page, lambda: "B21_050V_Dch_01" in _deep_text(page, ".kabal-xps-templates-samples-list"), tries=100)
-
-
 #: every element with its own text whose right edge passes the right edge of ``.kabal-xps-step-fit`` (open shadow roots included)
 OVERFLOW_JS = """
 el => {
@@ -160,7 +153,8 @@ def series_server(tmp_path: Path) -> Generator[str, None, None]:
         _stop(srv)
 
 
-def test_visual_constraints_and_template_applied_to_three_samples(page: Page, series_server: str) -> None:
+def test_visual_constraints_and_template_applied_to_this_sample(page: Page, series_server: str) -> None:
+    """Round 1122g: step ③ applies a template to the sample shown only (Compare keeps the multi-sample card)."""
     _to_fit(page, series_server, "B21_prist_01", "S 2p")
     _until(page, lambda: "Li2S" in _deep_text(page, ".kabal-xps-fit-table"), tries=100)
     _expand_constraints(page)
@@ -170,17 +164,14 @@ def test_visual_constraints_and_template_applied_to_three_samples(page: Page, se
     assert "Li2S" in _deep_text(page, ".kabal-xps-fit-seed-choose") and "PS4 3-" in _deep_text(page, ".kabal-xps-fit-seed-choose")
     page.mouse.move(1275, 2295)
     page.locator(".kabal-xps-step-fit").first.screenshot(path=str(ARTIFACTS / "xps_1122c_constraints.png"))
+    # the sample without PS4: the template seeds both states, PS4 3- is dropped as not detected with its upper bound
+    _to_fit(page, series_server, "B21_21V_Ch_01", "S 2p")
     _until(page, lambda: "S 2p, 2 states" in _deep_text(page, ".kabal-xps-templates-select"), tries=100)
-    _choose_samples(page)
-    page.locator(".kabal-xps-templates-preview .bk-btn").first.click()
-    visual_wait.idle(page)
-    _until(page, lambda: page.locator(".kabal-xps-templates-apply").first.is_visible(), tries=100)
-    assert "Apply to 3 samples" in _deep_text(page, ".kabal-xps-templates-apply")
-    page.locator(".kabal-xps-templates-apply .bk-btn").first.click()
+    page.locator(".kabal-xps-templates-apply .bk-btn").first.click()  # round 1122g: Apply needs no Preview
     visual_wait.idle(page)
     _until(page, lambda: "applied and fitted" in _deep_text(page, ".kabal-xps-templates-table"), tries=200)
     res = _deep_text(page, ".kabal-xps-templates-table")
-    assert "in 3 samples" in res and "PS4 3- n.d. (area ≤" in res
+    assert "in 1 sample" in res and "PS4 3- n.d. (area ≤" in res
     page.mouse.move(1275, 2295)
     page.locator(".kabal-xps-templates").first.screenshot(path=str(ARTIFACTS / "xps_1122c_template_applied.png"))
 
@@ -340,30 +331,22 @@ def test_visual_components_table_shows_links(page: Page, links_server: str) -> N
 # ---------------------------------------------------------------------------------------------------------------- round 1122e
 
 
-def test_visual_templates_card_both_apply_to_modes(page: Page, series_server: str) -> None:
-    """One Templates card: contents table, Apply to "This sample" (default) | "Choose samples…" (in-card checklist, pre-ticked from
-    the Library ticks, the PE-40 sample greyed with its reason), the parsimony option on, Save current fit as template below; no
-    text past the right edge of step ③ at 1280 px."""
+def test_visual_templates_card_compact(page: Page, series_server: str) -> None:
+    """Round 1122g: one row [Template ▾] [Preview] [Apply] (this sample only), the contents collapsed, "Save as template…" a small
+    popover; no "Apply to" / "Choose samples…" and no "Apply this fit model" box in the Experiment view; nothing past the right edge
+    of step ③ at 1280 px."""
     _to_fit(page, series_server, "B21_prist_01", "S 2p")  # 1280 px wide
     _until(page, lambda: "S 2p, 2 states" in _deep_text(page, ".kabal-xps-templates-select"), tries=100)
-    _until(page, lambda: "Li2S" in _deep_text(page, ".kabal-xps-templates-summary"), tries=100)
     card = _deep_text(page, ".kabal-xps-templates")
-    assert all(t in card for t in ("Templates", "State", "Centre", "FWHM", "Links", "Apply to", "This sample", "Choose samples",
-                                   "Remove non-significant components and refit", "Save current fit as template"))  # fmt: skip
+    assert all(t in card for t in ("Templates", "Preview", "Apply", "Contents ▸", "Save as template…")), card
+    assert not any(t in card for t in ("Apply to", "Choose samples", "Save current fit as template"))
+    assert page.locator(".kabal-xps-fit-transfer").count() == 0
+    assert not page.locator(".kabal-xps-templates-contents").first.is_visible()
+    bad = page.locator(".kabal-xps-step-fit").first.evaluate(OVERFLOW_JS)
+    assert bad == [], bad
+    page.locator(".kabal-xps-templates-contents-toggle .bk-btn").first.click()
+    visual_wait.idle(page)
+    _until(page, lambda: "Li2S" in _deep_text(page, ".kabal-xps-templates-summary"), tries=100)
     assert page.locator(".kabal-xps-templates-prune input").first.is_checked()  # on in a new session
-    assert page.locator(".kabal-xps-templates-target input").first.is_checked()  # "This sample"
-    assert not page.locator(".kabal-xps-templates-samples-list").first.is_visible()
-    bad = page.locator(".kabal-xps-step-fit").first.evaluate(OVERFLOW_JS)
-    assert bad == [], bad
     page.mouse.move(1275, 2295)
-    page.locator(".kabal-xps-templates").first.screenshot(path=str(ARTIFACTS / "xps_1122e_templates_this_sample.png"))
-    _choose_samples(page)
-    lst = _deep_text(page, ".kabal-xps-templates-samples-list")
-    assert "Select all" in lst and "Select none" in lst and "B21_pe40_01" in lst and "only at PE 40 eV, not 27 eV" in lst
-    checks = page.locator(".kabal-xps-templates-samples-checks input")
-    assert checks.count() == 3 and all(checks.nth(i).is_checked() for i in range(3))  # pre-ticked from the Library ticks
-    bad = page.locator(".kabal-xps-step-fit").first.evaluate(OVERFLOW_JS)
-    assert bad == [], bad
-    page.mouse.move(1275, 2295)
-    page.locator(".kabal-xps-templates").first.screenshot(path=str(ARTIFACTS / "xps_1122e_templates_choose_samples.png"))
-    page.locator(".kabal-xps-fit-transfer").first.screenshot(path=str(ARTIFACTS / "xps_1122e_apply_fit_model.png"))
+    page.locator(".kabal-xps-templates").first.screenshot(path=str(ARTIFACTS / "xps_1122g_templates_contents.png"))

@@ -608,6 +608,9 @@ class StylePanel:
         if not parsed:
             self._say(f"'{colour}' is not a colour.", "error")
             return
+        hook = getattr(entry.pane, "on_curve_color", None)
+        if hook is not None and hook(key, parsed):  # round 1122g: e.g. an XPS chemical state's project colour
+            return
         colors = {**self._current_overrides(entry), key: parsed}
         # an experiment's colour re-shades its series: the list is rebuilt so their swatches follow
         self._guard(lambda: self._write_colors(colors, rebuild=key in self.table.swatches))

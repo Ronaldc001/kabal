@@ -1,5 +1,9 @@
 """XPS fit templates (round 1122c, part 3; one card since round 1122e): used by the Experiment view (step ③) and by Compare.
 
+Round 1122g: in step ③ the card is one compact row, **[Template ▾] [Preview] [Apply]** (applied to the sample shown only), the
+template's contents in a collapsed "Contents" section, and **Save as template…** opening a small popover with the name. The
+"Choose samples…" mode left the Experiment view; Compare keeps it, limited to the samples in Compare.
+
 The **Templates** card: the template list (the project's templates of the region's line), the chosen template's contents as a
 compact table (state, centre rule, FWHM rule, links), **Apply to** "This sample" (the region shown; step ③ only) or "Choose
 samples…" (an in-card checklist of the samples with the line at the template's pass energy, pre-ticked from the Library ticks,
@@ -17,6 +21,7 @@ from __future__ import annotations
 
 import html
 import logging
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -25,6 +30,7 @@ import panel as pn
 from kabal.core.xps.line_match import same_line
 from kabal.storage.xps import XpsStore, XpsStoreError
 from kabal.ui.xps_fit_targets import WRAP, SampleChecklist, analysis_cell, short_help
+from kabal.ui.xps_fit_widgets import GROUP_LABEL, OUTLINE_CSS, POPOVER, QUIET_CSS
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +58,17 @@ Context = Callable[[], tuple[XpsStore, str | None, str | None, str, list[str]]]
 
 def _fmt(v: float | None, d: int = 4) -> str:
     return "—" if v is None else format(v, f".{d}f")
+
+
+_COUNT = re.compile(r"\b\d+\s+states?\b", re.IGNORECASE)
+
+
+def template_label(t: Any) -> str:
+    """The template's entry in the list (round 1122g, B d): its name, the state count only when the name does not already say it
+    ("O 1s, 3 states" stays as it is; "Lattice + OH" becomes "Lattice + OH · 2 states"), and the pass energy."""
+    n = len(t.states)
+    label = t.name if _COUNT.search(t.name) else f"{t.name} · {n} state{'s' if n != 1 else ''}"
+    return label + (f" · PE {t.pass_energy_eV:g} eV" if t.pass_energy_eV is not None else "")
 
 
 def template_table_html(t: Any) -> str:
@@ -105,6 +122,7 @@ class FitTemplateBox:
         self._context = context
         self._after = after
         self._can_save = can_save
+        self._css = css
         self._plan: list[dict[str, Any]] = []
         self._plan_name: str | None = None
         self.select = pn.widgets.Select(name="Template", options=[], width=320, margin=(4, 8, 0, 0), css_classes=[f"{css}-select"])
@@ -127,6 +145,9 @@ class FitTemplateBox:
         self.save_btn = pn.widgets.Button(name="Save", button_type="default", margin=(22, 8, 0, 0),
                                           css_classes=[f"{css}-save"], visible=can_save)  # fmt: skip
         self.message = pn.pane.HTML("", margin=(4, 0, 0, 0), sizing_mode="stretch_width", css_classes=[f"{css}-message"])
+        if can_save:
+            self._build_compact(css)
+            return
         save_box = pn.Column(
             pn.pane.HTML(SUB.format("Save current fit as template"), margin=(12, 0, 0, 0), sizing_mode="stretch_width"),
             pn.Row(self.name_input, self.save_btn, margin=0, styles={"flex-wrap": "wrap", "align-items": "flex-end"}), self.message,
@@ -142,6 +163,9 @@ class FitTemplateBox:
             save_box,
             margin=(12, 0, 0, 0), sizing_mode="stretch_width", css_classes=[css, "kabal-xps-card-box"], styles=CARD,
         )  # fmt: skip
+        self._wire()
+
+    def _wire(self) -> None:
         self.save_btn.on_click(lambda _e: self.save())
         self.preview_btn.on_click(lambda _e: self.preview())
         self.apply_btn.on_click(lambda _e: self.apply())
@@ -150,6 +174,48 @@ class FitTemplateBox:
         self.prune.param.watch(lambda _e: self.clear(), "value")
         self.target.param.watch(lambda _e: self._on_target(), "value")
         self.checklist.checks.param.watch(lambda _e: self.clear(), "value")
+
+    def _build_compact(self, css: str) -> None:
+        """Step ③ (round 1122g): [Template ▾] [Preview] [Apply] · Save as template… on one row; Contents collapsed below."""
+        self.select.margin = 0
+        self.select.width = 280
+        self.select.stylesheets = [".bk-input-group > label { display: none !important; }"]
+        self.preview_btn.name, self.preview_btn.margin, self.preview_btn.stylesheets = "Preview", 0, [OUTLINE_CSS]
+        self.apply_btn.name, self.apply_btn.margin, self.apply_btn.stylesheets = "Apply", 0, [OUTLINE_CSS]
+        self.apply_btn.button_type, self.apply_btn.visible = "default", True
+        self.apply_btn.description = "Apply the template to this sample's region and fit it"
+        self.cancel_btn.visible = False
+        self.save_open = pn.widgets.Toggle(name="Save as template…", value=False, margin=0, stylesheets=[QUIET_CSS],
+                                           css_classes=[f"{css}-save-open"])  # fmt: skip
+        self.contents_btn = pn.widgets.Toggle(name="Contents ▸", value=False, margin=0, stylesheets=[QUIET_CSS],
+                                              css_classes=[f"{css}-contents-toggle"])  # fmt: skip
+        self.contents = pn.Column(self.summary, self.prune, margin=(8, 0, 0, 0), sizing_mode="stretch_width", visible=False,
+                                  css_classes=[f"{css}-contents"])  # fmt: skip
+        self.name_input.margin = (0, 8, 0, 0)
+        self.save_btn.margin = 0
+        self.save_btn.stylesheets = [OUTLINE_CSS]
+        self.save_cancel = pn.widgets.Button(name="Cancel", margin=(0, 0, 0, 8), stylesheets=[QUIET_CSS])
+        self.save_popover = pn.Column(
+            pn.pane.HTML(GROUP_LABEL.format("Save the current fit as a template"), margin=(0, 0, 4, 0)),
+            pn.Row(self.name_input, self.save_btn, self.save_cancel, margin=0, styles={"align-items": "flex-end", "flex-wrap": "wrap"}),
+            visible=False, margin=(8, 0, 0, 0), css_classes=[f"{css}-save-box"], styles={**POPOVER, "max-width": "520px"},
+        )  # fmt: skip
+        self.panel = pn.Column(
+            pn.Row(pn.pane.HTML(HEAD.format("Templates"), margin=0),
+                   pn.pane.HTML(short_help("", INTRO_MORE), margin=(0, 0, 0, 0)), margin=0, styles={"align-items": "center"}),
+            pn.FlexBox(self.select, self.preview_btn, self.apply_btn, self.contents_btn, pn.layout.HSpacer(), self.save_open,
+                       margin=(8, 0, 0, 0), flex_wrap="wrap", align_items="center", sizing_mode="stretch_width", gap="8px"),
+            self.contents, self.save_popover, self.message, self.table,
+            margin=(16, 0, 0, 0), sizing_mode="stretch_width", css_classes=[self._css, "kabal-xps-card-box"], styles=CARD,
+        )  # fmt: skip
+        self.contents_btn.param.watch(lambda e: self._toggle_contents(bool(e.new)), "value")
+        self.save_open.param.watch(lambda e: setattr(self.save_popover, "visible", bool(e.new)), "value")
+        self.save_cancel.on_click(lambda _e: setattr(self.save_open, "value", False))
+        self._wire()
+
+    def _toggle_contents(self, show: bool) -> None:
+        self.contents.visible = show
+        self.contents_btn.name = "Contents ▾" if show else "Contents ▸"
 
     # ------------------------------------------------------------------------------------------------------------ list
 
@@ -164,11 +230,7 @@ class FitTemplateBox:
             rows = [t for t in store.list_fit_templates() if same_line(t.line, line)] if line else []
         except XpsStoreError:
             rows, line = [], ""
-        labels = {
-            f"{t.name} · {len(t.states)} state{'s' if len(t.states) != 1 else ''}"
-            + (f" · PE {t.pass_energy_eV:g} eV" if t.pass_energy_eV is not None else ""): t.name
-            for t in rows
-        }  # fmt: skip
+        labels = {template_label(t): t.name for t in rows}
         cur = self.select.value
         self.select.options = labels
         self.select.value = cur if cur in labels.values() else (next(iter(labels.values())) if labels else None)
@@ -197,6 +259,9 @@ class FitTemplateBox:
             self.checklist.set_rows([], [], None)
             self.checklist.greyed.object = RED.format(html.escape(str(exc)))
             return
+        if not self._can_save:  # round 1122g: Compare's card is limited to the samples in Compare
+            inside = set(ticked)
+            rows = [r for r in rows if r.get("entry_id") in inside]
         self.checklist.set_rows(rows, list(ticked), (name, src, key))
 
     def _on_select(self) -> None:
@@ -221,7 +286,8 @@ class FitTemplateBox:
 
     def clear(self) -> None:
         self._plan, self._plan_name = [], None
-        self.apply_btn.visible = self.cancel_btn.visible = False
+        self.apply_btn.visible = self._can_save  # step ③: Apply is always there (it applies to this sample)
+        self.cancel_btn.visible = False
         self.table.object = ""
 
     def save(self) -> None:
@@ -241,6 +307,8 @@ class FitTemplateBox:
         self.message.object = (f"<div class='kabal-xps-templates-saved' style='font-size:12px; color:#15803d;'>✓ Saved “{html.escape(t.name)}” "
                                f"({len(t.states)} states: {html.escape(', '.join(t.state_names))}).</div>")  # fmt: skip
         self.name_input.value = ""
+        if self._can_save:
+            self.save_open.value = False  # round 1122g: the popover closes once saved
         self.refresh()
         self.select.value = t.name
 
@@ -295,11 +363,29 @@ class FitTemplateBox:
                + html.escape("; ".join(f"{r['name']} ({r['reason']})" for r in skipped)) + "</div>" if skipped else "")
             + ("" if ok else "<div style='font-size:12px; color:#92400e;'>Nothing to apply.</div>")
         )  # fmt: skip
-        self.apply_btn.name = f"Apply to {len(ok)} sample{'s' if len(ok) != 1 else ''}"
-        self.apply_btn.visible = bool(ok)
-        self.cancel_btn.visible = True
+        if self._can_save:
+            self.apply_btn.visible = True
+        else:
+            self.apply_btn.name = f"Apply to {len(ok)} sample{'s' if len(ok) != 1 else ''}"
+            self.apply_btn.visible = bool(ok)
+            self.cancel_btn.visible = True
 
     def apply(self) -> None:
+        if self._can_save and (not self._plan or self._plan_name is None):  # round 1122g: Apply needs no Preview in step ③
+            try:
+                if not self.select.value:
+                    raise XpsStoreError("Choose a template first (or save one).")
+                self._plan = self._context()[0].plan_template(self.select.value, self.targets())
+                self._plan_name = self.select.value
+            except XpsStoreError as exc:
+                self.clear()
+                self.table.object = RED.format(html.escape(str(exc)))
+                return
+            if not any(r["ok"] for r in self._plan):
+                reason = "; ".join(str(r.get("reason") or "") for r in self._plan if not r["ok"])
+                self.clear()
+                self.table.object = RED.format(html.escape(f"Not applied: {reason or 'nothing to apply'}."))
+                return
         if not self._plan or self._plan_name is None:
             return
         name = self._plan_name
@@ -327,15 +413,20 @@ class FitTemplateBox:
         def limits(r: dict[str, Any]) -> str:
             return "; ".join(f"{k}: {', '.join(v)}" for k, v in r["at_limit"].items())
 
+        def left(r: dict[str, Any]) -> str:  # round 1122g (B f): every state not seeded (or seeded without its link), with why
+            return "; ".join(f"{d['state']}: {d['reason']}" for d in r.get("left_out") or []) or "—"
+
         lines = "".join(
             f"<tr class='kabal-xps-templates-done-row'><td>{html.escape(r['name'])}</td><td style='font-family:monospace;'>"
             f"{_fmt(r['r2'])}</td><td>{html.escape(', '.join(r['kept']))}</td>"
             f"<td style='color:#475569;'>{html.escape(dropped(r))}</td>"
+            f"<td class='kabal-xps-templates-left-out' style='color:#92400e;'>{html.escape(left(r))}</td>"
             f"<td style='color:#b45309;'>{html.escape(limits(r))}</td></tr>"
             for r in done
         )
         head = ("<tr style='color:#5b5e64;'><th align='left'>Sample</th><th align='left'>R²</th><th align='left'>Kept</th>"
-                "<th align='left'>Not detected (upper bound)</th><th align='left'>At a limit</th></tr>")  # fmt: skip
+                "<th align='left'>Not detected (upper bound)</th><th align='left'>Not seeded (why)</th>"
+                "<th align='left'>At a limit</th></tr>")  # fmt: skip
         notes = [f"{r['name']}: {n}" for r in done for n in r.get("notes") or []]
         return (
             f"<div class='kabal-xps-templates-done' style='font-size:12px; color:#15803d;'>✓ “{html.escape(name)}” applied and fitted "

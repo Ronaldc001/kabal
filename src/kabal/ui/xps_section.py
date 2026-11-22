@@ -476,12 +476,11 @@ class XpsSection:
         self.bg_all_go.on_click(lambda _e: self._safe(lambda: self._apply_bg_all()))
         self.bg_all_cancel.on_click(lambda _e: self._bg_all_ask(False))
         self.bg_next = pn.widgets.Button(
-            name="Next: ③ Fit →", button_type="primary", margin=(0, 0, 8, 0), stylesheets=[LARGE_BUTTON_CSS],
+            name="Next: ③ Fit →", button_type="primary", margin=0, stylesheets=[LARGE_BUTTON_CSS], visible=False,
             css_classes=["kabal-xps-bg-next"],
         )  # fmt: skip
         self.bg_range_help.css_classes = [*self.bg_range_help.css_classes, "kabal-help"]
         self.step_background = pn.Column(
-            pn.Row(self.bg_next, margin=(0, 0, 8, 0)),
             pn.Row(self.bg_method, self.bg_view, margin=0, styles={"align-items": "center", "flex-wrap": "wrap"}),
             pn.FlexBox(self.bg_lo, self.bg_hi, self.bg_split, self.bg_avg, margin=0, align_items="flex-end", styles={"flex-wrap": "wrap"}),
             self.bg_range_help, self.bg_joint_note, self.bg_line,
@@ -622,10 +621,15 @@ class XpsSection:
         )  # fmt: skip
         #: named analyses (2026-11-21): which analysis of the sample the card shows and edits
         self.analysis_bar = AnalysisBar(self)
+        #: round 1122g: the "Next" of steps ② and ③ at the bottom right of the step, under the plot (one place for both)
+        self.step_footer = pn.Row(
+            pn.layout.HSpacer(), self.bg_next, self.fit_step.next_btn, margin=(16, 0, 0, 0), sizing_mode="stretch_width",
+            css_classes=["kabal-xps-step-footer"], styles={"align-items": "center"},
+        )  # fmt: skip
         self.card = pn.Column(
             header, self.header_chips, self.analysis_bar.panel, self.acq_select, self.view_select, self.region_select, self.part_select, self.steps_box,
             self.step_help_row,
-            self.step_status, self.context_box, self.details.panel, self.step_panel, self.plot_box, self.residual_help, self.survey_note, self.cal_line,
+            self.step_status, self.context_box, self.details.panel, self.step_panel, self.plot_box, self.residual_help, self.step_footer, self.survey_note, self.cal_line,
             self.profile_view.panel,
             sizing_mode="stretch_width", css_classes=["kabal-xps-card"], visible=False, margin=0, styles=dict(CARD_STYLES),
         )  # fmt: skip
@@ -639,7 +643,7 @@ class XpsSection:
         self.cal_primary.on_click(lambda _e: self._safe(self._on_cal_primary))
         self.cal_skip.on_click(lambda _e: self._safe(self.continue_as_measured))
         self.bg_next.on_click(lambda _e: self._safe(lambda: self.goto(2)))
-        self.fit_step.detect_btn.stylesheets = [*self.fit_step.detect_btn.stylesheets, LARGE_BUTTON_CSS]
+        self.fit_step.bind_plot(self.plot)  # round 1122g: state colours follow "✎ Edit legend" and the Style panel
         self.quant_step.rsf_btn.stylesheets = [*self.quant_step.rsf_btn.stylesheets, LARGE_BUTTON_CSS]
         self.quant_step.rsf_btn.button_type = "primary"
         self.fit_step.next_btn.on_click(lambda _e: self._safe(lambda: self.goto(3)))
@@ -998,7 +1002,8 @@ class XpsSection:
             self.cal_primary.name = "Next: ② Background →" if state.done[0] else "Calibrate…"
             self.cal_skip.visible = not state.done[0]
         self.bg_next.disabled = not state.done[1]
-        self.fit_step.next_btn.visible = state.done[2]
+        self.bg_next.visible = i == 1
+        self.fit_step.next_btn.visible = i == 2 and state.done[2]
 
     def goto(self, i: int) -> None:
         self.steps.value = STEPS[i]
@@ -1059,6 +1064,9 @@ class XpsSection:
             self.step_panel.objects = [self.quant_step.panel]
             self._close_popover()
         self.plot_box.height = FIT_PLOT_HEIGHT if step in (STEPS[2], STEPS[3]) else PLOT_HEIGHT
+        self.bg_next.visible = step == STEPS[1]
+        if step != STEPS[2]:
+            self.fit_step.next_btn.visible = False
         if redraw and self.acquisition is not None:
             self._safe(self._draw)  # the background shows from step 2 on
 
@@ -1403,7 +1411,7 @@ class XpsSection:
         """Guided steps or the series: the region pills and the Sample / This region box stay; the rest is one or the other."""
         profile = self.profile_mode
         self.part_select.visible = self.scope == "profile"
-        for part in (self.steps_box, self.step_help_row, self.step_status, self.step_panel, self.plot_box, self.cal_line):
+        for part in (self.steps_box, self.step_help_row, self.step_status, self.step_panel, self.plot_box, self.cal_line, self.step_footer):
             part.visible = not profile
         if profile:
             self.residual_help.visible = False

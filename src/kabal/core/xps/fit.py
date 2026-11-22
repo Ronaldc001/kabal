@@ -159,6 +159,9 @@ class Component:
     #: ``None`` = singlet or doublet as the component's line says (s: singlet; p/d/f: the doublet table's row); ``"singlet"`` /
     #: ``"doublet"`` = the user's override for a special case
     peak_kind: str | None = None
+    #: round 1122g: the user set :attr:`line` by hand (the Line column); choosing a chemical state then no longer moves the component
+    #: to that state's line
+    line_by_hand: bool = False
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -193,7 +196,7 @@ class Component:
         if self.peak_kind == "singlet":
             return self.apply_doublet(None)
         if self.peak_kind == "doublet" and doublet is None:
-            raise FitError(f"{self.name}: no row for its line in the doublet table, so it cannot be a doublet (Doublet table…).")
+            raise FitError(no_doublet_message(self.name, self.line or ""))
         if self.doublet and doublet is not None and self.splitting_source is not None:
             return self  # a splitting taken from another fit stays
         return self.apply_doublet(doublet)
@@ -222,8 +225,26 @@ class Component:
 LATE_FIELD_DEFAULTS: dict[str, object] = {
     "splitting_source": None, "center_min": None, "center_max": None, "la_alpha": LA_DEFAULTS[0], "la_beta": LA_DEFAULTS[1],
     "la_m": LA_DEFAULTS[2], "fix_la_alpha": False, "fix_la_beta": False, "fix_la_m": False, "fwhm_min": None, "fwhm_max": None,
-    "fwhm_bounds_typed": False, "line": None, "peak_kind": None,
+    "fwhm_bounds_typed": False, "line": None, "peak_kind": None, "line_by_hand": False,
 }  # fmt: skip
+
+
+def is_s_level(line: str) -> bool:
+    """``O 1s``, ``Li 1s``, ``S 2s`` → True: an s level has no spin–orbit partner (always a singlet)."""
+    parts = " ".join(str(line or "").split()).split(" ")
+    return len(parts) >= 2 and parts[1][:1].isdigit() and parts[1].rstrip("/0123456789").endswith("s")
+
+
+def no_doublet_message(name: str, line: str) -> str:
+    """Why ``name`` on ``line`` cannot be a doublet (round 1122g, B e): an s level has no partner, and a p / d / f line needs its row in
+    the doublet table; the message says what to do."""
+    who = f"{name}: " if name else ""
+    ln = line or "this line"
+    if line and is_s_level(line):
+        return (f"{who}{ln} is an s level: it has no spin–orbit partner, so a component on it is always a singlet. If this peak belongs "
+                f"to another line measured in the same window (e.g. V 2p inside the O 1s window), set its Line to that line (Line column; "
+                f"add the line under Lines in this region first).")
+    return f"{who}no row for {ln} in the doublet table, so it cannot be a doublet: add the line there first (Doublet table…)."
 
 #: the per-component override of singlet / doublet (round 1122f); ``None`` = as the component's line says
 PEAK_KINDS = ("singlet", "doublet")
@@ -331,7 +352,7 @@ class FitModel:
         """The components as the digest sees them: without the chemical-state name (a label), and without fields added later while
         they hold their default (:data:`LATE_FIELD_DEFAULTS`), so fits stored before those fields keep matching."""
         return [
-            {k: v for k, v in c.to_dict().items() if k not in ("state", "line") and not (k in LATE_FIELD_DEFAULTS and v == LATE_FIELD_DEFAULTS[k])}
+            {k: v for k, v in c.to_dict().items() if k not in ("state", "line", "line_by_hand") and not (k in LATE_FIELD_DEFAULTS and v == LATE_FIELD_DEFAULTS[k])}
             for c in self.components
         ]
 
@@ -1195,8 +1216,10 @@ __all__ = [
     "find_peaks_seeds",
     "fit_region",
     "fwhm_bounds",
+    "is_s_level",
     "link_dependents",
     "measured_peak_fwhm",
+    "no_doublet_message",
     "place_component",
     "poisson_sigma",
     "seed_components",

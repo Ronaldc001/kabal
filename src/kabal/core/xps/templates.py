@@ -240,11 +240,18 @@ def template_from_model(
 def build_model(
     template: FitTemplate, e: np.ndarray, y: np.ndarray, shift_eV: float, library_be: dict[str, float],
     limits: FitLimits | None = None, library_by_line: dict[str, dict[str, float]] | None = None,
+    measured_eV: tuple[float, float] | None = None, left_out: list[dict] | None = None,
 ) -> tuple[FitModel, list[str]]:  # fmt: skip
     """The template's components for one sample's region: subtracted data ``(e, y)`` (as-measured axis), the sample's calibration
     shift, and ``library_be`` = ``{state name (casefold): library main-peak energy (calibrated)}`` of the region's line. Returns the
     model and notes (a state seeded from the template's own energy, a state outside the data, a link to a state left out).
-    ``library_by_line`` (round 1122f) = the same for the template's other lines (``{line: {name: energy}}``)."""
+    ``library_by_line`` (round 1122f) = the same for the template's other lines (``{line: {name: energy}}``).
+
+    Round 1122g (B f): no state is left out silently. ``measured_eV`` = the as-measured range of the region's raw data; ``left_out``
+    (when given) receives one ``{"state", "line", "kind", "reason"}`` per state that is not seeded, or seeded without its link:
+    ``kind`` = ``not_measured`` (outside the measured BE range: a gap, never "not detected"), ``outside_range`` (measured, but outside the
+    fit / background range), ``no_energy`` (no library or template energy) or ``anchor_missing`` (seeded at its library energy, its
+    anchor is not in this fit)."""
     e = np.asarray(e, dtype=float)
     y = np.asarray(y, dtype=float)
     if not template.states:
@@ -252,7 +259,13 @@ def build_model(
     measured = measured_peak_fwhm(e, y, limits)
     auto_lo, auto_hi = default_fwhm_bounds(measured, limits)
     lo, hi = (float(e.min()), float(e.max())) if e.size else (0.0, 0.0)
+    m_lo, m_hi = (min(measured_eV), max(measured_eV)) if measured_eV is not None else (lo, hi)
     by_line = {line_base(k): v for k, v in (library_by_line or {}).items()}
+    out: list[dict] = left_out if left_out is not None else []
+
+    def leave(st: TemplateState, line: str, kind: str, reason: str) -> None:
+        out.append({"state": st.name, "line": line, "kind": kind, "reason": reason})
+
     notes: list[str] = []
     comps: list[Component] = []
     cid_of: dict[str, str] = {}
@@ -264,6 +277,7 @@ def build_model(
         if be is None:
             if st.be_eV is None:
                 notes.append(f"{st.name}: no library energy for {st_line} and none in the template; left out")
+                leave(st, st_line, "no_energy", f"no library energy for {st_line} and none in the template")
                 continue
             be = float(st.be_eV)
             notes.append(f"{st.name}: not in the library for {st_line}; the template's energy {be:g} eV is used")
@@ -271,8 +285,15 @@ def build_model(
         if locked:
             be = float(st.be_eV)  # type: ignore[arg-type]  # a locked centre keeps the source's calibrated value
         centre = be - shift_eV
+        if not m_lo <= centre <= m_hi:
+            reason = f"outside the measured BE range ({m_lo + shift_eV:.1f}–{m_hi + shift_eV:.1f} eV): not measured"
+            notes.append(f"{st.name} ({be:g} eV): {reason}; left out")
+            leave(st, st_line, "not_measured", reason)
+            continue
         if not lo <= centre <= hi:
-            notes.append(f"{st.name} ({be:g} eV) lies outside the fitted range ({lo + shift_eV:.1f}–{hi + shift_eV:.1f} eV); left out")
+            reason = f"outside the fit/background range {lo + shift_eV:.1f}–{hi + shift_eV:.1f} eV"
+            notes.append(f"{st.name} ({be:g} eV) lies {reason}; left out")
+            leave(st, st_line, "outside_range", reason)
             continue
         f_lo, f_hi = (st.fwhm_min, st.fwhm_max) if st.fwhm_typed else (auto_lo, auto_hi)
         fwhm = min(max(measured, f_lo or measured), f_hi or measured)
@@ -305,6 +326,8 @@ def build_model(
             if ref is None:
                 notes.append(f"{st.name}: its anchor {st.center_link} is not in this fit, so it is placed at its library energy "
                              f"{c.center + shift_eV:.2f} eV ± {w:g} eV instead of {st.center_link} {st.center_offset:+.2f} eV")  # fmt: skip
+                leave(st, template.state_line(st), "anchor_missing",
+                      f"anchor missing: {st.center_link} is not in this fit (seeded at its library energy, not linked)")
             else:
                 c.center_ref, c.center_offset = ref, st.center_offset
                 c.center = next(x for x in comps if x.cid == ref).center + st.center_offset
