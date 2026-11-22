@@ -211,6 +211,8 @@ class Series:
 
 
 _TAG = re.compile(r"<[^>]+>")
+#: a value "not detected" (round 1122c): written as this text in a source table, never as 0
+ND = "n.d."
 
 
 def plain(text: str) -> str:
@@ -231,25 +233,31 @@ def _cell(v: Any) -> Any:
 def series_csv(series: Sequence[Series], layout: str = "wide", header: Sequence[str] = ()) -> str:
     """The CSV text of ``series``: ``wide`` (an x and a y column per curve; rows padded with empty cells) or ``long`` (curve, x, y).
 
-    ``header`` lines are written first, each prefixed with ``#`` (what was plotted, the units, the app version)."""
+    ``header`` lines are written first, each prefixed with ``#`` (what was plotted, the units, the app version). A series' ``extra``
+    columns (e.g. the upper bound of a not-detected value) follow its y column."""
     buf = io.StringIO()
     for line in header:
         buf.write(f"# {line}\n")
     w = csv.writer(buf, lineterminator="\n")
     if layout == "long":
-        w.writerow(["curve", plain(series[0].x_title) if series else "x", plain(series[0].y_title) if series else "y"])
+        keys: list[str] = []
         for s in series:
-            for x, y in zip(s.x, s.y, strict=False):
-                w.writerow([s.name, _cell(x), _cell(y)])
+            keys += [k for k in s.extra if k not in keys]
+        w.writerow(["curve", plain(series[0].x_title) if series else "x", plain(series[0].y_title) if series else "y", *keys])
+        for s in series:
+            for i, (x, y) in enumerate(zip(s.x, s.y, strict=False)):
+                more = [_cell(s.extra[k][i]) if k in s.extra and i < len(s.extra[k]) else "" for k in keys]
+                w.writerow([s.name, _cell(x), _cell(y), *more])
         return buf.getvalue()
     cols: list[str] = []
     for s in series:
-        cols += [f"{s.name} · {plain(s.x_title)}", f"{s.name} · {plain(s.y_title)}"]
+        cols += [f"{s.name} · {plain(s.x_title)}", f"{s.name} · {plain(s.y_title)}", *(f"{s.name} · {k}" for k in s.extra)]
     w.writerow(cols)
     n = max((len(s.x) for s in series), default=0)
     for i in range(n):
         row: list[Any] = []
         for s in series:
             row += [_cell(s.x[i]) if i < len(s.x) else "", _cell(s.y[i]) if i < len(s.y) else ""]
+            row += [_cell(v[i]) if i < len(v) else "" for v in s.extra.values()]
         w.writerow(row)
     return buf.getvalue()

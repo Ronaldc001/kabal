@@ -21,6 +21,7 @@ import numpy as np
 import plotly.graph_objects as go
 
 from kabal.core import plot_text as ptx
+from kabal.core.typeset import typeset
 from kabal.core.xps.calibration import mixed_references_warning
 from kabal.core.xps.compare import align_shifts, normalise, stack_offsets
 from kabal.core.xrd.path import format_potential, path_order, scan_order, state_missing
@@ -198,6 +199,9 @@ def capture_snapshot(store: XpsStore, kind: str, analysis: dict[str, Any]) -> di
                 shares, why = store.region_shares(e.acq_id, key)
                 item["shares"] = [[s.state if s.named else f"{s.state} (no name)", _sig(s.fraction), _sig(s.sigma)] for s in shares]
             item["why"] = why or ""
+            nd = nd_for(store, e, key, analysis)
+            if nd:
+                item["nd"] = {k: _sig(v) for k, v in nd.items()}
         else:
             cal = store.region_calibration(e.acq_id, key)
             item["shift"] = _sig(cal.shift_eV) if cal.ok else 0.0
@@ -481,6 +485,29 @@ def state_values(
     return [(r.state if r.named else f"{r.state} (no name)", r.value, r.sigma) for r in ratios], why
 
 
+def nd_for(store: XpsStore, e: XpsAcquisition, key: str, analysis: dict[str, Any]) -> dict[str, float]:
+    """``{state: upper bound}`` of the states a fit template dropped from this sample's region ("not detected", round 1122c), in the
+    plotted y quantity (a fraction of the region, or relative to the chosen component / line); ``{}`` without any."""
+    if str(analysis.get("y_mode") or "share") != "relative":
+        return store.nd_bounds(e.acq_id, key, None)
+    ref = str(analysis.get("y_ref") or "")
+    if ref.startswith("state:"):
+        return store.nd_bounds(e.acq_id, key, ref[6:])
+    if ref.startswith("line:"):
+        pe = next((r.pass_energy_eV for r in store.sample_regions(e.acq_id) if r.key == key), None)
+        area, _why = store.line_area(e.acq_id, ref[5:], pe)
+        return store.nd_bounds(e.acq_id, key, area) if area is not None else {}
+    return {}
+
+
+#: "Missing values" of the Chemical states chart (round 1122c): ``nd`` = a state not in a fitted sample's final fit is drawn as not
+#: detected (0, hollow, no error bar; its upper bound on hover); ``gap`` = nothing drawn there; ``connect`` = gaps bridged by a dashed
+#: segment (no value invented). A sample whose region is missing or not fitted is never drawn (it stays in the "N of M" note).
+MISSING_MODES = {"Gap": "gap", "n.d.": "nd", "Connect over gaps": "connect"}
+MODELS_DIFFER = "Sample models differ:"
+ND_TEXT = "n.d."
+
+
 def _fit_word(analysis: dict[str, Any]) -> str:
     name = str(analysis.get("xps_analysis") or "")
     return f"not fitted in its analysis “{name}” (step ③)" if name else "not fitted in its primary analysis (step ③)"
@@ -506,6 +533,7 @@ def figure_shares(
     skipped: list[str] = []
     notes: list[str] = []
     rows: list[tuple[XpsAcquisition, dict[str, tuple[float, float | None]]]] = []
+    nd_bound: dict[str, dict[str, float]] = {}
     states: list[str] = []
     drawn: dict[str, Any] = {}
     pe = analysis_pe(analysis)
@@ -520,8 +548,10 @@ def figure_shares(
         if saved is not None and field in saved:  # the fit as saved with the panel
             pairs = [(str(n), f, sg) for n, f, sg in saved[field]]
             why = saved.get("why") or None
+            nd_bound[e.acq_id] = {str(k): float(v) for k, v in (saved.get("nd") or {}).items() if v is not None}
         else:
             pairs, why = state_values(store, e, key, analysis)
+            nd_bound[e.acq_id] = nd_for(store, e, key, analysis) if pairs else {}
         if not pairs:
             reason = why or "no fit"
             skipped.append(skipped_note(e.name, _fit_word(analysis) if reason.startswith("not fitted") else reason))
@@ -531,6 +561,9 @@ def figure_shares(
         d = {}
         for name, value, sigma in pairs:
             d[name] = (value, sigma)
+            if name not in states:
+                states.append(name)
+        for name in nd_bound[e.acq_id]:  # a dropped state is one of the series' states even where no sample kept it
             if name not in states:
                 states.append(name)
         rows.append((e, d))
@@ -546,25 +579,67 @@ def figure_shares(
     ticks = [e.acq_id for e, _d in rows]
     labels = {e.acq_id: axis_labels(e) for e, _d in rows}
     lines = str(display.get("chart") or "bars") == "lines"  # 2026-11-21 (third round): Bars | Lines
+    missing = str(display.get("missing") or "nd")
+    show_bound = bool(display.get("show_bound"))
+    unit = "" if relative else " %"
     for i, state in enumerate(states):
         color = get_dataset_color(i)
-        ys, err, hover = [], [], []
+        shown_state = typeset(html.escape(state))
+        ys, err, hover, symbols, nd_flags, bounds, texts, fills = [], [], [], [], [], [], [], []
         for e, d in rows:
             v = d.get(state)
-            ys.append(scale * v[0] if v else (np.nan if relative else 0.0))
-            err.append(scale * v[1] if (v and v[1] is not None) else 0.0)
-            shown = "—" if not v else (f"{scale * v[0]:.3g}" + (f" ± {scale * v[1]:.2g}" if v[1] is not None else "") + ("" if relative else " %"))
-            hover.append(f"{html.escape(state)}<br>{html.escape(labels[e.acq_id]['state_potential'])} · {html.escape(e.name)}: {shown}"
-                         f"<br>{html.escape(region_hover(e, drawn.get(e.acq_id)))}")
+            where = f"{html.escape(labels[e.acq_id]['state_potential'])} · {html.escape(e.name)}"
+            region_txt = html.escape(region_hover(e, drawn.get(e.acq_id)))
+            if v is not None:
+                ys.append(scale * v[0])
+                err.append(scale * v[1] if v[1] is not None else 0.0)
+                shown = f"{scale * v[0]:.3g}" + (f" ± {scale * v[1]:.2g}" if v[1] is not None else "") + unit
+                hover.append(f"{shown_state}<br>{where}: {shown}<br>{region_txt}")
+                symbols.append("circle")
+                nd_flags.append(False)
+                bounds.append(None)
+                texts.append("")
+                fills.append(color)
+                continue
+            b = nd_bound.get(e.acq_id, {}).get(state)
+            b_scaled = None if b is None else scale * b
+            nd_flags.append(True)
+            bounds.append(b_scaled)
+            why_nd = (f"not detected (upper bound {b_scaled:.3g}{unit})" if b_scaled is not None
+                      else "not in this sample's fit model")  # fmt: skip
+            hover.append(f"{shown_state}<br>{where}: {why_nd}<br>{region_txt}")
+            err.append(0.0)
+            if missing == "nd":
+                up = show_bound and b_scaled is not None
+                ys.append(b_scaled if up else 0.0)
+                symbols.append("triangle-down" if up else "circle-open")
+                texts.append(f"≤ {b_scaled:.2g}" if up else ND_TEXT)
+                fills.append("rgba(0,0,0,0)")
+            else:
+                ys.append(np.nan)
+                symbols.append("circle")
+                texts.append("")
+                fills.append(color)
+        meta = {"kabal_nd": nd_flags, "kabal_nd_bound": bounds}
         bars = {"type": "data", "array": err, "visible": True, "thickness": 1.2, "width": 4}
-        if lines:  # lines + markers, ±1σ bars; a state missing from a sample is a gap (relative) or 0 % (share), as in the bars
+        if lines:  # lines + markers, ±1σ bars; n.d. = a hollow marker at 0 (or a caret at the bound) joined to its neighbours
+            if missing == "connect" and any(np.isnan(y) for y in ys):  # under the solid line: dashed only where a value is missing
+                fig.add_trace(go.Scatter(
+                    x=ticks, y=ys, name=state, mode="lines", line={"color": color, "width": 1.4, "dash": "dash"}, connectgaps=True,
+                    hoverinfo="skip", showlegend=False, legendgroup=state, meta={"kabal_helper": "connect"},
+                ))  # fmt: skip
             fig.add_trace(go.Scatter(
-                x=ticks, y=ys, name=state, mode="lines+markers", line={"color": color, "width": 1.8},
-                marker={"color": color, "size": 8}, hovertext=hover, hoverinfo="text", error_y={**bars, "color": color},
-                connectgaps=False,
+                x=ticks, y=ys, name=state, mode="lines+markers", line={"color": color, "width": 1.8}, legendgroup=state,
+                marker={"color": color, "size": [11 if s == "triangle-down" else 8 for s in symbols], "symbol": symbols,
+                        "line": {"color": color, "width": 1.5}},
+                hovertext=hover, hoverinfo="text", error_y={**bars, "color": color}, connectgaps=False, meta=meta,
             ))  # fmt: skip
-        else:
-            fig.add_trace(go.Bar(x=ticks, y=ys, name=state, marker={"color": color}, hovertext=hover, hoverinfo="text", error_y=bars))
+        else:  # n.d.: an empty slot labelled "n.d." (with "Show upper bound": a hollow bar up to the bound, "≤ bound")
+            fig.add_trace(go.Bar(
+                x=ticks, y=ys, name=state, marker={"color": fills, "line": {"color": color, "width": [1.2 if t else 0 for t in texts]}},
+                text=texts, textposition="outside", textfont={"size": 10, "color": color}, cliponaxis=False, hovertext=hover,
+                hoverinfo="text", error_y=bars, meta=meta,
+            ))  # fmt: skip
     apply_plotly_publication_theme(fig)
     fig.update_layout(barmode="group", meta=ptx.sample_axis_meta("x", [
         {"key": e.acq_id, "tick": e.acq_id, "labels": labels[e.acq_id], "amber": state_missing(e.state)} for e, _d in rows
@@ -583,6 +658,12 @@ def figure_shares(
     _layout(fig, desc, [])  # the description: no title is drawn unless "Show plot title"; it names the exported file
     if any(s.endswith("(no name)") for s in states):
         notes.insert(0, UNNAMED_WARNING)
+    absent = [(st, [e.name for e, d in rows if st not in d]) for st in states]
+    absent = [(st, names) for st, names in absent if names and len(names) < len(rows)]
+    if absent:
+        notes.insert(0, MODELS_DIFFER + " " + "; ".join(f"{st} is not in the fit of {', '.join(names)}" for st, names in absent)
+                     + (" (drawn as n.d.)" if missing == "nd" else " (left as gaps)") + ". Apply one fit template to all of them for "
+                     "one model across the series.")  # fmt: skip
     if any(state_missing(e.state) for e, _d in rows) and order == "path":
         notes.append("Samples without a state (amber labels) are placed last.")
     if relative and ref.startswith("line:"):

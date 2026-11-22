@@ -467,7 +467,15 @@ class XpsStore:
         out.update(sample=raw.name, sample_id=entry_id, batch=raw.batch, calibration=view.calibration_label(view.require(entry_id).calibration),
                    quantification={k: v for k, v in q.items() if k != "lines"} | {"lines": [{k: v for k, v in r.items() if k != "shares"} for r in q["lines"]]})  # fmt: skip
         lines = [{k: v for k, v in r.items() if k not in ("shares",)} for r in q["lines"]]
-        return {"json": out, "components": components, "quantification": lines, "species": q["species"]}
+        # round 1122c: a state a fit template dropped is written "n.d." with its upper bound in its own column, never a bare 0
+        species = [{**s, "upper_bound_area": ""} for s in q["species"]]
+        for r in q["lines"]:
+            for state, d in view.not_detected(entry_id, r["key"]).items():
+                species.append({
+                    "line": r["line"], "state": state, "named": True, "fraction": "n.d.", "sigma": "", "atomic_pct": "n.d.",
+                    "atomic_pct_sigma": "", "fit_status": r.get("fit_status"), "upper_bound_area": d.get("bound"),
+                })  # fmt: skip
+        return {"json": out, "components": components, "quantification": lines, "species": species}
 
     @property
     def _con(self) -> Any:
@@ -1772,6 +1780,38 @@ class XpsStore:
         comps, cov, area_sigma, why = got
         shares = state_shares(comps, cov, area_sigma)
         return shares, (f"outdated: {why}" if why else None)
+
+    def nd_bounds(self, entry_id: str, key: str, reference: str | float | None = None) -> dict[str, float]:
+        """The upper bounds of the states a fit template dropped from this region ("not detected", round 1122c), in the units the
+        Chemical states chart plots: with ``reference`` ``None`` the share the state would have with that area (bound ÷ (fitted total
+        + bound), a fraction); with a state label, bound ÷ that component's area; with a number (another line's area), bound ÷ it.
+        A state whose bound cannot be expressed (no reference area) is left out."""
+        nd = self.not_detected(entry_id, key)
+        got = self._fitted_components(entry_id, key)
+        if not nd or got is None:
+            return {}
+        comps = got[0]
+        total = sum(c.total_area for c in comps)
+        if reference is None:
+            den = None
+        elif isinstance(reference, str):
+            den = sum(c.total_area for c in comps if (c.state or c.name) == reference) or None
+        else:
+            den = float(reference) if reference and reference > 0 else None
+        out = {}
+        for state, d in nd.items():
+            try:
+                b = float(d.get("bound"))
+            except (TypeError, ValueError):
+                continue
+            if not math.isfinite(b):
+                continue
+            if reference is None:
+                if total + b > 0:
+                    out[state] = b / (total + b)
+            elif den:
+                out[state] = b / den
+        return out
 
     def region_ratios(self, entry_id: str, key: str, reference: str | float) -> tuple[list[StateRatio], str | None]:
         """Each chemical state's area ÷ ``reference`` (a state label of this region, or the area of another line), ±1σ (2026-11-21), and

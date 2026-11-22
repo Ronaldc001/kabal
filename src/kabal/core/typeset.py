@@ -11,6 +11,12 @@ The rules are conservative, so that a cell name is never mangled:
   elements, or a leading zero). A token written between backquotes (```Li2S```) is kept as typed (shown without the backquotes).
 * **Unit exponents**: ``g-1``, ``cm-2``, ``s-1`` (``g kg mg cm m mm µm nm L mL s h min mol``) and ``g^-1``, ``cm^2``, ``V^-1``, ``Ω^2``.
 * **Ion charges**: ``Li+``, ``Na+``, ``K+``, ``Mg2+``, ``Zn2+``, ``Ca2+``, ``Al3+`` (before ``/``, a space, ``)``, ``,`` or the end).
+* **Explicit marks** (round 1122c) always win: ``^{3-}``, ``^3-``, ``^2+``, ``^-`` and ``^2`` become superscripts, ``_{4}`` a
+  subscript (``PS4^{3-}``, ``PS_{4}^{3-}``).
+* **Charges after a formula** (round 1122c): ``n-`` / ``n+`` after a formula and a space (``PS4 3-`` → PS₄³⁻, ``P2S7 4-`` → P₂S₇⁴⁻), or
+  ``n-`` / ``n+`` / a bare sign right after an element symbol (``P3-`` → P³⁻, ``S2-`` → S²⁻, ``Li+`` → Li⁺), or a bare sign right after
+  a formula ending in a count (``PS4-`` → PS₄⁻); the charge must end the word (end, space, ``/``, ``)``, ``,``, ``;``, ``:``). A hyphen
+  between element symbols is never a charge: ``P-P``, ``P-S-P``, ``S-S``, ``Li-In`` stay as typed.
 
 Text that already holds ``<sub>`` / ``<sup>`` (a builder's own typesetting) is changed only outside the tags, and :func:`typeset` is
 idempotent: typesetting its own output changes nothing.
@@ -41,6 +47,20 @@ _ION_RE = re.compile(r"(?<![A-Za-z])(Li|Na|K|Mg|Ca|Zn|Al)(\d?)\+(?=$|[\s/),;:])"
 _TAG_RE = re.compile(r"(<sub>.*?</sub>|<sup>.*?</sup>|<span[^>]*>.*?</span>|<[^>]+>)", re.DOTALL)
 _LITERAL_RE = re.compile(r"`([^`]*)`")
 _SLOT_RE = re.compile("\x00" + r"(\d+)" + "\x00")
+#: explicit marks (round 1122c): ``^{...}`` / ``_{...}``, a caret charge ``^3-`` / ``^+`` (not ``^-1``: a unit exponent) and ``^2``
+_CARET_BRACE_RE = re.compile(r"\^\{([^{}]*)\}")
+_SUB_BRACE_RE = re.compile(r"_\{([^{}]*)\}")
+_CARET_CHARGE_RE = re.compile(r"\^(\d{0,2}[+\-−])(?![\d.])")
+_CARET_NUMBER_RE = re.compile(r"\^(\d{1,3})(?![\d.])")
+#: what may follow a charge: the end of the word
+_CHARGE_END = r"(?=$|[\s/),;:])"
+_ELEMENTS_RE = "(?:" + "|".join(sorted(ELEMENTS, key=len, reverse=True)) + ")"
+#: ``PS4 3-``: a formula (or one element, with or without a count), a space, a charge with its number
+_SPACE_CHARGE_RE = re.compile(r"(?<![A-Za-z0-9_\-])([A-Z][A-Za-z0-9]*) (\d{1,2})([+\-−])" + _CHARGE_END)
+#: ``P3-``, ``S2-``, ``Li+``: one element symbol, an optional number, a sign (never after a letter, a digit or a hyphen: ``P-S-P``)
+_ELEMENT_CHARGE_RE = re.compile(r"(?<![A-Za-z0-9_\-])(" + _ELEMENTS_RE + r")(\d{0,2})([+\-−])" + _CHARGE_END)
+#: ``PS4-``: a formula ending in a count, then a bare sign
+_FORMULA_BARE_RE = re.compile(r"(?<![A-Za-z0-9_\-])([A-Z][A-Za-z0-9]*\d)([+\-−])" + _CHARGE_END)
 
 
 def _formula(token: str) -> str | None:
@@ -55,8 +75,63 @@ def _formula(token: str) -> str | None:
     return "".join(sym + (f"<sub>{count}</sub>" if count and count != "1" else count) for sym, count in parts)
 
 
+def _sign(s: str) -> str:
+    return s.replace("-", MINUS)
+
+
+def _species(token: str) -> str | None:
+    """``token`` typeset when it is a formula (:func:`_formula`), one element symbol, or one element with a count (``S8``); else None."""
+    if token in ELEMENTS:
+        return token
+    got = _formula(token)
+    if got is not None:
+        return got
+    m = re.fullmatch(r"([A-Z][a-z]?)([1-9]\d?)", token)
+    return f"{m.group(1)}<sub>{m.group(2)}</sub>" if m and m.group(1) in ELEMENTS else None
+
+
+def _explicit(text: str) -> str:
+    """The explicit marks (``^{3-}``, ``_{4}``, ``^3-``, ``^2``), which always win."""
+    text = _CARET_BRACE_RE.sub(lambda m: f"<sup>{_sign(m.group(1))}</sup>", text)
+    text = _SUB_BRACE_RE.sub(lambda m: f"<sub>{m.group(1)}</sub>", text)
+    text = _EXPONENT_CARET_RE.sub(lambda m: f"{m.group(1)}<sup>{MINUS if m.group(2) else ''}{m.group(3)}</sup>", text)  # g^-1 first
+    text = _CARET_CHARGE_RE.sub(lambda m: f"<sup>{_sign(m.group(1))}</sup>", text)
+    return _CARET_NUMBER_RE.sub(lambda m: f"<sup>{m.group(1)}</sup>", text)
+
+
+def _charges(text: str) -> str:
+    """Charges after a formula or an element symbol (see the module docstring)."""
+
+    def space(m: re.Match[str]) -> str:
+        sp = _species(m.group(1))
+        return m.group(0) if sp is None else f"{sp}<sup>{m.group(2)}{_sign(m.group(3))}</sup>"
+
+    def element(m: re.Match[str]) -> str:
+        return f"{m.group(1)}<sup>{m.group(2)}{_sign(m.group(3))}</sup>"
+
+    def bare(m: re.Match[str]) -> str:
+        sp = _species(m.group(1))
+        return m.group(0) if sp is None else f"{sp}<sup>{_sign(m.group(2))}</sup>"
+
+    text = _SPACE_CHARGE_RE.sub(space, text)
+    pieces = _TAG_RE.split(text)
+    text = "".join(p if _TAG_RE.fullmatch(p) else _ELEMENT_CHARGE_RE.sub(element, p) for p in pieces)
+    pieces = _TAG_RE.split(text)
+    return "".join(p if _TAG_RE.fullmatch(p) else _FORMULA_BARE_RE.sub(bare, p) for p in pieces)
+
+
 def _plain(text: str) -> str:
     """Typeset a stretch of text that holds no tags."""
+    text = _explicit(text)
+    pieces = _TAG_RE.split(text)
+    text = "".join(p if _TAG_RE.fullmatch(p) else _charges(p) for p in pieces)
+    pieces = _TAG_RE.split(text)
+    text = "".join(p if _TAG_RE.fullmatch(p) else _rest(p) for p in pieces)
+    return text
+
+
+def _rest(text: str) -> str:
+    """The original rules (ions, unit exponents, formulas) on a stretch without tags."""
     text = _ION_RE.sub(lambda m: f"{m.group(1)}<sup>{m.group(2)}+</sup>", text)
     text = _EXPONENT_RE.sub(lambda m: f"{m.group(1)}<sup>{MINUS}{m.group(2)}</sup>", text)
     text = _EXPONENT_CARET_RE.sub(lambda m: f"{m.group(1)}<sup>{MINUS if m.group(2) else ''}{m.group(3)}</sup>", text)

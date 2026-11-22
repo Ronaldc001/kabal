@@ -213,13 +213,22 @@ def source_series(fig: go.Figure) -> list[fr.Series]:
             continue
         xa = "xaxis" + (t.xaxis[1:] if getattr(t, "xaxis", None) and t.xaxis != "x" else "")
         ya = "yaxis" + (t.yaxis[1:] if getattr(t, "yaxis", None) and t.yaxis != "y" else "")
+        meta = t.meta if isinstance(getattr(t, "meta", None), dict) else {}
+        if meta.get("kabal_helper"):  # a drawing aid (the dashed "Connect over gaps" segment): not data
+            continue
         name = _trace_name(t, i)
         if name in names:  # two traces with one name (a step cut in two, peaks): keep both apart
             names[name] += 1
             name = f"{name} ({names[name]})"
         else:
             names[name] = 1
-        out.append(fr.Series(name, list(x), list(y), _axis_title(fig, xa), _axis_title(fig, ya)))
+        ys, extra = list(y), {}
+        flags = meta.get("kabal_nd")
+        if isinstance(flags, (list, tuple)) and len(flags) == len(ys) and any(flags):  # round 1122c: "n.d." and its bound, never a 0
+            bounds = list(meta.get("kabal_nd_bound") or [None] * len(ys))
+            ys = [fr.ND if nd else v for nd, v in zip(flags, ys, strict=True)]
+            extra["upper bound"] = [(b if b is not None else "") if nd else "" for nd, b in zip(flags, bounds, strict=False)]
+        out.append(fr.Series(name, list(x), ys, _axis_title(fig, xa), _axis_title(fig, ya), extra))
     return out
 
 

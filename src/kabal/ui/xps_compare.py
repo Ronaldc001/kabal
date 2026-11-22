@@ -181,11 +181,25 @@ class XpsCompare:
             name="Chart", options=list(CHARTS), value="Bars", stylesheets=[SEGMENTED_CSS], margin=(8, 0, 0, 0),
             css_classes=["kabal-xps-cmp-chart"],
         )  # fmt: skip
+        # round 1122c: how a state missing from a fitted sample is drawn, its upper bound, and one model for the series
+        self.missing = pn.widgets.RadioButtonGroup(
+            name="Missing values", options=list(xr.MISSING_MODES), value="n.d.", stylesheets=[SEGMENTED_CSS], margin=(8, 0, 0, 0),
+            css_classes=["kabal-xps-cmp-missing"],
+            description="A state not in a fitted sample's final fit: n.d. = drawn at 0, hollow, no error bar (its upper bound on hover "
+            "when a fit template dropped it); Gap = nothing drawn; Connect over gaps = a dashed segment across the gap. A sample whose "
+            "region is missing or not fitted is never drawn.",
+        )  # fmt: skip
+        self.show_bound = pn.widgets.Checkbox(name="Show upper bound", value=False, margin=(4, 0, 0, 0), css_classes=["kabal-xps-cmp-show-bound"])
+        self.models_btn = pn.widgets.Button(name="Apply a template to all", button_type="light", margin=(4, 0, 0, 0), visible=False,
+                                            css_classes=["kabal-xps-cmp-models-btn"])  # fmt: skip
+        self.models_btn.on_click(lambda _e: self._apply_template_to_all())
         self.label_mode = pn.widgets.Select(name="Sample labels", options=ptx.LABEL_MODE_LABELS, value=ptx.DEFAULT_LABEL_MODE,
                                             css_classes=["kabal-xps-cmp-label-mode"], **w)  # fmt: skip
         self.label_mode.param.watch(lambda e: None if self._silent else self._label_mode_changed(e.new), "value")
         self.shares_part = pn.Column(
-            pn.pane.HTML(HEAD.format("Chemical states"), margin=0), self.chart, self.x_order, self.reverse, self.path_dir, self.y_mode,
+            pn.pane.HTML(HEAD.format("Chemical states"), margin=0), self.chart,
+            pn.pane.HTML("<b style='font-size:12.5px;'>Missing values</b>", margin=(6, 0, 0, 0)), self.missing, self.show_bound,
+            self.models_btn, self.x_order, self.reverse, self.path_dir, self.y_mode,
             self.y_ref,
             self.label_mode, margin=0, sizing_mode="stretch_width", css_classes=["kabal-xps-cmp-shares"],
         )  # fmt: skip
@@ -207,7 +221,7 @@ class XpsCompare:
         )  # fmt: skip
         for wd in (self.samples, self.line, self.pe, self.analysis_sel, self.show, self.norm, self.offset, self.align_on, self.align_lo, self.align_hi,
                    self.align_target, self.align_eV, self.x_order, self.reverse, self.path_dir, self.y_mode, self.y_ref, self.grid,
-                   self.chart):  # fmt: skip
+                   self.chart, self.missing, self.show_bound):  # fmt: skip
             wd.param.watch(self._changed, "value")
         self._synced_for: tuple | None = None
         #: True while the Align window is the one suggested from the spectra (not typed or dragged by the user)
@@ -374,6 +388,11 @@ class XpsCompare:
         cur = self.fit_src.value
         self.fit_src.options = opts
         self.fit_src.value = cur if cur in opts.values() else (next(iter(opts.values())) if opts else None)
+
+    def _apply_template_to_all(self) -> None:
+        """"Apply a template to all" (the sample models differ): the Fit templates box below, previewed for every ticked sample."""
+        self.templates.refresh()
+        self.templates.preview()
 
     def _template_ctx(self) -> tuple[XpsStore, None, None, str, list[str]]:
         store = self.store
@@ -704,6 +723,8 @@ class XpsCompare:
             d["offset"] = float(self.offset.value)
         if self.is_active() and self.kind == "xps_shares":
             d["chart"] = CHARTS[self.chart.value]
+            d["missing"] = xr.MISSING_MODES[self.missing.value]
+            d["show_bound"] = bool(self.show_bound.value)
         return d
 
     def figure(self) -> Any:
@@ -717,6 +738,7 @@ class XpsCompare:
         else:
             extra = []
         fig, notes = xr.build(store, self.kind, a, self.display())
+        self.models_btn.visible = self.kind == "xps_shares" and any(n.startswith(xr.MODELS_DIFFER) for n in notes)
         notes = notes + xr.analysis_notes(store, list(self.samples.value), self.analysis_sel.value or "")
         if self.align_on.value and self.kind != "xps_shares":
             self._add_select_helper(fig)
@@ -798,6 +820,8 @@ class XpsCompare:
                 self.y_ref.value = want_ref
             self.offset.value = float(d.get("offset", 0.3))
             self.chart.value = {v: k for k, v in CHARTS.items()}.get(d.get("chart", "bars"), "Bars")
+            self.missing.value = {v: k for k, v in xr.MISSING_MODES.items()}.get(d.get("missing", "nd"), "n.d.")
+            self.show_bound.value = bool(d.get("show_bound"))
             self.grid.value = bool(d.get("show_grid"))
         finally:
             self._silent = False
