@@ -1454,6 +1454,76 @@ class XpsStore:
             comp.fwhm_ref = None
         return self.set_fit_model(entry_id, key, model)
 
+    #: the largest ΔBE (eV) a centre link may carry: a chemical shift, not a jump to another line
+    CENTER_OFFSET_MAX_EV = 20.0
+
+    def _link_target(self, model: FitModel, comp: Any, target: str, attr: str, label: str) -> Any:
+        other = model.by_id(target)
+        if other is None or other.cid == comp.cid:
+            raise XpsStoreError(f"Choose another component for the {label} to follow.")
+        if getattr(other, attr) is not None:
+            raise XpsStoreError(f"{other.name}'s {label} follows another component: link to a component whose {label} is its own.")
+        if any(getattr(c, attr) == comp.cid for c in model.components):
+            raise XpsStoreError(f"Other components follow {comp.name}'s {label}: unlink them first.")
+        return other
+
+    def set_center_link(self, entry_id: str, key: str, cid: str, mode: str, offset_eV: float | None = None) -> XpsAcquisition:
+        """A component's centre (round 1122c follow-up): ``"free"`` (within its window), ``"locked"`` (fixed at its current value) or
+        the cid of another component, followed at a fixed offset ΔBE = this centre − that centre (``offset_eV``; default: the current
+        difference). For a doublet the link is on the main peak; the partner follows through the splitting. The component's window
+        is kept: it is where the centre goes back to when the link is removed (or its anchor is dropped from a template fit)."""
+        model = self.fit_model(entry_id, key)
+        comp = model.by_id(cid)
+        if comp is None:
+            raise XpsStoreError("That component no longer exists.")
+        if mode in ("free", "locked"):
+            if comp.center_ref is not None:
+                ref = model.by_id(comp.center_ref)
+                comp.center = (ref.center if ref is not None else comp.center) + comp.center_offset
+            comp.center_ref, comp.fix_center = None, mode == "locked"
+            return self.set_fit_model(entry_id, key, model)
+        other = self._link_target(model, comp, mode, "center_ref", "centre")
+        off = round(comp.center - other.center, 3) if offset_eV is None else float(offset_eV)
+        if not (math.isfinite(off) and abs(off) <= self.CENTER_OFFSET_MAX_EV):
+            raise XpsStoreError(f"ΔBE must be a number of eV within ± {self.CENTER_OFFSET_MAX_EV:g}.")
+        comp.center_ref, comp.center_offset, comp.fix_center, comp.center = other.cid, off, False, other.center + off
+        return self.set_fit_model(entry_id, key, model)
+
+    def set_center_offset(self, entry_id: str, key: str, cid: str, offset_eV: float) -> XpsAcquisition:
+        """ΔBE of a linked centre (eV, this centre − its anchor's)."""
+        comp = self.fit_model(entry_id, key).by_id(cid)
+        if comp is None:
+            raise XpsStoreError("That component no longer exists.")
+        if comp.center_ref is None:
+            raise XpsStoreError(f"{comp.name}'s centre is not linked: choose the component it follows first (Centre link).")
+        return self.set_center_link(entry_id, key, cid, comp.center_ref, offset_eV)
+
+    def set_area_link(self, entry_id: str, key: str, cid: str, target: str | None, ratio: float | None = None) -> XpsAcquisition:
+        """A component's area = ``ratio`` × another component's area (``target`` = its cid; ``None`` = its own area). The default
+        ratio is the current one. For doublets the ratio is between the main peaks, so the totals keep it too; each doublet's own
+        partner ratio is unchanged."""
+        model = self.fit_model(entry_id, key)
+        comp = model.by_id(cid)
+        if comp is None:
+            raise XpsStoreError("That component no longer exists.")
+        if target is None:
+            comp.area_ref = None
+            return self.set_fit_model(entry_id, key, model)
+        other = self._link_target(model, comp, target, "area_ref", "area")
+        k = (comp.area / other.area if other.area > 0 and comp.area > 0 else 1.0) if ratio is None else float(ratio)
+        if not (math.isfinite(k) and k > 0):
+            raise XpsStoreError("The area ratio k must be a positive number.")
+        comp.area_ref, comp.area_ratio, comp.fix_area, comp.area = other.cid, round(k, 6), False, other.area * k
+        return self.set_fit_model(entry_id, key, model)
+
+    def set_area_ratio(self, entry_id: str, key: str, cid: str, ratio: float) -> XpsAcquisition:
+        comp = self.fit_model(entry_id, key).by_id(cid)
+        if comp is None:
+            raise XpsStoreError("That component no longer exists.")
+        if comp.area_ref is None:
+            raise XpsStoreError(f"{comp.name}'s area is not linked: choose the component it follows first (Area link).")
+        return self.set_area_link(entry_id, key, cid, comp.area_ref, ratio)
+
     def list_fit_templates(self) -> list[FitTemplate]:
         with self.catalog.lock:
             row = self._con.execute("SELECT value FROM app_meta WHERE key = 'xps_fit_templates'").fetchone()
@@ -1531,6 +1601,8 @@ class XpsStore:
                         continue
                     region = at_pe
                 row["pe"], row["key"] = region.pass_energy_eV, region.key
+                act = self.active_analysis(tid)
+                row["analysis"] = act.name + (" ★" if act.primary else "")
                 bg = self.background_result(tid, region.key)
                 if not bg.ok:
                     row["reason"] = f"no background ({bg.message})"
@@ -1582,7 +1654,7 @@ class XpsStore:
             self.set_fit_model(tid, tkey, tf.result.model)
             self._store_result(tid, tkey, tf.result, not_detected=nd, template=t.name)
             row.update(fitted=True, r2=tf.result.metrics.get("r2"), kept=[c.state or c.name for c in tf.result.model.components],
-                       dropped=[d.to_dict() for d in tf.dropped], at_limit=tf.at_limit,
+                       dropped=[d.to_dict() for d in tf.dropped], at_limit=tf.at_limit, notes=[*notes, *tf.notes],
                        not_significant=[c.state or c.name for c in tf.result.model.components
                                         if c.cid in tf.result.not_significant])  # fmt: skip
         logger.info("XPS: template '%s' applied to %d samples", t.name, sum(1 for r in rows if r["fitted"]))

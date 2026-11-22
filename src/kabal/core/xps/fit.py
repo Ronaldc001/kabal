@@ -716,6 +716,40 @@ def components_at_limit(model: FitModel, lo_eV: float, hi_eV: float, limits: Fit
     return out
 
 
+def component_label(c: Component) -> str:
+    """How a component is named in link texts: its chemical-state name, else its name."""
+    return c.state or c.name
+
+
+def link_dependents(model: FitModel, cid: str) -> list[Component]:
+    """The components whose centre, area or FWHM follows ``cid`` (a FWHM shared by the whole region is not counted: removing its
+    anchor moves the group to its next member)."""
+    shared = shared_fwhm_anchor(model) is not None
+    return [
+        c for c in model.components
+        if c.cid != cid and (c.center_ref == cid or c.area_ref == cid or (c.fwhm_ref == cid and not shared))
+    ]  # fmt: skip
+
+
+def describe_links(model: FitModel, c: Component) -> dict[str, str]:
+    """``{"centre": "→ PS4 3- +1.30 eV", "area": "→ PS4 3- ×0.50", "fwhm": "= PS4 3-"}``: the links of one component, in the words
+    of the table and the hover (round 1122c). A locked centre is ``"locked"``; a free value is left out."""
+    out: dict[str, str] = {}
+    ref = model.by_id(c.center_ref) if c.center_ref else None
+    if ref is not None:
+        out["centre"] = f"→ {component_label(ref)} {c.center_offset:+.2f} eV"
+    elif c.fix_center:
+        out["centre"] = "locked"
+    ref = model.by_id(c.area_ref) if c.area_ref else None
+    if ref is not None:
+        out["area"] = f"→ {component_label(ref)} ×{c.area_ratio:.3g}"
+    if shared_fwhm_anchor(model) is not None:
+        out["fwhm"] = "shared (region)"
+    elif c.fwhm_ref and model.by_id(c.fwhm_ref) is not None:
+        out["fwhm"] = f"= {component_label(model.by_id(c.fwhm_ref))}"  # type: ignore[arg-type]
+    return out
+
+
 def close_components(model: FitModel, min_separation_eV: float) -> list[str]:
     """A warning for every pair of components of the region whose centres are closer than ``min_separation_eV`` (the smallest FWHM
     allowed, 0.5 eV by default): two peaks that close cannot be told apart at this resolution (answer 4 of the 14e review). For
@@ -1108,14 +1142,17 @@ __all__ = [
     "center_bounds",
     "close_components",
     "component_curve",
+    "component_label",
     "components_at_limit",
     "components_table",
     "default_fwhm_bounds",
+    "describe_links",
     "detect_and_fit",
     "envelope",
     "find_peaks_seeds",
     "fit_region",
     "fwhm_bounds",
+    "link_dependents",
     "measured_peak_fwhm",
     "place_component",
     "poisson_sigma",

@@ -118,13 +118,20 @@ class FitTemplateBox:
             return
         bits = []
         for s in t.states:
-            c = [f"± {s.window_eV:g} eV" if s.window_eV is not None else "centre free"]
+            if s.center_link:
+                c = [f"centre → {s.center_link} {s.center_offset:+.2f} eV"]
+            elif s.fix_center and s.be_eV is not None:
+                c = [f"centre locked at {s.be_eV:.2f} eV"]
+            else:
+                c = [f"± {s.window_eV:g} eV" if s.window_eV is not None else "centre free"]
             c.append(f"FWHM {s.fwhm_min:g}–{s.fwhm_max:g} eV" if s.fwhm_typed and s.fwhm_min is not None and s.fwhm_max is not None
                      else "FWHM 0.5–1.5× the main peak (≤ 2.5 eV)")  # fmt: skip
             if s.fix_fwhm:
                 c.append("FWHM locked")
             if s.fwhm_link:
                 c.append("shared FWHM" if s.fwhm_link == "__shared__" else f"FWHM = {s.fwhm_link}")
+            if s.area_link:
+                c.append(f"area → {s.area_link} ×{s.area_ratio:g}")
             bits.append(f"<b>{html.escape(s.name)}</b> ({html.escape(', '.join(c))})")
         dbl = f" · doublet Δ {t.doublet['splitting_eV']:g} eV" if t.doublet else ""
         self.summary.object = HELP.format(f"{html.escape(t.line)}{dbl} · from {html.escape(t.source)}: " + "; ".join(bits))
@@ -180,13 +187,14 @@ class FitTemplateBox:
         skipped = [r for r in rows if not r["ok"]]
         body = "".join(
             f"<tr class='kabal-xps-templates-row'><td>{html.escape(r['name'])}</td><td style='color:#5b5e64;'>"
-            f"{'replaces its components' if r['replaces'] else 'no components yet'}</td></tr>"
+            f"{'replaces its components' if r['replaces'] else 'no components yet'}</td>"
+            f"<td style='color:#5b5e64;'>analysis: {html.escape(r.get('analysis') or '—')}</td></tr>"
             for r in ok
         )
         pe = f" at PE {t.pass_energy_eV:g} eV" if t.pass_energy_eV is not None else ""
         self.table.object = (
             f"<div style='font-size:12px; color:#475569;'>“{html.escape(t.name)}” into each sample's <b>active analysis</b> "
-            f"(★ primary analyses are not changed), for the {html.escape(t.line)} copy{pe}"
+            f"(named per sample below; ★ = it is also the primary one), for the {html.escape(t.line)} copy{pe}"
             f"{'; non-significant components removed and refitted' if self.prune.value else ''}:</div>"
             + (f"<table style='font-size:12px; border-collapse:collapse;' cellpadding='3'>{body}</table>" if ok else "")
             + ("<div class='kabal-xps-templates-skipped' style='font-size:12px; color:#92400e;'>Skipped: "
@@ -233,14 +241,14 @@ class FitTemplateBox:
         )
         head = ("<tr style='color:#5b5e64;'><th align='left'>Sample</th><th align='left'>R²</th><th align='left'>Kept</th>"
                 "<th align='left'>Not detected (upper bound)</th><th align='left'>At a limit</th></tr>")  # fmt: skip
-        notes = sorted({n for r in done for n in r.get("notes") or []})
+        notes = [f"{r['name']}: {n}" for r in done for n in r.get("notes") or []]
         return (
             f"<div class='kabal-xps-templates-done' style='font-size:12px; color:#15803d;'>✓ “{html.escape(name)}” applied and fitted "
             f"in {len(done)} sample{'s' if len(done) != 1 else ''}.</div>"
             + (f"<table style='font-size:12px; border-collapse:collapse;' cellpadding='3'>{head}{lines}</table>" if done else "")
             + ("<div style='font-size:12px; color:#92400e;'>Not fitted: "
                + html.escape("; ".join(f"{r['name']} ({r['reason']})" for r in failed)) + "</div>" if failed else "")
-            + "".join(f"<div style='font-size:12px; color:#5b5e64;'>{html.escape(n)}.</div>" for n in notes)
+            + "".join(f"<div class='kabal-xps-templates-note' style='font-size:12px; color:#92400e;'>{html.escape(n)}.</div>" for n in notes)
         )  # fmt: skip
 
 

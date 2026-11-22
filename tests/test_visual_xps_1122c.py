@@ -196,3 +196,49 @@ def test_visual_chemical_states_lines_and_bars_with_nd(page: Page, nd_server: st
     assert len(labelled) == 1 and info["y"][ps4][labelled[0]] == 0
     page.mouse.move(5, 995)
     page.screenshot(path=str(ARTIFACTS / "xps_1122c_states_bars.png"))
+
+
+# ---------------------------------------------------------------------------------------------------------------- follow-up: links
+
+
+@pytest.fixture()
+def links_server(tmp_path: Path) -> Generator[str, None, None]:
+    from tests.test_xps_template_links import LI3P, LIB_P, P2S7, PS4, _by_state, _p2p
+
+    path = tmp_path / "xps_1122c_links.batdb"
+    db = ProjectDatabase.create_new(path)
+    store = XpsStore(CatalogManager(db))
+    store.save_state_names(LIB_P)
+    aid = _p2p(store, "B22_prist_01", 2.5)
+    key = next(r.key for r in store.sample_regions(aid) if r.line == "P 2p")
+    store.seed_states(aid, key, 0.3)
+    c = _by_state(store, aid)
+    store.set_center_link(aid, key, c[P2S7].cid, c[PS4].cid, 1.30)
+    store.set_fwhm_link(aid, key, c[LI3P].cid, c[PS4].cid)
+    store.set_area_link(aid, key, c[LI3P].cid, c[PS4].cid, 0.25)
+    store.run_fit(aid, key)
+    db.close()
+    srv, url = _serve(path)
+    try:
+        yield url
+    finally:
+        _stop(srv)
+
+
+def test_visual_components_table_shows_links(page: Page, links_server: str) -> None:
+    _to_fit(page, links_server, "B22_prist_01", "P 2p")
+    page.set_viewport_size({"width": 1920, "height": 2300})  # the 18 columns side by side
+    visual_wait.idle(page)
+    _until(page, lambda: "→ PS4 3- +1.30 eV" in _deep_text(page, ".kabal-xps-fit-table"), tries=150)
+    table = _deep_text(page, ".kabal-xps-fit-table")
+    assert all(h in table for h in ("Centre link", "ΔBE (eV)", "Area link", "Area k"))
+    assert "→ PS4 3- ×0.25" in table and "centre linked → PS4 3- +1.30 eV" in table
+    hovers = page.locator(".kabal-xps-card .js-plotly-plot").first.evaluate("gd => gd.data.map(t => t.hovertemplate || '')")
+    assert any("centre → PS4 3- +1.30 eV" in h for h in hovers) and any("area → PS4 3- ×0.25 · FWHM = PS4 3-" in h for h in hovers)
+    page.mouse.move(1915, 2295)
+    page.locator(".kabal-xps-fit-table").first.screenshot(path=str(ARTIFACTS / "xps_1122c_links_table.png"))
+    holder = page.locator(".kabal-xps-fit-table .tabulator-tableholder").first  # the table scrolls sideways in the card
+    holder.evaluate("el => { el.scrollLeft = el.scrollWidth; }")
+    visual_wait.idle(page)
+    assert holder.evaluate("el => el.scrollLeft") > 0
+    page.locator(".kabal-xps-fit-table").first.screenshot(path=str(ARTIFACTS / "xps_1122c_links_table_right.png"))

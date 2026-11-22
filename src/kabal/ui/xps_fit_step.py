@@ -26,6 +26,8 @@ from kabal.core.xps.fit import (
     FitModel,
     close_components,
     component_curve,
+    component_label,
+    describe_links,
     envelope,
     shared_fwhm_anchor,
     suggest_components,
@@ -103,16 +105,21 @@ CONTROL_HELP = {
 #: short headers so the nine columns fit the card at 1280 px; the header tooltips give the full meaning
 #: round 1122c: the per-component constraints are columns of the same table (centre window, FWHM bounds, lock and link); the table
 #: scrolls sideways when the card is narrow
+#: round 1122c follow-up: the centre (free | locked | → another component + ΔBE) and the area (own | → another component × k) links
 TABLE_COLUMNS = [
-    "Name", "State", "Centre (eV)", "± eV", "FWHM (eV)", "FWHM min", "FWHM max", "FWHM lock", "FWHM link", "% Lor.", "Area", "± 1σ",
-    "Doublet", "Status",
+    "Name", "State", "Centre (eV)", "Centre link", "ΔBE (eV)", "± eV", "FWHM (eV)", "FWHM min", "FWHM max", "FWHM lock", "FWHM link",
+    "% Lor.", "Area", "Area link", "Area k", "± 1σ", "Doublet", "Status",
 ]  # fmt: skip
 EDITABLE = {
     "Name": "name", "State": "state", "Centre (eV)": "center", "FWHM (eV)": "fwhm", "% Lor.": "mix", "± eV": "window",
     "FWHM min": "fwhm_min", "FWHM max": "fwhm_max", "FWHM lock": "fix_fwhm", "FWHM link": "fwhm_link",
+    "Centre link": "center_link", "ΔBE (eV)": "center_offset", "Area link": "area_link", "Area k": "area_ratio",
 }  # fmt: skip
 LINK_OWN = "own"
 LINK_SHARED = "shared (region)"
+CENTER_FREE = "free"
+CENTER_LOCKED = "locked"
+LINK_ARROW = "→ "
 STATE_COLUMNS = ["Name", "Line", "BE (eV)", "Source", "Note"]
 DOUBLET_COLUMNS = ["Line", "Splitting", "Min (eV)", "Max (eV)", "Area ratio", "FWHM", "Max ×", "Source"]
 
@@ -224,6 +231,11 @@ class FitStep:
                 "FWHM max": "Largest FWHM this component may take (empty = the project's limit)",
                 "FWHM lock": "Keep this FWHM fixed during the fit",
                 "FWHM link": "own FWHM, the same FWHM as another component, or one FWHM shared by the whole region",
+                "Centre link": "free (within ± eV), locked (fixed value) or → another component: this centre = that centre + ΔBE "
+                "(for a doublet, the main peak; the partner follows through the splitting)",
+                "ΔBE (eV)": "Offset of a linked centre: this centre − the centre it follows",
+                "Area link": "own area, or → another component: this area = k × that area (a doublet's own partner ratio is kept)",
+                "Area k": "Ratio of a linked area: this area ÷ the area it follows",
             }, formatters={"Status": {"type": "html"}},
         )  # fmt: skip
         self.table_help = _help("table")
@@ -707,7 +719,8 @@ class FitStep:
             self.selected = comp.cid
             self.s._draw()
             return
-        if field_name in ("window", "fwhm_min", "fwhm_max", "fix_fwhm", "fwhm_link"):
+        if field_name in ("window", "fwhm_min", "fwhm_max", "fix_fwhm", "fwhm_link", "center_link", "center_offset", "area_link",
+                          "area_ratio"):
             self._edit_constraint(store, aid, key, model, comp, field_name, value)
             self.selected = comp.cid
             self.s._draw()
@@ -744,8 +757,42 @@ class FitStep:
     def _blank(value: Any) -> bool:
         return value is None or str(value).strip().casefold() in ("", "—", "none", "nan")
 
+    @staticmethod
+    def _link_choice(model: FitModel, comp: Any, text: str) -> Any:
+        """The component a "→ name" cell names (the text may carry the offset / ratio after the name)."""
+        body = text[len(LINK_ARROW):].strip() if text.startswith(LINK_ARROW) else text
+        for c in model.components:
+            lab = component_label(c)
+            if c.cid != comp.cid and (body == lab or body.startswith(lab + " ")):
+                return c
+        raise XpsStoreError(f"No other component called '{body}'.")
+
     def _edit_constraint(self, store: Any, aid: str, key: str, model: FitModel, comp: Any, field_name: str, value: Any) -> None:
-        """A constraint cell edited (round 1122c): centre window, FWHM bounds, FWHM lock or FWHM link."""
+        """A constraint cell edited (round 1122c): centre window, FWHM bounds, FWHM lock or FWHM link; centre link and ΔBE, area link
+        and k (follow-up)."""
+        if field_name == "center_link":
+            text = str(value or "").strip()
+            if text in ("", CENTER_FREE, CENTER_LOCKED):
+                store.set_center_link(aid, key, comp.cid, text or CENTER_FREE)
+            else:
+                store.set_center_link(aid, key, comp.cid, self._link_choice(model, comp, text).cid)
+            return
+        if field_name == "area_link":
+            text = str(value or "").strip()
+            if text in ("", LINK_OWN):
+                store.set_area_link(aid, key, comp.cid, None)
+            else:
+                store.set_area_link(aid, key, comp.cid, self._link_choice(model, comp, text).cid)
+            return
+        if field_name in ("center_offset", "area_ratio"):
+            v = _num(value)
+            if v is None:
+                raise XpsStoreError("Type a number.")
+            if field_name == "center_offset":
+                store.set_center_offset(aid, key, comp.cid, v)
+            else:
+                store.set_area_ratio(aid, key, comp.cid, v)
+            return
         if field_name == "fix_fwhm":
             comp.fix_fwhm = value if isinstance(value, bool) else str(value).strip().casefold() in ("true", "1", "yes")
             store.set_fit_model(aid, key, model)
@@ -892,9 +939,11 @@ class FitStep:
         self.s._draw()
 
     @staticmethod
-    def _table_editors(names: list[str], components: list[str] | None = None) -> dict[str, Any]:
+    def _table_editors(names: list[str], components: list[str] | None = None, labels: list[str] | None = None) -> dict[str, Any]:
         eds: dict[str, Any] = {c: None for c in TABLE_COLUMNS if c not in EDITABLE}
         eds["State"] = {"type": "list", "values": ["", *names]}
+        eds["Centre link"] = {"type": "list", "values": [CENTER_FREE, CENTER_LOCKED, *(LINK_ARROW + x for x in labels or [])]}
+        eds["Area link"] = {"type": "list", "values": [LINK_OWN, *(LINK_ARROW + x for x in labels or [])]}
         eds["FWHM lock"] = {"type": "tickCross"}
         eds["FWHM link"] = {"type": "list", "values": [LINK_OWN, LINK_SHARED, *(components or [])]}
         return eds
@@ -1081,16 +1130,26 @@ class FitStep:
         self._state_names = unique_names(self._library)
         self._fill_seed_choice()
         self.templates.refresh()
-        self.table.editors = self._table_editors(self._state_names, [c.name for c in self.model.components])
+        self.table.editors = self._table_editors(self._state_names, [c.name for c in self.model.components],
+                                                 [component_label(c) for c in self.model.components])  # fmt: skip
         self._fill_models(store.fit_candidates(aid, key), store.region_doublet(aid, key) is not None)
         self._fill_table()
         self._fill_details()
         self._fill_metrics(bg.text(self._shift()), store.fit_axis(aid, key)[1])  # the range on the axis shown
         comps = [(c.name + (" (2p3/2 + 2p1/2)" if c.doublet else ""), component_curve(c, e)) for c in self.model.components]
+        links = [self.link_hover(c) for c in self.model.components]
         env = envelope(self.model, e) if self.model.components else None
         stale = self.stale or (self.result is None and bool(self.model.components))
         sigma = store.fit_data(aid, key)[2] if env is not None else None  # the expected noise band of the residual strip
-        return build_fit_figure(e, y, comps, env, label, shift, calibrated, note, stale, store.hover_info(aid, e), sigma)
+        return build_fit_figure(e, y, comps, env, label, shift, calibrated, note, stale, store.hover_info(aid, e), sigma,
+                                component_info=links)  # fmt: skip
+
+    def link_hover(self, c: Any) -> str:
+        """The links of one component for its hover (round 1122c follow-up), e.g. "centre → PS4 3- +1.30 eV · FWHM = PS4 3-"."""
+        d = describe_links(self.model, c)
+        bits = [f"centre {d['centre']}" if "centre" in d else "", f"area {d['area']}" if "area" in d else "",
+                f"FWHM {d['fwhm']}" if "fwhm" in d else ""]  # fmt: skip
+        return " · ".join(b for b in bits if b)
 
     def _fill_table(self) -> None:
         sigma = (self.result or {}).get("sigma") or {} if not self.stale else {}
@@ -1111,18 +1170,19 @@ class FitStep:
             if s_area is not None and c.doublet:
                 s_area *= 1.0 + c.ratio
             status = []
+            links = describe_links(self.model, c)
             if c.center_ref:
-                status.append("centre linked")
+                status.append(f"centre linked {links.get('centre', '')}".strip())
             elif c.fix_center:
                 status.append("centre fixed")
             elif c.center_min is not None and c.center_max is not None:
                 status.append(f"centre ± {(c.center_max - c.center_min) / 2:.2g} eV")
             if c.fwhm_ref:
-                status.append("FWHM linked")
+                status.append(f"FWHM linked {links.get('fwhm', '')}".strip())
             elif c.fix_fwhm:
                 status.append("FWHM fixed")
             if c.area_ref:
-                status.append("area linked")
+                status.append(f"area linked {links.get('area', '')}".strip())
             elif c.fix_area:
                 status.append("area fixed")
             if c.shape == "la":
@@ -1143,9 +1203,11 @@ class FitStep:
                 else "—"
             )
             rows.append([
-                c.name, c.state or "", round(c.center + shift, 3), window, round(c.fwhm, 3),
+                c.name, c.state or "", round(c.center + shift, 3), links.get("centre", CENTER_FREE),
+                round(c.center_offset, 3) if c.center_ref else "", window, round(c.fwhm, 3),
                 "" if c.fwhm_min is None else round(c.fwhm_min, 3), "" if c.fwhm_max is None else round(c.fwhm_max, 3), bool(c.fix_fwhm),
-                link, round(c.mix, 1), f"{c.total_area:.0f}", "—" if s_area is None else f"{s_area:.0f}", dbl, status_html,
+                link, round(c.mix, 1), f"{c.total_area:.0f}", links.get("area", LINK_OWN), round(c.area_ratio, 4) if c.area_ref else "",
+                "—" if s_area is None else f"{s_area:.0f}", dbl, status_html,
             ])  # fmt: skip
         self._loading = True
         try:

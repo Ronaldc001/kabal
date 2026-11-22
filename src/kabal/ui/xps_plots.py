@@ -116,6 +116,7 @@ def build_fit_figure(
     stale: bool = False,
     hover_info: list[str] | None = None,
     sigma: np.ndarray | None = None,
+    component_info: list[str] | None = None,
 ) -> go.Figure:
     """Step ③ Fit: the background-subtracted data (points), each component (filled), the envelope (sum) and, under it, the residuals
     (data − envelope) on the same energy axis. ``e`` = as-measured binding energies of the fit range; ``components`` = ``(name, curve
@@ -123,7 +124,9 @@ def build_fit_figure(
 
     ``sigma`` (one value per point of ``e``): the expected counting noise of each point (``core.xps.fit.poisson_sigma``, the σ of the
     weighted fit). The residual strip then shows ±2σ as a shaded band behind the residual: a residual outside it, or a pattern inside
-    it, is structure the model does not describe."""
+    it, is structure the model does not describe.
+
+    ``component_info`` (one text per component, round 1122c follow-up): its links, added to its hover ("centre → PS4 3- +1.30 eV")."""
     from plotly.subplots import make_subplots
 
     x = np.asarray(e, dtype=float) + (float(shift_eV) if calibrated else 0.0)
@@ -141,10 +144,12 @@ def build_fit_figure(
     )  # fmt: skip
     for i, (name, curve) in enumerate(components):
         color = get_dataset_color(i + 1)
+        info = component_info[i] if component_info is not None and i < len(component_info) else ""
         fig.add_trace(
             go.Scatter(
                 x=x, y=np.asarray(curve, dtype=float), mode="lines", name=name, fill="tozeroy", fillcolor=_rgba(color, FILL_ALPHA),
-                line={"color": color, "width": 1.2}, hovertemplate="%{x:.2f} eV<br>%{y:.0f} c/s<extra>" + name + "</extra>",
+                line={"color": color, "width": 1.2},
+                hovertemplate="%{x:.2f} eV<br>%{y:.0f} c/s" + (f"<br>{info}" if info else "") + "<extra>" + name + "</extra>",
             ),
             **kw,
         )  # fmt: skip

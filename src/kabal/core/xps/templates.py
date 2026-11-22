@@ -12,6 +12,14 @@ peak unless the user typed them, then fitted. With **Remove non-significant comp
 is significant, a component whose removal lowers the BIC is dropped too (ΔBIC < 0, the "Detect peaks" rule). Each dropped state is
 reported as **not detected** with the upper bound of its area from the last constrained fit that held it: area + 2σ (area ≥ 0). The
 last component is never dropped (it stays, flagged if not significant), so a fitted region keeps a model.
+
+**Links** (round 1122c, follow-up): a state's centre may be free within its window, **locked** (the source's calibrated value, the
+same on every sample) or **linked** to another state with a fixed offset ΔBE (``P2S7 4-`` = ``PS4 3-`` + 1.30 eV; for a doublet the
+link is on the main peak, the partner follows through the splitting); its area may be ``k`` × another state's area (a doublet's own
+partner ratio is untouched); its FWHM may equal another state's or be shared by the region. Every link is stored by state NAME.
+When the anchor state is missing from a sample, or is dropped as not significant, the dependent falls back to its library energy ±
+its window (:data:`FALLBACK_WINDOW_EV` when the template has none) and the notes say so. Parsimony never drops an anchor while one of
+its dependents is still not significant: the dependents are judged first; when an anchor goes, its dependents are refitted unlinked.
 """
 
 from __future__ import annotations
@@ -30,9 +38,11 @@ from kabal.core.xps.fit import (
     FitLimits,
     FitModel,
     FitResult,
+    component_label,
     components_at_limit,
     default_fwhm_bounds,
     fit_region,
+    link_dependents,
     measured_peak_fwhm,
     share_fwhm,
     shared_fwhm_anchor,
@@ -47,6 +57,8 @@ SHARED = "__shared__"
 BOUND_SIGMA = 2.0
 #: at most this many components are dropped from one region (a guard; a template has a handful of states)
 MAX_DROPS = 20
+#: the window (± eV) of a linked state that falls back to its library energy when the template stored none (the Seed default)
+FALLBACK_WINDOW_EV = 0.3
 
 
 class TemplateError(ValueError):
@@ -68,7 +80,8 @@ class TemplateState:
     fix_la_alpha: bool = False
     fix_la_beta: bool = False
     fix_la_m: bool = False
-    window_eV: float | None = None  # centre within ± this of its energy (None = anywhere in the fit range)
+    window_eV: float | None = None  # centre within ± this of its energy (None = anywhere); a linked state's fallback window
+    fix_center: bool = False  # locked: the centre is the source's calibrated value (be_eV) on every sample
     fwhm_min: float | None = None
     fwhm_max: float | None = None
     fwhm_typed: bool = False  # False: the bounds are measured on each sample's main peak
@@ -158,14 +171,15 @@ def template_from_model(
     shared = shared_fwhm_anchor(model) is not None
     states = []
     for c in comps:
-        window = None
-        if c.center_ref is None and not c.fix_center and c.center_min is not None and c.center_max is not None:
+        window = None  # kept for a linked / locked centre too: the window it falls back to without its anchor
+        if c.center_min is not None and c.center_max is not None:
             window = round((c.center_max - c.center_min) / 2.0, 6)
         states.append(TemplateState(
             name=c.state or c.name, be_eV=round(c.center + shift_eV, 6), shape=c.shape, mix=c.mix, fix_mix=c.fix_mix,
             la_alpha=c.la_alpha, la_beta=c.la_beta, la_m=c.la_m, fix_la_alpha=c.fix_la_alpha, fix_la_beta=c.fix_la_beta,
             fix_la_m=c.fix_la_m, window_eV=window, fwhm_min=c.fwhm_min if c.fwhm_bounds_typed else None,
             fwhm_max=c.fwhm_max if c.fwhm_bounds_typed else None, fwhm_typed=c.fwhm_bounds_typed, fix_fwhm=c.fix_fwhm,
+            fix_center=bool(c.fix_center and c.center_ref is None),
             fwhm_link=SHARED if shared else state_of.get(c.fwhm_ref or ""), center_link=state_of.get(c.center_ref or ""),
             center_offset=c.center_offset, area_link=state_of.get(c.area_ref or ""), area_ratio=c.area_ratio, doublet=c.doublet,
         ))  # fmt: skip
@@ -209,6 +223,9 @@ def build_model(
                 continue
             be = float(st.be_eV)
             notes.append(f"{st.name}: not in the library for {template.line}; the template's energy {be:g} eV is used")
+        locked = bool(st.fix_center and not st.center_link and st.be_eV is not None)
+        if locked:
+            be = float(st.be_eV)  # type: ignore[arg-type]  # a locked centre keeps the source's calibrated value
         centre = be - shift_eV
         if not lo <= centre <= hi:
             notes.append(f"{st.name} ({be:g} eV) lies outside the fitted range ({lo + shift_eV:.1f}–{hi + shift_eV:.1f} eV); left out")
@@ -220,7 +237,7 @@ def build_model(
         w = st.window_eV
         comp = Component(
             f"c{len(comps) + 1}", st.name, centre, fwhm, st.mix, area, shape=st.shape, fix_mix=st.fix_mix, fix_fwhm=st.fix_fwhm,
-            state=st.name, center_min=None if w is None else centre - w, center_max=None if w is None else centre + w,
+            state=st.name, center_min=None if w is None else centre - w, center_max=None if w is None else centre + w, fix_center=locked,
             la_alpha=st.la_alpha, la_beta=st.la_beta, la_m=st.la_m, fix_la_alpha=st.fix_la_alpha, fix_la_beta=st.fix_la_beta,
             fix_la_m=st.fix_la_m, fwhm_min=f_lo, fwhm_max=f_hi, fwhm_bounds_typed=st.fwhm_typed,
         )  # fmt: skip
@@ -237,16 +254,22 @@ def build_model(
         st = by_state[(c.state or "").casefold()]
         if st.center_link:
             ref = cid_of.get(st.center_link.casefold())
+            w = st.window_eV if st.window_eV is not None else FALLBACK_WINDOW_EV
+            if c.center_min is None or c.center_max is None:  # the fallback window around its library energy
+                c.center_min, c.center_max = c.center - w, c.center + w
             if ref is None:
-                notes.append(f"{st.name}: its centre followed {st.center_link}, which is left out; the centre is free")
+                notes.append(f"{st.name}: its anchor {st.center_link} is not in this fit, so it is placed at its library energy "
+                             f"{c.center + shift_eV:.2f} eV ± {w:g} eV instead of {st.center_link} {st.center_offset:+.2f} eV")  # fmt: skip
             else:
-                c.center_ref, c.center_offset, c.center_min, c.center_max = ref, st.center_offset, None, None
+                c.center_ref, c.center_offset = ref, st.center_offset
+                c.center = next(x for x in comps if x.cid == ref).center + st.center_offset
         if st.area_link:
             ref = cid_of.get(st.area_link.casefold())
             if ref is None:
                 notes.append(f"{st.name}: its area followed {st.area_link}, which is left out; the area is free")
             else:
                 c.area_ref, c.area_ratio = ref, st.area_ratio
+                c.area = next(x for x in comps if x.cid == ref).area * st.area_ratio
         if st.fwhm_link and st.fwhm_link != SHARED:
             ref = cid_of.get(st.fwhm_link.casefold())
             if ref is None:
@@ -284,6 +307,7 @@ class TemplateFit:
     dropped: list[DroppedState] = field(default_factory=list)
     at_limit: dict[str, list[str]] = field(default_factory=dict)
     first: FitResult | None = None
+    notes: list[str] = field(default_factory=list)  # e.g. an anchor dropped: its dependents refitted unlinked
 
 
 def total_area_sigma(res: FitResult, c: Component) -> float | None:
@@ -296,7 +320,8 @@ def total_area_sigma(res: FitResult, c: Component) -> float | None:
 
 def remove_component(model: FitModel, cid: str) -> FitModel:
     """``model`` without component ``cid``; components linked to it take its current value as their own (a FWHM group moves to its
-    next member, which becomes free)."""
+    next member, which becomes free). A centre that followed it goes back to the middle of its own window (its library energy, set
+    by :func:`build_model`), free within it; without a window it keeps its current position, free."""
     gone = model.by_id(cid)
     if gone is None:
         return model
@@ -312,7 +337,10 @@ def remove_component(model: FitModel, cid: str) -> FitModel:
             else:
                 d.fwhm_ref = new_anchor
         if d.center_ref == cid:
-            d.center_ref, d.center = None, gone.center + d.center_offset
+            if d.center_min is not None and d.center_max is not None:
+                d.center_ref, d.center = None, (d.center_min + d.center_max) / 2.0
+            else:
+                d.center_ref, d.center = None, gone.center + d.center_offset
         if d.area_ref == cid:
             d.area_ref, d.area = None, gone.area * d.area_ratio
         out.append(d)
@@ -322,6 +350,25 @@ def remove_component(model: FitModel, cid: str) -> FitModel:
 def _significance(res: FitResult, c: Component) -> float:
     s = total_area_sigma(res, c)
     return c.total_area / s if s and s > 0 else math.inf
+
+
+def _unlink_notes(model: FitModel, gone: Component) -> list[str]:
+    """What happens to the components linked to ``gone`` when it is dropped (for the report)."""
+    out = []
+    for d in link_dependents(model, gone.cid):
+        what = []
+        if d.center_ref == gone.cid:
+            if d.center_min is not None and d.center_max is not None:
+                what.append(f"its centre is refitted at its library energy ± {(d.center_max - d.center_min) / 2:g} eV "
+                            f"instead of {component_label(gone)} {d.center_offset:+.2f} eV")  # fmt: skip
+            else:
+                what.append(f"its centre is refitted free instead of {component_label(gone)} {d.center_offset:+.2f} eV")
+        if d.area_ref == gone.cid:
+            what.append(f"its area is free instead of ×{d.area_ratio:g} {component_label(gone)}")
+        if d.fwhm_ref == gone.cid:
+            what.append("its FWHM is free")
+        out.append(f"{component_label(gone)} was dropped, so {component_label(d)} is unlinked: " + "; ".join(what))
+    return out
 
 
 def fit_parsimonious(
@@ -340,6 +387,9 @@ def fit_parsimonious(
         victim: Component | None = None
         reason = ""
         trial: FitResult | None = None
+        weak_ids = {c.cid for c in weak}
+        # never drop an anchor while one of its dependents is still not significant: the dependents are judged first
+        weak = [c for c in weak if not any(d.cid in weak_ids for d in link_dependents(res.model, c.cid))]
         if weak:
             victim = min(weak, key=lambda c: _significance(res, c))
             s = total_area_sigma(res, victim)
@@ -359,6 +409,7 @@ def fit_parsimonious(
         s = total_area_sigma(res, victim)
         area = max(victim.total_area, 0.0)
         out.dropped.append(DroppedState(victim.state or victim.name, victim.total_area, s, area + BOUND_SIGMA * (s or 0.0), reason))
+        out.notes.extend(_unlink_notes(res.model, victim))
         nxt = trial if trial is not None else fit_region(e, y, remove_component(res.model, victim.cid), limits=limits, sigma=sigma)
         if not nxt.ok:
             out.result = nxt
@@ -373,6 +424,7 @@ def fit_parsimonious(
 
 __all__ = [
     "BOUND_SIGMA",
+    "FALLBACK_WINDOW_EV",
     "SHARED",
     "TEMPLATE_NAME_MAX_LEN",
     "DroppedState",

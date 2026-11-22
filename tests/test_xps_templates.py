@@ -163,10 +163,8 @@ def _s2p_sample(store: XpsStore, name: str, ps4: bool = True, pe: float = 27.0, 
         s = s + gaussian(be_s, 162.8, 0.6, 3000 * s_scale) + gaussian(be_s, 163.98, 0.6, 1500 * s_scale)
     rng = np.random.default_rng(zlib.crc32(name.encode()))
     s = s + rng.normal(0.0, 30.0, s.size)
-    data = build_phi([Region("C1s", 6, 296.0, -0.1, 1000 + gaussian(be_c, 282.3, 1.2, 2e4)), Region("S2p", 16, 175.0, -0.1, 500 + s)],
-                     position_name=name)  # fmt: skip
-    if pe != 27.0:
-        data = data.replace(b"27.0", f"{pe:.1f}".encode())
+    data = build_phi([Region("C1s", 6, 296.0, -0.1, 1000 + gaussian(be_c, 282.3, 1.2, 2e4), pass_energy=pe),
+                      Region("S2p", 16, 175.0, -0.1, 500 + s, pass_energy=pe)], position_name=name)  # fmt: skip
     aid = store.add_acquisition(parse_phi_bytes(data, f"{name}.spe"), data, batch="B21").acq_id
     store.set_calibration(aid, Calibration("c1s", reference_eV=284.8))
     key = next(r.key for r in store.sample_regions(aid) if r.line == "S 2p")
@@ -221,8 +219,8 @@ def test_template_refuses_other_pass_energies_and_constraint_setters(app: KabalA
     store.seed_states(a, _key(store, a), 0.3)
     store.save_fit_template(a, _key(store, a), "S 2p")
     plan = {r["name"]: r for r in store.plan_template("S 2p", [a, b])}
-    if store.sample_regions(b)[0].pass_energy_eV != 27.0:  # the PE field was rewritten in the synthetic file
-        assert not plan["B21_x_01"]["ok"] and "pass energies are not mixed" in plan["B21_x_01"]["reason"]
+    assert {r.pass_energy_eV for r in store.sample_regions(b)} == {55.0}
+    assert not plan["B21_x_01"]["ok"] and "pass energies are not mixed" in plan["B21_x_01"]["reason"]
     key = _key(store, a)
     store.set_fwhm_bounds(a, key, "c1", 0.9, 1.3)
     c = store.fit_model(a, key).by_id("c1")
