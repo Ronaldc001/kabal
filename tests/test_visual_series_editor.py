@@ -79,21 +79,41 @@ def test_visual_series_editor_from_plot_options_and_legend(page: Page, series_se
     visual_wait.idle(page)
     expect(page.locator(".kabal-one-plot svg.main-svg").first).to_be_visible(timeout=15000)
 
-    # a legend click toggles that series (standard Plotly behaviour) and opens nothing; a second click shows it again
-    legend = page.evaluate(_LEGEND_JS)
+    # a legend click toggles that series (standard Plotly behaviour) and opens nothing; a second click shows it again.
+    # 2026-11-22: the second experiment is drawn some seconds after the first plot appears; wait for both entries (bounded)
+    legend = None
+    for _ in range(40):
+        legend = page.evaluate(_LEGEND_JS)
+        if legend and legend["n"] >= 2:
+            break
+        page.wait_for_timeout(500)
     assert legend and legend["n"] >= 2 and legend["hidden"] == 0, legend
+    visual_wait.idle(page)  # the redraw with both experiments has settled before the click
+    page.wait_for_timeout(1500)
+    legend = page.evaluate(_LEGEND_JS)
     page.mouse.click(legend["x"], legend["y"])
-    page.wait_for_timeout(600)
     sheet = page.locator(".kabal-drawer-sheet-series").first
+    for _ in range(20):
+        if page.evaluate(_LEGEND_JS)["hidden"] >= 1:
+            break
+        page.wait_for_timeout(250)
     assert page.evaluate(_LEGEND_JS)["hidden"] >= 1
     assert not sheet.is_visible()
     page.mouse.click(legend["x"], legend["y"])
-    page.wait_for_timeout(600)
+    for _ in range(20):
+        if page.evaluate(_LEGEND_JS)["hidden"] == 0:
+            break
+        page.wait_for_timeout(250)
     assert page.evaluate(_LEGEND_JS)["hidden"] == 0
 
     # 2026-11-21 (second round): no ✎ icon beside the legend (it duplicated "✎ Edit legend"); "Series…" opens the editor
     assert page.locator(".kabal-one-plot .kabal-legend-edit").count() == 0
-    page.locator(".kabal-series-btn .bk-btn").first.click()
+    series_btn = page.locator(".kabal-series-btn button").first
+    if not series_btn.is_visible():  # "Series…" sits in Plot Options: open it when folded
+        page.locator(".kabal-sec-options .kabal-xrd-section-toggle button").first.click()
+        visual_wait.idle(page, start_timeout_ms=300)
+    series_btn.scroll_into_view_if_needed()
+    series_btn.click()
     visual_wait.idle(page, start_timeout_ms=500)
     expect(sheet).to_be_visible(timeout=5000)
     rows = page.locator(".kabal-drawer-sheet-series .kabal-series-row")
