@@ -328,4 +328,54 @@
     });
   })();
 </script>
+<script>
+  // 2026-11-22: a hover tooltip (a widget's description, e.g. a Library row's) closes after a click and as soon as the pointer is no
+  // longer over the element it opened on. Bokeh closes it on mouseleave, but a click that rebuilds the Library replaces that element,
+  // no mouseleave follows, and the tooltip stayed open over the card (it took the clicks meant for the region chips). After a click no
+  // tooltip opens until the pointer moves: the rebuilt row under a pointer that has not moved would open its own again.
+  (function() {
+    var anchor = null;
+    var quiet = null;  // the click position while tooltips stay closed (Bokeh may open one again: the class hides it)
+    var css = document.createElement("style");
+    css.textContent = "html.kabal-tips-quiet .bk-Tooltip { display: none !important; }";
+    document.head.appendChild(css);
+    var setQuiet = function(q) {
+      quiet = q;
+      document.documentElement.classList.toggle("kabal-tips-quiet", q !== null);
+    };
+    var openTips = function() {
+      return Array.prototype.filter.call(document.querySelectorAll(".bk-Tooltip"), function(t) {
+        try { return t.matches(":popover-open"); } catch (e) { return t.style.display !== "none" && t.offsetParent !== null; }
+      });
+    };
+    var closeAll = function() {
+      openTips().forEach(function(t) { try { t.hidePopover(); } catch (e) { t.style.display = "none"; } });
+      anchor = null;
+    };
+    var anchorOf = function(path) {
+      for (var i = 0; i < path.length; i++) {
+        var n = path[i];
+        if (n && n.matches && n.matches("button, select, input, label, .bk-description, .bk-btn")) return n;
+      }
+      return null;
+    };
+    document.addEventListener("pointerdown", function(ev) {
+      setQuiet({x: ev.clientX, y: ev.clientY});
+      if (openTips().length) closeAll();
+    }, true);
+    var pending = false;
+    document.addEventListener("pointermove", function(ev) {
+      if (pending) return;
+      pending = true;
+      var path = ev.composedPath ? ev.composedPath() : [];
+      if (quiet !== null && Math.abs(ev.clientX - quiet.x) + Math.abs(ev.clientY - quiet.y) > 8) { setQuiet(null); closeAll(); }
+      requestAnimationFrame(function() {
+        pending = false;
+        if (!openTips().length) { anchor = null; return; }
+        if (anchor === null) { anchor = anchorOf(path); return; }  // the element the tooltip belongs to: the one under the pointer now
+        if (!anchor.isConnected || path.indexOf(anchor) < 0) closeAll();
+      });
+    }, true);
+  })();
+</script>
 {% endblock %}

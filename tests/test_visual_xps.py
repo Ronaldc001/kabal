@@ -73,7 +73,6 @@ def _open_xps_row(page: Page, url: str, name: str, size: tuple[int, int]) -> Non
     page.wait_for_selector(".kabal-xps-row", timeout=30000)
     visual_wait.idle(page, start_timeout_ms=1000)
     page.locator(".kabal-xps-row").filter(has_text=name).first.locator("button").first.click()
-    page.mouse.move(3, 3)  # the Library row's hover tooltip would stay open over the card's region chips
     visual_wait.idle(page)
     _wait_count(page, ".kabal-xps-card .js-plotly-plot", 1)
     visual_wait.idle(page)
