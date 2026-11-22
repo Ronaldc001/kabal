@@ -207,6 +207,18 @@ def above_data(
     return None
 
 
+def shirley_grid(e: np.ndarray) -> np.ndarray:
+    """The values of c scanned for the Shirley step: :data:`SHIRLEY_C_GRID` below 1 / h (h = the largest step of ``e``).
+
+    Round 1122g (part C): the trapezoid recurrence of :func:`_shirley_curve` multiplies by (1 ∓ c·h/2) / (1 ± c·h/2) at every point. For a
+    falling step (c < 0) that factor exceeds 1 and, at c·h/2 = 1, divides by zero: scanning c up to 10^2.5 eV⁻¹ overflowed to ±inf
+    ("RuntimeWarning: overflow encountered in scalar divide") and an infinite miss could pass for a sign change. A Shirley step that
+    relaxes within one point (c·h ≥ 1) follows the data and leaves no peak area, so it is never the answer; every root found on the test
+    data lies below c·h/2 = 0.007."""
+    h = float(np.max(np.abs(np.diff(e)))) if e.size > 1 else 0.0
+    return SHIRLEY_C_GRID if h <= 0 else SHIRLEY_C_GRID[SHIRLEY_C_GRID * h < 1.0]
+
+
 def _shirley_curve(e: np.ndarray, y: np.ndarray, i_lo: float, c: float) -> np.ndarray:
     """B′ = c·(y − B), B(e[0]) = i_lo, by trapezoids (exact for a straight line between points)."""
     b = np.empty_like(y, dtype=float)
@@ -243,9 +255,10 @@ def shirley(
         def miss(c: float) -> float:
             return float(_shirley_curve(e, y, i_lo, sign * c)[-1] - i_hi)
 
-        values = [miss(c) for c in SHIRLEY_C_GRID]
+        grid = shirley_grid(e)
+        values = [miss(c) for c in grid]
         found = None
-        for a, b, fa, fb in zip(SHIRLEY_C_GRID[:-1], SHIRLEY_C_GRID[1:], values[:-1], values[1:], strict=True):
+        for a, b, fa, fb in zip(grid[:-1], grid[1:], values[:-1], values[1:], strict=True):
             if fa == 0.0:
                 found = float(a)
                 break
