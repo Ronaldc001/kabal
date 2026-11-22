@@ -952,8 +952,8 @@ class XpsSection:
             if store is None or acq is None or region is None:
                 return
             store.set_region_choice(acq.acq_id, region.line, region.key)
+            self.current_region = region.key  # before the refresh: it rewrites the copy selector from the region shown
             self._refresh_record()
-            self.current_region = region.key
             self._draw()
 
         self._safe(_do)

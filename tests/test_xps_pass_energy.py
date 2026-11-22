@@ -171,3 +171,18 @@ def test_compare_pass_energy_selector(app: KabalApp, group) -> None:  # noqa: F8
     assert xc.pe.value is None
     xc.figure()
     assert xc.pe_banner.visible and "Mixed pass energies in this plot: 27, 55 eV" in xc.pe_banner.object
+
+
+def test_choosing_a_copy_back_and_forth_in_this_region(app: KabalApp, group) -> None:  # noqa: F811
+    """The copy selector follows each choice (a refresh used to set it back to the copy shown before, so choosing that copy again did
+    nothing)."""
+    store, ids = group
+    copies = _s2p(store, ids["both"])
+    app._open_xps(ids["both"])
+    sec = app.experiment_view._xps
+    sec.select_region_label("S 2p")
+    assert sec.current_region == copies[1].key  # the lowest PE by default
+    for target in (copies[0], copies[1], copies[0]):
+        sec.source_select.value = target.key
+        assert sec.current_region == target.key and sec.source_select.value == target.key
+        assert store.require(ids["both"]).region_choice["S 2p"] == target.key
