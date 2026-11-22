@@ -31,6 +31,7 @@ from kabal.core.xps.doublets import FACTORY_DEFAULTS, DoubletDefault, doublet_fo
 from kabal.core.xps.doublets import validate as validate_doublet
 from kabal.core.xps.filename import CHECK_SIGN_BELOW_V, CHECK_SIGN_MAX_V, check_sign_hint
 from kabal.core.xps.fit import (
+    FWHM_LIMIT_CEILING_EV,
     NORMAL,
     WEAK,
     WEIGHTING,
@@ -38,10 +39,13 @@ from kabal.core.xps.fit import (
     FitLimits,
     FitModel,
     FitResult,
+    components_at_limit,
     detect_and_fit,
     fit_region,
     place_component,
     poisson_sigma,
+    share_fwhm,
+    shared_fwhm_anchor,
     transfer_names,
 )
 from kabal.core.xps.identify import (
@@ -91,8 +95,24 @@ from kabal.core.xps.samples import (
     same_pe,
     split_region_key,
 )
-from kabal.core.xps.state_seed import SEED_WINDOW_EV, centre_warnings, library_match, seed_model, transfer_model
+from kabal.core.xps.state_seed import (
+    SEED_WINDOW_EV,
+    SEED_WINDOW_MAX_EV,
+    centre_warnings,
+    library_match,
+    seed_model,
+    transfer_model,
+)
 from kabal.core.xps.states import StateName, StateSuggestion, clean_state_name, suggest_states, validate_state_names
+from kabal.core.xps.templates import (
+    FitTemplate,
+    TemplateError,
+    build_model,
+    clean_template_name,
+    fit_parsimonious,
+    template_from_model,
+    validate_template_name,
+)
 from kabal.storage.catalog import CatalogManager
 
 logger = logging.getLogger(__name__)
@@ -1104,7 +1124,10 @@ class XpsStore:
         sig = np.interp(e, np.asarray(be, dtype=float)[order], sig_all)
         return e, sub, sig
 
-    def _store_result(self, entry_id: str, key: str, res: FitResult, detected: bool = False) -> FitResult:
+    def _store_result(
+        self, entry_id: str, key: str, res: FitResult, detected: bool = False, not_detected: list[dict] | None = None,
+        template: str | None = None,
+    ) -> FitResult:  # fmt: skip
         """Store a fit; "Detect peaks" (``detected``) also stores the models it tried, a plain fit keeps the earlier ones."""
         ctx = self._fit_context(entry_id, key)
         rec = {
@@ -1116,6 +1139,17 @@ class XpsStore:
             rec["candidates_context"] = ctx
         elif "candidates" in old:
             rec["candidates"], rec["candidates_context"] = old["candidates"], old.get("candidates_context")
+        # round 1122c: states a fit template dropped ("not detected", with the upper bound of their area) stay while they are not in
+        # the model; a new model from Detect peaks / Seed (``detected`` / ``not_detected=[]``) starts without them
+        nd = not_detected if not_detected is not None else ([] if detected else old.get("not_detected") or [])
+        present = {(c.state or "").casefold() for c in res.model.components}
+        nd = [d for d in nd if isinstance(d, dict) and str(d.get("state", "")).casefold() not in present]
+        if nd:
+            rec["not_detected"] = nd
+        if old.get("template") and not detected and not_detected is None:
+            rec["template"] = old["template"]
+        if template is not None:
+            rec["template"] = template
         if res.ok:
             self._write_fit(entry_id, key, rec)
         return res
@@ -1232,7 +1266,7 @@ class XpsStore:
         self.set_fit_model(entry_id, key, seeded.model)
         res = fit_region(e, y, seeded.model, limits=self.fit_limits(), sigma=sig)
         if res.ok:
-            self._store_result(entry_id, key, res)
+            self._store_result(entry_id, key, res, not_detected=[])
         logger.info("XPS: %s %s seeded with %d chemical states", entry_id, key, len(seeded.model.components))
         return SeedOutcome(res, seeded.skipped, seeded.notes, seeded.warnings)
 
@@ -1321,6 +1355,235 @@ class XpsStore:
                 row["reason"] = f"the fit failed: {res.message} (the components are stored, unfitted)"
         logger.info("XPS: the %s model of %s applied to %d samples", key, source_id, sum(1 for r in rows if r["fitted"]))
         return rows
+
+    # ---- per-component constraints and fit templates (round 1122c, part 3)
+
+    def components_at_limit(self, entry_id: str, key: str) -> dict[str, list[str]]:
+        """``{cid: ["FWHM max", ...]}`` of the stored model: free values that ended on a bound (``core.xps.fit.components_at_limit``,
+        the fit range = the background range)."""
+        model = self.fit_model(entry_id, key)
+        if not model.components:
+            return {}
+        try:
+            e = self.subtracted(entry_id, key)[0]
+        except XpsStoreError:
+            return {}
+        if not e.size:
+            return {}
+        return components_at_limit(model, float(e.min()), float(e.max()), self.fit_limits())
+
+    def set_center_window(self, entry_id: str, key: str, cid: str, window_eV: float | None) -> XpsAcquisition:
+        """A component's centre kept within ± ``window_eV`` of its library energy (its state's main peak, calibrated) or, without
+        one, of the middle of its current window / its centre; ``None`` = anywhere in the fit range."""
+        model = self.fit_model(entry_id, key)
+        comp = model.by_id(cid)
+        if comp is None:
+            raise XpsStoreError("That component no longer exists.")
+        if window_eV is None:
+            comp.center_min = comp.center_max = None
+        else:
+            w = abs(float(window_eV))
+            if not (0 < w <= SEED_WINDOW_MAX_EV):
+                raise XpsStoreError(f"The centre window must be more than 0 and at most {SEED_WINDOW_MAX_EV:g} eV.")
+            shift = self.fit_axis(entry_id, key)[0]
+            lib = {s.name.casefold(): s.be_eV for s in library_match(self.region_line(entry_id, key), self.list_state_names(),
+                                                                     self.region_doublet(entry_id, key)).states}  # fmt: skip
+            be = lib.get((comp.state or "").casefold())
+            if be is not None:
+                anchor = be - shift
+            elif comp.center_min is not None and comp.center_max is not None:
+                anchor = (comp.center_min + comp.center_max) / 2.0
+            else:
+                anchor = comp.center
+            comp.center_min, comp.center_max = anchor - w, anchor + w
+            comp.center = min(max(comp.center, comp.center_min), comp.center_max)
+        return self.set_fit_model(entry_id, key, model)
+
+    def set_fwhm_bounds(self, entry_id: str, key: str, cid: str, fwhm_min: float | None, fwhm_max: float | None) -> XpsAcquisition:
+        """A component's FWHM bounds typed by the user (``None`` = the project's limit on that side); a template keeps typed bounds."""
+        model = self.fit_model(entry_id, key)
+        comp = model.by_id(cid)
+        if comp is None:
+            raise XpsStoreError("That component no longer exists.")
+        for v in (fwhm_min, fwhm_max):
+            if v is not None and not (math.isfinite(v) and 0 < v <= FWHM_LIMIT_CEILING_EV):
+                raise XpsStoreError(f"An FWHM bound must be a positive number of eV, at most {FWHM_LIMIT_CEILING_EV:g}.")
+        lim = self.fit_limits()
+        lo = fwhm_min if fwhm_min is not None else lim.fwhm_min
+        hi = fwhm_max if fwhm_max is not None else lim.fwhm_max
+        if hi <= lo:
+            raise XpsStoreError(f"The largest FWHM ({hi:g} eV) must be above the smallest ({lo:g} eV).")
+        comp.fwhm_min, comp.fwhm_max, comp.fwhm_bounds_typed = fwhm_min, fwhm_max, True
+        comp.fwhm = min(max(comp.fwhm, lo), hi)
+        return self.set_fit_model(entry_id, key, model)
+
+    def set_fwhm_link(self, entry_id: str, key: str, cid: str, target: str | None) -> XpsAcquisition:
+        """FWHM link of a component: ``None`` = its own; ``"shared"`` = one FWHM for every component of the region (they all follow
+        the first); else the cid of another component (the same FWHM as it)."""
+        model = self.fit_model(entry_id, key)
+        comp = model.by_id(cid)
+        if comp is None:
+            raise XpsStoreError("That component no longer exists.")
+        anchor = shared_fwhm_anchor(model)
+        if target == "shared":
+            return self.set_fit_model(entry_id, key, share_fwhm(model))
+        if anchor is not None and target is None and comp.cid == anchor:  # leaving the shared group from its anchor: next one leads
+            followers = [c for c in model.components if c.fwhm_ref == comp.cid]
+            followers[0].fwhm_ref = None
+            for c in followers[1:]:
+                c.fwhm_ref = followers[0].cid
+            return self.set_fit_model(entry_id, key, model)
+        if target is not None:
+            other = model.by_id(target)
+            if other is None or other.cid == comp.cid:
+                raise XpsStoreError("Choose another component to follow.")
+            if other.fwhm_ref is not None:
+                raise XpsStoreError(f"{other.name} follows another component's FWHM: link to a component with its own FWHM.")
+            if any(c.fwhm_ref == comp.cid for c in model.components):
+                raise XpsStoreError(f"Other components follow {comp.name}'s FWHM: unlink them first.")
+            comp.fwhm_ref, comp.fwhm = other.cid, other.fwhm
+        else:
+            comp.fwhm_ref = None
+        return self.set_fit_model(entry_id, key, model)
+
+    def list_fit_templates(self) -> list[FitTemplate]:
+        with self.catalog.lock:
+            row = self._con.execute("SELECT value FROM app_meta WHERE key = 'xps_fit_templates'").fetchone()
+        if not row or not row[0]:
+            return []
+        try:
+            raw = json.loads(row[0])
+        except ValueError:
+            logger.warning("Unreadable XPS fit templates in the project; the list is shown empty.")
+            return []
+        return [t for t in (FitTemplate.from_dict(d) for d in raw if isinstance(raw, list)) if t is not None]
+
+    def _write_templates(self, rows: list[FitTemplate]) -> None:
+        with self.catalog.lock:
+            self._con.execute(
+                "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('xps_fit_templates', ?)", [json.dumps([t.to_dict() for t in rows])]
+            )
+
+    def fit_template(self, name: str) -> FitTemplate:
+        t = next((t for t in self.list_fit_templates() if t.name.casefold() == clean_template_name(name).casefold()), None)
+        if t is None:
+            raise XpsStoreError(f"No fit template called '{name}'.")
+        return t
+
+    def save_fit_template(self, entry_id: str, key: str, name: str) -> FitTemplate:
+        """"Save as template": the region's model (states by name, doublet settings, line shape, constraints and links) under
+        ``name`` (``core.xps.templates``), with the region's pass energy and its source."""
+        rows = self.list_fit_templates()
+        why = validate_template_name(name, [t.name for t in rows])
+        if why:
+            raise XpsStoreError(why)
+        reg = next((r for r in self.sample_regions(entry_id) if r.key == key), None)
+        try:
+            t = template_from_model(
+                name, self.region_line(entry_id, key), self.fit_model(entry_id, key), self.fit_axis(entry_id, key)[0],
+                reg.pass_energy_eV if reg is not None else None, f"{self.require_entry(entry_id).name} ({key})", _now(),
+            )  # fmt: skip
+        except TemplateError as exc:
+            raise XpsStoreError(str(exc)) from exc
+        self._write_templates([*rows, t])
+        logger.info("XPS: fit template '%s' saved from %s %s", t.name, entry_id, key)
+        return t
+
+    def delete_fit_template(self, name: str) -> None:
+        rows = self.list_fit_templates()
+        keep = [t for t in rows if t.name.casefold() != clean_template_name(name).casefold()]
+        if len(keep) == len(rows):
+            raise XpsStoreError(f"No fit template called '{name}'.")
+        self._write_templates(keep)
+
+    def plan_template(self, name: str, target_ids: list[str]) -> list[dict[str, Any]]:
+        """What "Apply template to ticked samples" would do: per sample ``{"entry_id", "name", "key", "ok", "reason", "replaces",
+        "pe"}``. Each sample gets the copy of the template's line at the template's pass energy (the copy in use when it has it);
+        pass energies are never mixed: a sample without the line at that PE is skipped and says so. A template saved without a pass
+        energy uses the copies in use, and refuses when they differ."""
+        t = self.fit_template(name)
+        out = []
+        for tid in target_ids:
+            row: dict[str, Any] = {"entry_id": tid, "name": tid, "key": None, "ok": False, "reason": "", "replaces": False, "pe": None}
+            try:
+                row["name"] = self.require_entry(tid).name
+                region = self._same_region(tid, t.line)
+                if region is None:
+                    row["reason"] = f"no {t.line} region"
+                    out.append(row)
+                    continue
+                if t.pass_energy_eV is not None and not same_pe(region.pass_energy_eV, t.pass_energy_eV):
+                    copies = [r for r in self.sample_regions(tid, self.main_scope(tid)) if same_line(r.line, t.line)]
+                    at_pe = copy_at_pe(copies, t.pass_energy_eV)
+                    if at_pe is None:
+                        pes = " / ".join(sorted({f"{r.pass_energy_eV:g}" for r in copies if r.pass_energy_eV is not None}))
+                        row["reason"] = (f"no {t.line} at PE {t.pass_energy_eV:g} eV (only {pes} eV; the template comes from PE "
+                                         f"{t.pass_energy_eV:g} eV and pass energies are not mixed)")  # fmt: skip
+                        out.append(row)
+                        continue
+                    region = at_pe
+                row["pe"], row["key"] = region.pass_energy_eV, region.key
+                bg = self.background_result(tid, region.key)
+                if not bg.ok:
+                    row["reason"] = f"no background ({bg.message})"
+                else:
+                    row["ok"] = True
+                    row["replaces"] = bool(self.fit_model(tid, region.key).components)
+            except XpsStoreError as exc:
+                row["reason"] = str(exc)
+            out.append(row)
+        pes = {round(float(r["pe"]), 3) for r in out if r["ok"] and r["pe"] is not None}
+        if len(pes) > 1:
+            raise XpsStoreError("The ticked samples' " + t.line + " copies were measured at different pass energies ("
+                                + " / ".join(f"{p:g}" for p in sorted(pes)) + " eV): pass energies are not mixed. Tick samples of "
+                                "one pass energy, or save the template from a region so it carries its pass energy.")  # fmt: skip
+        return out
+
+    def apply_template(self, name: str, target_ids: list[str], prune: bool = True) -> list[dict[str, Any]]:
+        """"Apply template to ticked samples": in each sample every state of the template is seeded at its library energy + the
+        sample's calibration, with the template's constraints, and fitted; with ``prune`` the non-significant components are removed
+        and the rest refitted until all are significant (``core.xps.templates.fit_parsimonious``). Dropped states are stored as "not
+        detected" with the upper bound of their area. Writes into each sample's active analysis only. Returns the plan rows with
+        ``fitted``, ``r2``, ``kept``, ``dropped`` (``DroppedState`` dicts), ``at_limit`` (``{state: [...]}``), ``notes``."""
+        t = self.fit_template(name)
+        rows = self.plan_template(name, target_ids)
+        lib_rows = self.list_state_names()
+        for row in rows:
+            row.update(fitted=False, r2=None, kept=[], dropped=[], at_limit={}, notes=[])
+            if not row["ok"]:
+                continue
+            tid, tkey = row["entry_id"], row["key"]
+            try:
+                e, y, sig = self.fit_data(tid, tkey)
+                shift = self.fit_axis(tid, tkey)[0]
+                match = library_match(self.region_line(tid, tkey), lib_rows, self.region_doublet(tid, tkey))
+                model, notes = build_model(t, e, y, shift, {s.name.casefold(): s.be_eV for s in match.states}, self.fit_limits())
+                row["notes"] = notes
+                if not model.components:
+                    row["reason"] = "no state of the template could be placed: " + "; ".join(notes)
+                    continue
+                self.set_fit_model(tid, tkey, model)
+                tf = fit_parsimonious(e, y, model, self.fit_limits(), sig, prune=prune)
+            except (XpsStoreError, TemplateError, ValueError) as exc:
+                row["reason"] = str(exc)
+                continue
+            if not tf.result.ok:
+                row["reason"] = f"the fit failed: {tf.result.message} (the components are stored, unfitted)"
+                continue
+            nd = [{**d.to_dict(), "state": d.name, "template": t.name} for d in tf.dropped]
+            self.set_fit_model(tid, tkey, tf.result.model)
+            self._store_result(tid, tkey, tf.result, not_detected=nd, template=t.name)
+            row.update(fitted=True, r2=tf.result.metrics.get("r2"), kept=[c.state or c.name for c in tf.result.model.components],
+                       dropped=[d.to_dict() for d in tf.dropped], at_limit=tf.at_limit,
+                       not_significant=[c.state or c.name for c in tf.result.model.components
+                                        if c.cid in tf.result.not_significant])  # fmt: skip
+        logger.info("XPS: template '%s' applied to %d samples", t.name, sum(1 for r in rows if r["fitted"]))
+        return rows
+
+    def not_detected(self, entry_id: str, key: str) -> dict[str, dict[str, Any]]:
+        """``{state name: {"bound", "area", "sigma", "reason", "template"}}``: the states a fit template dropped from this region."""
+        rec = self._fit_record(entry_id, key)
+        return {str(d["state"]): d for d in rec.get("not_detected") or [] if isinstance(d, dict) and d.get("state")}
 
     def centre_warnings(self, entry_id: str, key: str, window_eV: float = SEED_WINDOW_EV) -> list[str]:
         """The named components of a region centred more than ``window_eV`` from their library energy (``core.xps.state_seed``)."""

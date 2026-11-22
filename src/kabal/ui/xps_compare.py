@@ -33,6 +33,7 @@ from kabal.storage.xps import XpsStore, XpsStoreError
 from kabal.ui import xps_compare_render as xr
 from kabal.ui.style import SEGMENTED_CSS
 from kabal.ui.xps_calibration_check import CalibrationCheck
+from kabal.ui.xps_fit_templates import FitTemplateBox
 from kabal.ui.xps_fit_transfer import FitTransferBox
 
 logger = logging.getLogger(__name__)
@@ -163,6 +164,9 @@ class XpsCompare:
         self.fit_src.param.watch(lambda _e: self.transfer.clear(), "value")
         self.line.param.watch(lambda _e: self.transfer.clear(), "value")
         self.pe.param.watch(lambda _e: self.transfer.clear(), "value")
+        # ---- round 1122c: fit templates of the region chosen above, applied to the ticked samples
+        self.templates = FitTemplateBox(self._template_ctx, after=lambda: self.host.refresh(), can_save=False, css="kabal-xps-cmp-templates")
+        self.line.param.watch(lambda _e: self.templates.refresh(), "value")
         # ---- "Chemical states" (2026-11-21): the x order of the samples, the y quantity, the sample labels
         self.x_order = pn.widgets.Select(name="X order", options=list(X_ORDERS), value="Reaction path", css_classes=["kabal-xps-cmp-x-order"], **w)
         self.reverse = pn.widgets.Checkbox(name="Reverse axis", value=False, margin=(4, 0, 0, 0), css_classes=["kabal-xps-cmp-reverse"])
@@ -198,7 +202,7 @@ class XpsCompare:
                                      "Dashed curves are sputtered depth profiles."), margin=(2, 0, 0, 0)),
             self.samples_note, self.samples, pn.Row(self.line, self.pe, margin=0, sizing_mode="stretch_width"), self.pe_banner,
             self.analysis_sel, self._spectra_part, self.shares_part, self.cal_box, self.cal_check.panel,
-            self.transfer.panel, self.grid, self.notes,
+            self.templates.panel, self.transfer.panel, self.grid, self.notes,
             margin=(8, 0, 0, 0), sizing_mode="stretch_width", visible=False, css_classes=["kabal-xps-compare-box"],
         )  # fmt: skip
         for wd in (self.samples, self.line, self.pe, self.analysis_sel, self.show, self.norm, self.offset, self.align_on, self.align_lo, self.align_hi,
@@ -361,6 +365,7 @@ class XpsCompare:
         self._fill_pes(store)
         self._fill_references(store)
         self._fill_transfer_sources()
+        self.templates.refresh()
 
     def _fill_transfer_sources(self) -> None:
         """"Model from": the samples shown (the first one by default)."""
@@ -369,6 +374,12 @@ class XpsCompare:
         cur = self.fit_src.value
         self.fit_src.options = opts
         self.fit_src.value = cur if cur in opts.values() else (next(iter(opts.values())) if opts else None)
+
+    def _template_ctx(self) -> tuple[XpsStore, None, None, str, list[str]]:
+        store = self.store
+        if store is None:
+            raise XpsStoreError("No project open.")
+        return store, None, None, self.line.value or "", list(self.samples.value)
 
     def _transfer_ctx(self) -> tuple[XpsStore, str, str, list[str]]:
         store = self.store

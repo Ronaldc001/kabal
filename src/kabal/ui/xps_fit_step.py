@@ -27,6 +27,7 @@ from kabal.core.xps.fit import (
     close_components,
     component_curve,
     envelope,
+    shared_fwhm_anchor,
     suggest_components,
     validate_model,
 )
@@ -36,6 +37,7 @@ from kabal.core.xps.state_seed import SEED_WINDOW_EV, SEED_WINDOW_MAX_EV
 from kabal.core.xps.states import StateName, unique_names
 from kabal.storage.xps import XpsStoreError
 from kabal.ui.style import SEGMENTED_CSS
+from kabal.ui.xps_fit_templates import FitTemplateBox
 from kabal.ui.xps_fit_transfer import FitTransferBox
 from kabal.ui.xps_plots import build_fit_figure
 from kabal.ui.xrd_plots import message_figure
@@ -99,8 +101,18 @@ CONTROL_HELP = {
 }
 
 #: short headers so the nine columns fit the card at 1280 px; the header tooltips give the full meaning
-TABLE_COLUMNS = ["Name", "State", "Centre (eV)", "FWHM (eV)", "% Lor.", "Area", "± 1σ", "Doublet", "Status"]
-EDITABLE = {"Name": "name", "State": "state", "Centre (eV)": "center", "FWHM (eV)": "fwhm", "% Lor.": "mix"}
+#: round 1122c: the per-component constraints are columns of the same table (centre window, FWHM bounds, lock and link); the table
+#: scrolls sideways when the card is narrow
+TABLE_COLUMNS = [
+    "Name", "State", "Centre (eV)", "± eV", "FWHM (eV)", "FWHM min", "FWHM max", "FWHM lock", "FWHM link", "% Lor.", "Area", "± 1σ",
+    "Doublet", "Status",
+]  # fmt: skip
+EDITABLE = {
+    "Name": "name", "State": "state", "Centre (eV)": "center", "FWHM (eV)": "fwhm", "% Lor.": "mix", "± eV": "window",
+    "FWHM min": "fwhm_min", "FWHM max": "fwhm_max", "FWHM lock": "fix_fwhm", "FWHM link": "fwhm_link",
+}  # fmt: skip
+LINK_OWN = "own"
+LINK_SHARED = "shared (region)"
 STATE_COLUMNS = ["Name", "Line", "BE (eV)", "Source", "Note"]
 DOUBLET_COLUMNS = ["Line", "Splitting", "Min (eV)", "Max (eV)", "Area ratio", "FWHM", "Max ×", "Source"]
 
@@ -207,7 +219,12 @@ class FitStep:
                 "Centre (eV)": "Binding energy of the peak (the 2p3/2 of a doublet)", "FWHM (eV)": "Full width at half maximum",
                 "% Lor.": "% Lorentzian: 0 = Gaussian, 100 = Lorentzian; 30 = GL(30)", "Area": "Fitted area (both partners of a doublet)",
                 "± 1σ": "Standard uncertainty of the area from the fit", "Status": "Fixed or linked values, and significance",
-            },
+                "± eV": "Centre window: the centre stays within ± this of its library energy (empty = anywhere in the fit range)",
+                "FWHM min": "Smallest FWHM this component may take (empty = the project's limit)",
+                "FWHM max": "Largest FWHM this component may take (empty = the project's limit)",
+                "FWHM lock": "Keep this FWHM fixed during the fit",
+                "FWHM link": "own FWHM, the same FWHM as another component, or one FWHM shared by the whole region",
+            }, formatters={"Status": {"type": "html"}},
         )  # fmt: skip
         self.table_help = _help("table")
 
@@ -374,6 +391,8 @@ class FitStep:
 
         # 2026-11-21 (third round): the region's model to the same region of the other samples ticked in the Library
         self.transfer = FitTransferBox(self._transfer_ctx, after=lambda: self.s._library_changed(), window=lambda: self.window)
+        # round 1122c: fit templates (save this region's model by state name; apply it to the ticked samples, parsimonious)
+        self.templates = FitTemplateBox(self._template_ctx, after=lambda: self.s._library_changed(), can_save=True)
         self.panel = pn.Column(
             pn.Row(self.detect_btn, self.weak, self.next_btn, margin=0, styles={"flex-wrap": "wrap", "align-items": "center"}),
             pn.Row(self.seed_btn, self.seed_window, margin=(8, 0, 0, 0), styles={"flex-wrap": "wrap", "align-items": "flex-end"}),
@@ -382,7 +401,7 @@ class FitStep:
                    styles={"flex-wrap": "wrap"}),
             self.detect_ask,
             self.buttons_help, self.doublet_popover, self.state_popover, self.table, self.table_help, self.details, self.metrics, self.models_box, self.limits_row,
-            self.transfer.panel,
+            self.templates.panel, self.transfer.panel,
             margin=(8, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-step-fit"],
         )  # fmt: skip
 
@@ -434,6 +453,10 @@ class FitStep:
         if store is None or acq is None or key is None:
             raise XpsStoreError("No XPS region shown.")
         return store, acq.acq_id, key
+
+    def _template_ctx(self) -> tuple[Any, str, str, str, list[str]]:
+        store, aid, key = self._ctx
+        return store, aid, key, store.region_line(aid, key), list(self.s.ticked())
 
     def _transfer_ctx(self) -> tuple[Any, str, str, list[str]]:
         store, aid, key = self._ctx
@@ -684,6 +707,11 @@ class FitStep:
             self.selected = comp.cid
             self.s._draw()
             return
+        if field_name in ("window", "fwhm_min", "fwhm_max", "fix_fwhm", "fwhm_link"):
+            self._edit_constraint(store, aid, key, model, comp, field_name, value)
+            self.selected = comp.cid
+            self.s._draw()
+            return
         if field_name == "name":
             text = str(value or "").strip()
             if not text:
@@ -711,6 +739,38 @@ class FitStep:
         store.set_fit_model(aid, key, model)
         self.selected = comp.cid
         self.s._draw()
+
+    @staticmethod
+    def _blank(value: Any) -> bool:
+        return value is None or str(value).strip().casefold() in ("", "—", "none", "nan")
+
+    def _edit_constraint(self, store: Any, aid: str, key: str, model: FitModel, comp: Any, field_name: str, value: Any) -> None:
+        """A constraint cell edited (round 1122c): centre window, FWHM bounds, FWHM lock or FWHM link."""
+        if field_name == "fix_fwhm":
+            comp.fix_fwhm = value if isinstance(value, bool) else str(value).strip().casefold() in ("true", "1", "yes")
+            store.set_fit_model(aid, key, model)
+            return
+        if field_name == "fwhm_link":
+            text = str(value or "").strip()
+            if text in ("", LINK_OWN):
+                store.set_fwhm_link(aid, key, comp.cid, None)
+            elif text == LINK_SHARED:
+                store.set_fwhm_link(aid, key, comp.cid, "shared")
+            else:
+                other = next((c for c in model.components if c.name == text), None)
+                if other is None:
+                    raise XpsStoreError(f"No component called '{text}'.")
+                store.set_fwhm_link(aid, key, comp.cid, other.cid)
+            return
+        v = None if self._blank(value) else _num(value)
+        if v is None and not self._blank(value):
+            raise XpsStoreError("Type a number of eV, or leave the cell empty.")
+        if field_name == "window":
+            store.set_center_window(aid, key, comp.cid, v)
+        elif field_name == "fwhm_min":
+            store.set_fwhm_bounds(aid, key, comp.cid, v, comp.fwhm_max)
+        else:
+            store.set_fwhm_bounds(aid, key, comp.cid, comp.fwhm_min, v)
 
     def _on_selection(self, event: Any) -> None:
         if self._loading:
@@ -832,9 +892,11 @@ class FitStep:
         self.s._draw()
 
     @staticmethod
-    def _table_editors(names: list[str]) -> dict[str, Any]:
+    def _table_editors(names: list[str], components: list[str] | None = None) -> dict[str, Any]:
         eds: dict[str, Any] = {c: None for c in TABLE_COLUMNS if c not in EDITABLE}
         eds["State"] = {"type": "list", "values": ["", *names]}
+        eds["FWHM lock"] = {"type": "tickCross"}
+        eds["FWHM link"] = {"type": "list", "values": [LINK_OWN, LINK_SHARED, *(components or [])]}
         return eds
 
     # ------------------------------------------------------------------------------------------------------------ state names
@@ -1018,7 +1080,8 @@ class FitStep:
         self._library = store.list_state_names()
         self._state_names = unique_names(self._library)
         self._fill_seed_choice()
-        self.table.editors = self._table_editors(self._state_names)
+        self.templates.refresh()
+        self.table.editors = self._table_editors(self._state_names, [c.name for c in self.model.components])
         self._fill_models(store.fit_candidates(aid, key), store.region_doublet(aid, key) is not None)
         self._fill_table()
         self._fill_details()
@@ -1033,6 +1096,15 @@ class FitStep:
         sigma = (self.result or {}).get("sigma") or {} if not self.stale else {}
         not_sig = set((self.result or {}).get("not_significant") or []) if not self.stale else set()
         shift = self._shift()
+        at_limit: dict[str, list[str]] = {}
+        if self.result is not None and not self.stale and self.model.components:
+            try:
+                store, aid, key = self._ctx
+                at_limit = store.components_at_limit(aid, key)
+            except XpsStoreError:
+                at_limit = {}
+        anchor = shared_fwhm_anchor(self.model)
+        name_of = {c.cid: c.name for c in self.model.components}
         rows = []
         for c in self.model.components:
             s_area = sigma.get(f"{c.cid}.area")
@@ -1057,6 +1129,13 @@ class FitStep:
                 status.append(f"LA α {c.la_alpha:.2f} · β {c.la_beta:.2f} · m {c.la_m:.2f} eV")
             if c.cid in not_sig:
                 status.append("not significant")
+            status_html = html.escape(", ".join(status) or "free")
+            if c.cid in at_limit:
+                status_html += (f"{', ' if status else ' · '}<span class='kabal-xps-fit-at-limit' style='color:#b45309; font-weight:600;'>"
+                                f"⚠ at limit ({html.escape(', '.join(at_limit[c.cid]))})</span>")  # fmt: skip
+            window = (round((c.center_max - c.center_min) / 2, 3) if c.center_min is not None and c.center_max is not None
+                      and c.center_ref is None and not c.fix_center else "")  # fmt: skip
+            link = LINK_SHARED if anchor is not None else (name_of.get(c.fwhm_ref, LINK_OWN) if c.fwhm_ref else LINK_OWN)
             dbl = (
                 f"Δ {c.splitting:.2f} eV{' (from another fit)' if c.splitting_source else ''} · {1 / c.ratio:.0f}:1"
                 + (f" · FWHM ×{c.fwhm_ratio:.2f}" if c.fwhm_ratio_max > 1 else "")
@@ -1064,8 +1143,9 @@ class FitStep:
                 else "—"
             )
             rows.append([
-                c.name, c.state or "", round(c.center + shift, 3), round(c.fwhm, 3), round(c.mix, 1), f"{c.total_area:.0f}",
-                "—" if s_area is None else f"{s_area:.0f}", dbl, ", ".join(status) or "free",
+                c.name, c.state or "", round(c.center + shift, 3), window, round(c.fwhm, 3),
+                "" if c.fwhm_min is None else round(c.fwhm_min, 3), "" if c.fwhm_max is None else round(c.fwhm_max, 3), bool(c.fix_fwhm),
+                link, round(c.mix, 1), f"{c.total_area:.0f}", "—" if s_area is None else f"{s_area:.0f}", dbl, status_html,
             ])  # fmt: skip
         self._loading = True
         try:

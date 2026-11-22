@@ -147,6 +147,12 @@ class Component:
     fix_la_alpha: bool = False
     fix_la_beta: bool = False
     fix_la_m: bool = False
+    #: bounds of a free FWHM for this component (eV; ``None`` = the project's limits) (round 1122c): Seed and fit templates set them
+    #: to 0.5×–1.5× the measured main peak, never above 2.5 eV (:func:`default_fwhm_bounds`); ``fwhm_bounds_typed`` = the user typed
+    #: them (a template then keeps the values instead of measuring each sample again)
+    fwhm_min: float | None = None
+    fwhm_max: float | None = None
+    fwhm_bounds_typed: bool = False
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -191,8 +197,60 @@ class Component:
 #: component fields added after fits were first stored, with their default: left out of the digest while they hold it
 LATE_FIELD_DEFAULTS: dict[str, object] = {
     "splitting_source": None, "center_min": None, "center_max": None, "la_alpha": LA_DEFAULTS[0], "la_beta": LA_DEFAULTS[1],
-    "la_m": LA_DEFAULTS[2], "fix_la_alpha": False, "fix_la_beta": False, "fix_la_m": False,
+    "la_m": LA_DEFAULTS[2], "fix_la_alpha": False, "fix_la_beta": False, "fix_la_m": False, "fwhm_min": None, "fwhm_max": None,
+    "fwhm_bounds_typed": False,
 }  # fmt: skip
+
+#: default FWHM bounds of a seeded / templated component: these multiples of the measured main peak's FWHM, the upper one never above
+#: :data:`FWHM_AUTO_CEILING_EV` unless typed (user's rule, round 1122c)
+FWHM_DEFAULT_LO_X = 0.5
+FWHM_DEFAULT_HI_X = 1.5
+FWHM_AUTO_CEILING_EV = 2.5
+
+
+def default_fwhm_bounds(measured_eV: float, limits: FitLimits | None = None) -> tuple[float, float]:
+    """``(min, max)`` FWHM of a seeded component: 0.5× and 1.5× the measured main-peak FWHM, the max never above 2.5 eV, both inside the
+    project's limits (the min never under the project's smallest FWHM, the instrument resolution)."""
+    lim = limits or FitLimits()
+    m = float(measured_eV)
+    lo = max(FWHM_DEFAULT_LO_X * m, lim.fwhm_min)
+    hi = min(FWHM_DEFAULT_HI_X * m, FWHM_AUTO_CEILING_EV, lim.fwhm_max)
+    if hi <= lo:
+        hi = min(lo * 1.5, lim.fwhm_max) if lo * 1.5 > lo else lo + 0.1
+    return round(lo, 4), round(hi, 4)
+
+
+def fwhm_bounds(c: Component, limits: FitLimits | None = None) -> tuple[float, float]:
+    """The bounds of a free FWHM: the component's own when set (and ordered), else the project's limits."""
+    lim = limits or FitLimits()
+    lo = c.fwhm_min if c.fwhm_min is not None else lim.fwhm_min
+    hi = c.fwhm_max if c.fwhm_max is not None else lim.fwhm_max
+    return (lo, hi) if hi > lo > 0 else (lim.fwhm_min, lim.fwhm_max)
+
+
+def shared_fwhm_anchor(model: FitModel) -> str | None:
+    """The component whose FWHM every other component of the region follows ("one shared FWHM for the region"), or ``None``."""
+    comps = model.components
+    if len(comps) < 2:
+        return None
+    anchors = [c for c in comps if c.fwhm_ref is None]
+    if len(anchors) != 1:
+        return None
+    a = anchors[0]
+    return a.cid if all(c.fwhm_ref == a.cid for c in comps if c.cid != a.cid) else None
+
+
+def share_fwhm(model: FitModel, anchor: str | None = None) -> FitModel:
+    """One FWHM for the whole region: every component follows ``anchor`` (default: the first component)."""
+    if not model.components:
+        return model
+    a = model.by_id(anchor) if anchor else model.components[0]
+    if a is None:
+        raise FitError("That component no longer exists.")
+    out = []
+    for c in model.components:
+        out.append(replace(c, fwhm_ref=None) if c.cid == a.cid else replace(c, fwhm_ref=a.cid, fwhm=a.fwhm))
+    return FitModel(out)
 
 
 @dataclass
@@ -328,7 +386,7 @@ def _free_params(model: FitModel, lo: float, hi: float, limits: FitLimits | None
             c_lo, c_hi = center_bounds(c, lo, hi)
             out.append(_Free(c.cid, "center", c_lo, c_hi))
         if c.fwhm_ref is None and not c.fix_fwhm:
-            out.append(_Free(c.cid, "fwhm", lim.fwhm_min, lim.fwhm_max))
+            out.append(_Free(c.cid, "fwhm", *fwhm_bounds(c, lim)))
         if not c.fix_mix:
             out.append(_Free(c.cid, "mix", 0.0, 100.0))
         if c.area_ref is None and not c.fix_area:
@@ -625,6 +683,37 @@ def _quality(
             not_significant.append(c.cid)
             warnings.append(f"{c.name}: area below {SIGNIFICANCE_SIGMA:g}σ of itself (not significant).")
     return FitResult(True, message, fitted, sigma, metrics, warnings, not_significant, e, y, area_cov=area_cov)
+
+
+#: a free value within this share of its bound's span counts as "at limit"
+AT_LIMIT_FRACTION = 1e-3
+
+
+def components_at_limit(model: FitModel, lo_eV: float, hi_eV: float, limits: FitLimits | None = None) -> dict[str, list[str]]:
+    """``{cid: ["centre min", "FWHM max", "area 0", ...]}``: the free values of each component that ended on a bound (centre window or
+    fit range, FWHM bounds, area ≥ 0), for the amber "at limit" flag (round 1122c). Fixed and linked values are never at a limit."""
+    out: dict[str, list[str]] = {}
+    for c in model.components:
+        hits: list[str] = []
+        if c.center_ref is None and not c.fix_center:
+            a, b = center_bounds(c, lo_eV, hi_eV)
+            tol = AT_LIMIT_FRACTION * max(b - a, 1e-9)
+            if c.center - a <= tol:
+                hits.append("centre min")
+            elif b - c.center <= tol:
+                hits.append("centre max")
+        if c.fwhm_ref is None and not c.fix_fwhm:
+            a, b = fwhm_bounds(c, limits)
+            tol = AT_LIMIT_FRACTION * (b - a)
+            if c.fwhm - a <= tol:
+                hits.append("FWHM min")
+            elif b - c.fwhm <= tol:
+                hits.append("FWHM max")
+        if c.area_ref is None and not c.fix_area and c.area <= AT_LIMIT_FRACTION * 0.1 * max(1.0, sum(abs(x.area) for x in model.components)):
+            hits.append("area 0")
+        if hits:
+            out[c.cid] = hits
+    return out
 
 
 def close_components(model: FitModel, min_separation_eV: float) -> list[str]:
@@ -999,6 +1088,9 @@ __all__ = [
     "DEFAULT_MIX",
     "DEFAULT_SHAPE",
     "ENGINE_VERSION",
+    "FWHM_AUTO_CEILING_EV",
+    "FWHM_DEFAULT_HI_X",
+    "FWHM_DEFAULT_LO_X",
     "FWHM_MAX_EV",
     "FWHM_MIN_EV",
     "LATE_FIELD_DEFAULTS",
@@ -1016,15 +1108,20 @@ __all__ = [
     "center_bounds",
     "close_components",
     "component_curve",
+    "components_at_limit",
     "components_table",
+    "default_fwhm_bounds",
     "detect_and_fit",
     "envelope",
     "find_peaks_seeds",
     "fit_region",
+    "fwhm_bounds",
     "measured_peak_fwhm",
     "place_component",
     "poisson_sigma",
     "seed_components",
+    "share_fwhm",
+    "shared_fwhm_anchor",
     "suggest_components",
     "transfer_names",
     "validate_model",

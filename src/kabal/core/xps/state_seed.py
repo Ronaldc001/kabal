@@ -5,7 +5,7 @@
 ``P 2p``; a 1/2 entry of the same name is the doublet's partner, not a component), a doublet on a doublet line, centred at the
 library's main-peak energy (a CALIBRATED energy, so the stored centre is ``be − shift``) and bounded to ± ``window`` (default
 :data:`SEED_WINDOW_EV`), named after the state, with the FWHM measured on the data's highest peak
-(``core.xps.fit.measured_peak_fwhm``) and a start area from the data's height at the centre. A state whose energy is outside the data
+(``core.xps.fit.measured_peak_fwhm``) and bounded to 0.5×–1.5× that width, never above 2.5 eV (``default_fwhm_bounds``), and a start area from the data's height at the centre. A state whose energy is outside the data
 is skipped and said. ``chosen`` limits the seed to the states the user ticked ("Choose chemical states"). The model is then fitted;
 components that end up not significant are flagged by the fit, never removed (fit templates may remove them: ``core.xps.templates``).
 
@@ -24,7 +24,15 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from kabal.core.xps.doublets import DoubletDefault
-from kabal.core.xps.fit import DEFAULT_MIX, DEFAULT_SHAPE, Component, FitLimits, FitModel, measured_peak_fwhm
+from kabal.core.xps.fit import (
+    DEFAULT_MIX,
+    DEFAULT_SHAPE,
+    Component,
+    FitLimits,
+    FitModel,
+    default_fwhm_bounds,
+    measured_peak_fwhm,
+)
 from kabal.core.xps.line_match import LibraryMatch, match_library, same_line
 from kabal.core.xps.lineshapes import area_for_height
 from kabal.core.xps.states import StateName
@@ -79,6 +87,8 @@ def seed_model(
         raise ValueError(f"The window must be more than 0 and at most {SEED_WINDOW_MAX_EV:g} eV.")
     lib = (match if match is not None else library_match(line, rows, doublet)).chosen(chosen)
     fwhm = measured_peak_fwhm(e, y, limits)
+    f_lo, f_hi = default_fwhm_bounds(fwhm, limits)  # round 1122c: 0.5×–1.5× the measured main peak, never above 2.5 eV
+    fwhm = min(max(fwhm, f_lo), f_hi)
     comps: list[Component] = []
     skipped: list[str] = []
     lo, hi = (float(e.min()), float(e.max())) if e.size else (0.0, 0.0)
@@ -90,7 +100,8 @@ def seed_model(
         height = max(float(np.interp(centre, e, y)), 0.0) if e.size else 0.0
         area = area_for_height(DEFAULT_SHAPE, fwhm, DEFAULT_MIX, max(height, 1e-9))
         comp = Component(
-            f"c{len(comps) + 1}", st.name, centre, fwhm, DEFAULT_MIX, area, state=st.name, center_min=centre - w, center_max=centre + w
+            f"c{len(comps) + 1}", st.name, centre, fwhm, DEFAULT_MIX, area, state=st.name, center_min=centre - w, center_max=centre + w,
+            fwhm_min=f_lo, fwhm_max=f_hi,
         )
         if doublet is not None:
             comp = comp.apply_doublet(doublet)
