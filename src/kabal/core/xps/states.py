@@ -94,15 +94,17 @@ class StateSuggestion:
 
 
 def suggest_states(
-    line: str, centre_eV: float, rows: list[StateName], tolerance_eV: float = SUGGEST_TOLERANCE_EV
-) -> list[StateSuggestion]:
-    """Library rows of ``line`` whose energy is within ``tolerance_eV`` of ``centre_eV`` (both on the calibrated axis), closest
-    first. The line is compared without a ``(2)`` copy suffix and ignoring case."""
-    want = line.split(" (")[0].strip().casefold()
+    line: str, centre_eV: float, rows: list[StateName], tolerance_eV: float = SUGGEST_TOLERANCE_EV, splitting_eV: float | None = None,
+) -> list[StateSuggestion]:  # fmt: skip
+    """Library states of ``line`` whose main-peak energy is within ``tolerance_eV`` of ``centre_eV`` (both on the calibrated axis; a
+    component's centre is its main peak), closest first. Lines are matched as ``core.xps.line_match`` normalises them (case, spaces,
+    a spin-orbit suffix and a ``(2)`` copy suffix ignored); a partner (1/2) entry counts through its main peak (``splitting_eV``)."""
+    from kabal.core.xps.line_match import match_library  # line_match imports this module
+
     out = [
-        StateSuggestion(r.name, float(r.be_eV), r.source, centre_eV - float(r.be_eV))
-        for r in rows
-        if r.be_eV is not None and r.line.strip().casefold() == want and abs(centre_eV - float(r.be_eV)) <= tolerance_eV
+        StateSuggestion(s.name, s.be_eV, s.source, centre_eV - s.be_eV)
+        for s in match_library(line, rows, splitting_eV).states
+        if abs(centre_eV - s.be_eV) <= tolerance_eV
     ]
     return sorted(out, key=lambda s: abs(s.delta_eV))
 

@@ -51,6 +51,7 @@ from kabal.core.xps.identify import (
     identify_peaks,
     label_measured_lines,
 )
+from kabal.core.xps.line_match import energy_candidates, match_by_energy, no_match_message, same_line
 from kabal.core.xps.lines import region_labels, region_line
 from kabal.core.xps.model import PHI_DEPTH_PROFILE, STATES, ParsedXps
 from kabal.core.xps.presets import CalibrationPreset, PresetError, make_preset, presets_from_json, presets_to_json
@@ -90,7 +91,7 @@ from kabal.core.xps.samples import (
     same_pe,
     split_region_key,
 )
-from kabal.core.xps.state_seed import SEED_WINDOW_EV, centre_warnings, library_rows, seed_model, transfer_model
+from kabal.core.xps.state_seed import SEED_WINDOW_EV, centre_warnings, library_match, seed_model, transfer_model
 from kabal.core.xps.states import StateName, StateSuggestion, clean_state_name, suggest_states, validate_state_names
 from kabal.storage.catalog import CatalogManager
 
@@ -107,6 +108,16 @@ ENTRY_SQL = "coalesce(sample_id, acq_id) = acq_id"
 
 class XpsStoreError(ValueError):
     """An XPS request that cannot be honoured (message for the user)."""
+
+
+@dataclass
+class SeedOutcome:
+    """"Seed from chemical states": the fit, the states left out, how the library was read (``notes``) and amber ``warnings``."""
+
+    result: FitResult
+    skipped: list[str]
+    notes: list[str]
+    warnings: list[str]
 
 
 def _now() -> str:
@@ -1179,21 +1190,41 @@ class XpsStore:
         model.components = [new.get(c.cid, c) for c in model.components]
         return self.set_fit_model(entry_id, key, model)
 
-    def seed_from_states(self, entry_id: str, key: str, window_eV: float = SEED_WINDOW_EV) -> tuple[FitResult, list[str]]:
-        """"Seed from chemical states" (2026-11-21, third round; ``core.xps.state_seed``): the region's components replaced by one per
-        library row of its line with an energy (centre ± ``window_eV``, named), then fitted. Returns the fit and the library rows
-        skipped. Raises when the library has no energy for the line."""
+    def seed_plan(self, entry_id: str, key: str) -> dict[str, Any]:
+        """What "Seed from chemical states" would use for a region (round 1122c): ``{"line", "match"`` (``LibraryMatch``: the states
+        of the line, matched ignoring case, spaces and a spin-orbit suffix), ``"fallback"`` (same-element entries with an energy in the
+        region's calibrated range, offered only when nothing matches), ``"range"`` (calibrated, eV) and ``"message"`` (why nothing
+        matched: the line looked for and the closest library lines, or "")``}``."""
         line = self.region_line(entry_id, key)
         rows = self.list_state_names()
-        if not library_rows(line, rows):
-            raise XpsStoreError(
-                f"The chemical-state library has no {line or 'line'} entry with a binding energy: add them in Chemical states… "
-                "(name, line, energy and its source)."
-            )
+        match = library_match(line, rows, self.region_doublet(entry_id, key))
+        shift = self.fit_axis(entry_id, key)[0]
+        reg = next((r for r in self.sample_regions(entry_id) if r.key == key), None)
+        lo, hi = (min(reg.start_eV, reg.end_eV) + shift, max(reg.start_eV, reg.end_eV) + shift) if reg is not None else (0.0, 0.0)
+        fallback = [] if match.states else energy_candidates(line, rows, lo, hi)
+        return {"line": line, "match": match, "fallback": fallback, "range": (lo, hi),
+                "message": "" if match.states else no_match_message(line, rows)}  # fmt: skip
+
+    def seed_states(
+        self, entry_id: str, key: str, window_eV: float = SEED_WINDOW_EV, chosen: list[str] | None = None, by_energy: bool = False,
+    ) -> SeedOutcome:  # fmt: skip
+        """"Seed from chemical states" (``core.xps.state_seed``): the region's components replaced by one per chemical state of its
+        line (centre ± ``window_eV``, named), then fitted. ``chosen`` = the state names ticked in "Choose chemical states" (all when
+        ``None``); ``by_energy`` = the user accepted the energy fallback (same-element entries in the region's range). Raises with the
+        line looked for and the closest library lines when nothing matches."""
+        plan = self.seed_plan(entry_id, key)
+        line, match = plan["line"], plan["match"]
+        if not match.states:
+            if not (by_energy and plan["fallback"]):
+                raise XpsStoreError(plan["message"])
+            match = match_by_energy(line, plan["fallback"])
+        if chosen is not None and not match.chosen(chosen).states:
+            raise XpsStoreError("Tick at least one chemical state to seed.")
         e, y, sig = self.fit_data(entry_id, key)
         shift = self.fit_axis(entry_id, key)[0]
         try:
-            seeded = seed_model(e, y, line, rows, shift, self.region_doublet(entry_id, key), window_eV, self.fit_limits())
+            seeded = seed_model(e, y, line, [], shift, self.region_doublet(entry_id, key), window_eV, self.fit_limits(), match=match,
+                                chosen=chosen)  # fmt: skip
         except ValueError as exc:
             raise XpsStoreError(str(exc)) from exc
         if not seeded.model.components:
@@ -1203,14 +1234,18 @@ class XpsStore:
         if res.ok:
             self._store_result(entry_id, key, res)
         logger.info("XPS: %s %s seeded with %d chemical states", entry_id, key, len(seeded.model.components))
-        return res, seeded.skipped
+        return SeedOutcome(res, seeded.skipped, seeded.notes, seeded.warnings)
+
+    def seed_from_states(self, entry_id: str, key: str, window_eV: float = SEED_WINDOW_EV) -> tuple[FitResult, list[str]]:
+        """:meth:`seed_states` with every state of the line; returns the fit and the states skipped."""
+        out = self.seed_states(entry_id, key, window_eV)
+        return out.result, out.skipped
 
     def _same_region(self, entry_id: str, line: str) -> SampleRegion | None:
         """The copy in use of ``line`` in a sample (``C 1s (2)`` and ``C 1s`` count as one line), or None."""
         entry = self.require_entry(entry_id)
         chosen = chosen_regions(self.sample_regions(entry_id, self.main_scope(entry_id)), entry.region_choice)
-        want = line.split(" (")[0]
-        return chosen.get(line) or next((r for k, r in chosen.items() if k.split(" (")[0] == want), None)
+        return chosen.get(line) or next((r for k, r in chosen.items() if same_line(k, line)), None)
 
     def plan_fit_transfer(self, source_id: str, key: str, target_ids: list[str]) -> list[dict[str, Any]]:
         """What "Apply this fit model to ticked samples" would do (2026-11-21, third round): per target ``{"entry_id", "name", "key",
@@ -1231,7 +1266,7 @@ class XpsStore:
                 row["name"] = self.require_entry(tid).name
                 region = self._same_region(tid, line)
                 if region is not None and not same_pe(region.pass_energy_eV, src_pe):
-                    copies = [r for r in self.sample_regions(tid, self.main_scope(tid)) if r.line.split(" (")[0] == line.split(" (")[0]]
+                    copies = [r for r in self.sample_regions(tid, self.main_scope(tid)) if same_line(r.line, line)]
                     at_pe = copy_at_pe(copies, src_pe)
                     if at_pe is None:
                         pes = " / ".join(sorted({f"{r.pass_energy_eV:g}" for r in copies if r.pass_energy_eV is not None}))
@@ -1291,7 +1326,7 @@ class XpsStore:
         """The named components of a region centred more than ``window_eV`` from their library energy (``core.xps.state_seed``)."""
         return centre_warnings(
             self.fit_model(entry_id, key), self.region_line(entry_id, key), self.list_state_names(), self.fit_axis(entry_id, key)[0],
-            window_eV,
+            window_eV, self.region_doublet(entry_id, key),
         )  # fmt: skip
 
     def place_peak(self, entry_id: str, key: str, at_eV: float) -> tuple[FitResult, str]:
@@ -1392,7 +1427,9 @@ class XpsStore:
         if comp is None:
             return []
         shift = self.fit_axis(entry_id)[0]
-        return suggest_states(self.region_line(entry_id, key), comp.center + shift, self.list_state_names())
+        dbl = self.region_doublet(entry_id, key)
+        return suggest_states(self.region_line(entry_id, key), comp.center + shift, self.list_state_names(),
+                              splitting_eV=dbl.splitting_eV if dbl is not None else None)  # fmt: skip
 
     def set_component_state(self, entry_id: str, key: str, cid: str, state: str | None) -> XpsAcquisition:
         """Give a component (single peak or doublet) a chemical-state name of the project's list, or none. A label only: the fit

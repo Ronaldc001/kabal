@@ -58,6 +58,8 @@ CONTROL_HELP = {
     "seed": "Seed from chemical states: one component (a doublet for 2p lines) per entry of this line in your chemical-state library "
     "that has an energy, centred there (calibrated axis) and kept within ± the window, named, the FWHM taken from the data's main "
     "peak; then fitted. Components that end up not significant are flagged, not removed.",
+    "seed_choose": "Only the ticked states are seeded. The library is matched to this line ignoring case, spaces and a spin-orbit "
+    "suffix (P 2p3/2, P2p 3/2 and p 2p all match P 2p); a 1/2 entry with the same name is the doublet's partner, not a component.",
     "weak": "Weak signal: Detect peaks also takes peaks down to 3 noise σ (instead of 5) and smooths more; for weak regions.",
     "place": "Place peak: then click on the data points where a peak is; a component (a doublet for 2p lines) is put there and "
     "fitted.",
@@ -170,6 +172,28 @@ class FitStep:
             css_classes=["kabal-xps-fit-window"],
         )  # fmt: skip
         self._ask_go: Any = None
+        # round 1122c: which library states to seed (matched to the line ignoring case, spaces and a 3/2 / 1/2 suffix), how the library
+        # was read, and the energy fallback (asked, never silent)
+        self.seed_choose = pn.widgets.CheckBoxGroup(
+            name="Choose chemical states", options=[], value=[], inline=True, margin=(2, 0, 0, 0), css_classes=["kabal-xps-fit-seed-states"]
+        )
+        self.seed_choose_box = pn.Column(
+            pn.pane.HTML("<b style='font-size:12.5px;'>Choose chemical states</b>", margin=(6, 0, 0, 0)), self.seed_choose,
+            _help("seed_choose"), margin=0, sizing_mode="stretch_width", visible=False, css_classes=["kabal-xps-fit-seed-choose"],
+        )  # fmt: skip
+        self._seed_choice: dict[tuple[str, str], list[str]] = {}
+        self._seed_note_ctx: tuple[str, str] | None = None
+        self.seed_note = pn.pane.HTML("", margin=(4, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-fit-seed-note"])
+        self.seed_fallback_text = pn.pane.HTML("", margin=(4, 8, 0, 0), sizing_mode="stretch_width")
+        self.seed_fallback_use = pn.widgets.Button(name="Use", button_type="primary", margin=(4, 8, 0, 0),
+                                                   css_classes=["kabal-xps-fit-seed-fallback-use"])  # fmt: skip
+        self.seed_fallback_cancel = pn.widgets.Button(name="Cancel", button_type="light", margin=(4, 0, 0, 0),
+                                                      css_classes=["kabal-xps-fit-seed-fallback-cancel"])  # fmt: skip
+        self.seed_fallback = pn.Column(
+            self.seed_fallback_text, pn.Row(self.seed_fallback_use, self.seed_fallback_cancel, margin=0), visible=False,
+            margin=(8, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-fit-seed-fallback"],
+            styles={"background": "#fef3c7", "border": "1px solid #f59e0b", "border-radius": "8px", "padding": "8px"},
+        )  # fmt: skip
         self.buttons_help = pn.pane.HTML(
             "".join(HELP.format(html.escape(CONTROL_HELP[k])) for k in ("detect", "weak", "seed", "add", "place", "fit", "clear",
                                                                          "doublets", "states")),
@@ -353,6 +377,7 @@ class FitStep:
         self.panel = pn.Column(
             pn.Row(self.detect_btn, self.weak, self.next_btn, margin=0, styles={"flex-wrap": "wrap", "align-items": "center"}),
             pn.Row(self.seed_btn, self.seed_window, margin=(8, 0, 0, 0), styles={"flex-wrap": "wrap", "align-items": "flex-end"}),
+            self.seed_choose_box, self.seed_fallback, self.seed_note,
             pn.Row(self.add_btn, self.place_btn, self.fit_btn, self.clear_btn, self.doublets_btn, self.states_btn, margin=(8, 0, 0, 0),
                    styles={"flex-wrap": "wrap"}),
             self.detect_ask,
@@ -365,6 +390,9 @@ class FitStep:
         self.detect_replace.on_click(lambda _e: self.s._safe(self._ask_go or self.detect))
         self.seed_btn.on_click(lambda _e: self.s._safe(self.ask_seed))
         self.seed_window.param.watch(lambda _e: self.s._safe(self._on_window_edit), "value")
+        self.seed_choose.param.watch(lambda _e: self._remember_choice(), "value")
+        self.seed_fallback_use.on_click(lambda _e: self.s._safe(lambda: self.ask_seed(by_energy=True)))
+        self.seed_fallback_cancel.on_click(lambda _e: setattr(self.seed_fallback, "visible", False))
         self.detect_cancel.on_click(lambda _e: setattr(self.detect_ask, "visible", False))
         self.place_btn.param.watch(lambda _e: self.s._safe(self._on_place_toggle), "value")
         self.add_btn.on_click(lambda _e: self.s._safe(self.add_component))
@@ -448,24 +476,86 @@ class FitStep:
         v = self.seed_window.value
         return float(v) if v is not None and 0 < float(v) <= SEED_WINDOW_MAX_EV else SEED_WINDOW_EV
 
-    def ask_seed(self) -> None:
-        """Seed from chemical states; when the region already has components, ask first (they are replaced)."""
-        store, aid, key = self._ctx
-        n = len(store.fit_model(aid, key).components)
-        if not n:
-            self.seed()
+    def _remember_choice(self) -> None:
+        if self._loading or not self.seed_choose.options:
             return
-        self._ask_go = self.seed
+        try:
+            _store, aid, key = self._ctx
+        except XpsStoreError:
+            return
+        self._seed_choice[(aid, key)] = list(self.seed_choose.value)
+
+    def _chosen(self) -> list[str] | None:
+        """The ticked states (``None`` = no checklist shown: every state of the line)."""
+        return list(self.seed_choose.value) if self.seed_choose.options else None
+
+    def ask_seed(self, by_energy: bool = False) -> None:
+        """Seed from chemical states. When nothing in the library matches the line, offer the same-element entries in the region's
+        range ("Use these by energy?"); when the region already has components, ask first (they are replaced)."""
+        store, aid, key = self._ctx
+        self.seed_fallback.visible = False
+        plan = store.seed_plan(aid, key)
+        if not plan["match"].states and not by_energy:
+            if not plan["fallback"]:
+                raise XpsStoreError(plan["message"])
+            lo, hi = plan["range"]
+            items = "".join(
+                f"<li class='kabal-xps-fit-seed-fallback-row'>{html.escape(r.name)} ({html.escape(r.line)}, {r.be_eV:g} eV)</li>"
+                for r in plan["fallback"]
+            )
+            self.seed_fallback_text.object = (
+                f"<div style='font-size:12.5px; color:#7c4a03;'>{html.escape(plan['message'])}<br>Entries of the same element with an "
+                f"energy in this region's range ({lo:.1f}–{hi:.1f} eV, calibrated):<ul style='margin:4px 0;'>{items}</ul>"
+                "<b>Use these by energy?</b></div>"
+            )  # fmt: skip
+            self.seed_fallback.visible = True
+            return
+        n = len(store.fit_model(aid, key).components)
+        go = (lambda: self.seed(by_energy=True)) if by_energy else self.seed
+        if not n:
+            go()
+            return
+        self._ask_go = go
         self.detect_ask_text.object = (
             "<div style='font-size:12.5px; color:#7c4a03;'>Seed from chemical states replaces the "
             f"{n} component{'s' if n != 1 else ''} of this region with one per library entry of this line.</div>"
         )
         self.detect_ask.visible = True
 
-    def seed(self) -> None:
-        self.detect_ask.visible = False
+    def _fill_seed_choice(self) -> None:
+        """The checklist of the library states of the region's line (ticked: the user's last choice for this region, else all)."""
         store, aid, key = self._ctx
-        res, skipped = store.seed_from_states(aid, key, self.window)
+        match = store.seed_plan(aid, key)["match"]
+        names = match.names()
+        self._loading = True
+        try:
+            prev = self._seed_choice.get((aid, key))
+            self.seed_choose.options = names
+            self.seed_choose.value = [n for n in names if prev is None or n in prev]
+        finally:
+            self._loading = False
+        self.seed_choose_box.visible = bool(names)
+        if (aid, key) != self._seed_note_ctx:  # another region: its own library warnings (the seed notes belong to the last seed)
+            self.seed_note.object = self._warn_html(match.warnings)
+        self._seed_note_ctx = (aid, key)
+
+    @staticmethod
+    def _warn_html(warnings: list[str]) -> str:
+        return "".join(
+            f"<div class='kabal-xps-fit-seed-warn' style='font-size:12px; color:#b45309;'>⚠ {html.escape(w)}.</div>" for w in warnings
+        )
+
+    def seed(self, by_energy: bool = False) -> None:
+        self.detect_ask.visible = False
+        self.seed_fallback.visible = False
+        store, aid, key = self._ctx
+        out = store.seed_states(aid, key, self.window, chosen=None if by_energy else self._chosen(), by_energy=by_energy)
+        res, skipped = out.result, out.skipped
+        self.seed_note.object = (
+            "".join(f"<div style='font-size:12px; color:#475569;'>{html.escape(t)}.</div>" for t in out.notes)
+            + self._warn_html(out.warnings)
+        )  # fmt: skip
+        self._seed_note_ctx = (aid, key)
         model = store.fit_model(aid, key)
         names = {c.cid: c.name for c in model.components}
         n = len(model.components)
@@ -479,8 +569,10 @@ class FitStep:
             bits[0] += f"; the fit failed: {res.message}"
         if skipped:
             bits.append("Left out: " + "; ".join(skipped) + ".")
+        bits.extend(f"{t}." for t in out.notes)
+        bits.extend(f"⚠ {w}." for w in out.warnings)
         self.last_seed_note = " ".join(bits)
-        self.s._notify("success" if res.ok and not skipped else "warning", self.last_seed_note)
+        self.s._notify("success" if res.ok and not skipped and not out.warnings else "warning", self.last_seed_note)
         if res.ok:
             self._warn_axis()
         self.selected = None
@@ -925,6 +1017,7 @@ class FitStep:
         self._fill_limits(store.fit_limits())
         self._library = store.list_state_names()
         self._state_names = unique_names(self._library)
+        self._fill_seed_choice()
         self.table.editors = self._table_editors(self._state_names)
         self._fill_models(store.fit_candidates(aid, key), store.region_doublet(aid, key) is not None)
         self._fill_table()
