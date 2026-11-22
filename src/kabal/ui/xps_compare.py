@@ -161,9 +161,9 @@ class XpsCompare:
         self.transfer = FitTransferBox(self._transfer_ctx, after=lambda: self.host.refresh(), source_text="the sample chosen in Model from",
                                        css="kabal-xps-cmp-transfer")  # fmt: skip
         self.transfer.panel.insert(2, self.fit_src)
-        self.fit_src.param.watch(lambda _e: self.transfer.clear(), "value")
-        self.line.param.watch(lambda _e: self.transfer.clear(), "value")
-        self.pe.param.watch(lambda _e: self.transfer.clear(), "value")
+        self.fit_src.param.watch(lambda _e: self._refresh_transfer(), "value")
+        self.line.param.watch(lambda _e: self._refresh_transfer(), "value")
+        self.pe.param.watch(lambda _e: self._refresh_transfer(), "value")
         # ---- round 1122c: fit templates of the region chosen above, applied to the ticked samples
         self.templates = FitTemplateBox(self._template_ctx, after=lambda: self.host.refresh(), can_save=False, css="kabal-xps-cmp-templates")
         self.line.param.watch(lambda _e: self.templates.refresh(), "value")
@@ -380,6 +380,7 @@ class XpsCompare:
         self._fill_references(store)
         self._fill_transfer_sources()
         self.templates.refresh()
+        self._refresh_transfer()
 
     def _fill_transfer_sources(self) -> None:
         """"Model from": the samples shown (the first one by default)."""
@@ -388,6 +389,12 @@ class XpsCompare:
         cur = self.fit_src.value
         self.fit_src.options = opts
         self.fit_src.value = cur if cur in opts.values() else (next(iter(opts.values())) if opts else None)
+
+    def _refresh_transfer(self) -> None:
+        """A new source (sample, region or PE): the preview is dropped and the target checklist refilled (round 1122e)."""
+        self.transfer.clear()
+        if self.store is not None:
+            self.transfer.refresh()
 
     def _apply_template_to_all(self) -> None:
         """"Apply a template to all" (the sample models differ): the Fit templates box below, previewed for every ticked sample."""

@@ -283,8 +283,10 @@ def test_step3_constraint_columns_and_templates_box(app: KabalApp) -> None:  # n
     box.name_input.value = "S 2p, 2 states"
     box.save_btn.clicks += 1
     assert "Saved “S 2p, 2 states”" in box.message.object and box.select.value == "S 2p, 2 states"
-    assert "Li2S" in box.summary.object and "shared FWHM" in box.summary.object
+    assert "Li2S" in box.summary.object and "FWHM shared" in box.summary.object and "kabal-xps-templates-contents" in box.summary.object
     assert box.prune.value  # on by default
+    box.target.value = "Choose samples…"  # round 1122e: the in-card checklist, pre-ticked from the Library ticks
+    assert sorted(box.checklist.value) == sorted(ids)
     box.preview_btn.clicks += 1
     assert box.apply_btn.name == "Apply to 3 samples" and "replaces its components" in box.table.object
     box.apply_btn.clicks += 1

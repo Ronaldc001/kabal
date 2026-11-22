@@ -278,7 +278,7 @@ def test_step3_table_shows_and_edits_centre_and_area_links(app: KabalApp) -> Non
     box = fs.templates
     box.name_input.value = TEMPLATE
     box.save_btn.clicks += 1
-    assert "centre → PS4 3- +1.30 eV" in box.summary.object and "area → PS4 3- ×0.25" in box.summary.object
+    assert "→ PS4 3- +1.30 eV" in box.summary.object and "area = 0.25 × PS4 3-" in box.summary.object  # the contents table
 
 
 # ------------------------------------------------------------------------------------------------- round 1122d: Status and "at limit"

@@ -1289,6 +1289,33 @@ class XpsStore:
         chosen = chosen_regions(self.sample_regions(entry_id, self.main_scope(entry_id)), entry.region_choice)
         return chosen.get(line) or next((r for k, r in chosen.items() if same_line(k, line)), None)
 
+    def fit_targets(self, line: str, pass_energy_eV: float | None, exclude: str | None = None) -> list[dict[str, Any]]:
+        """Every sample of the project as a possible target of a template or a fit model (round 1122e, "Choose samples…"):
+        ``{"entry_id", "name", "ok", "reason"}``; ``ok`` = it has ``line`` at ``pass_energy_eV`` (any PE when ``None``). Only the
+        region and its pass energy are checked here (fast); the background and the rest are checked by the Preview."""
+        out: list[dict[str, Any]] = []
+        for acq in self.list_acquisitions():
+            if acq.acq_id == exclude:
+                continue
+            row: dict[str, Any] = {"entry_id": acq.acq_id, "name": acq.name, "ok": False, "reason": ""}
+            try:
+                region = self._same_region(acq.acq_id, line)
+                if region is None:
+                    row["reason"] = f"no {line} region"
+                elif pass_energy_eV is not None and not same_pe(region.pass_energy_eV, pass_energy_eV):
+                    copies = [r for r in self.sample_regions(acq.acq_id, self.main_scope(acq.acq_id)) if same_line(r.line, line)]
+                    if copy_at_pe(copies, pass_energy_eV) is None:
+                        pes = " / ".join(sorted({f"{r.pass_energy_eV:g}" for r in copies if r.pass_energy_eV is not None}))
+                        row["reason"] = f"{line} only at PE {pes or '?'} eV, not {pass_energy_eV:g} eV"
+                    else:
+                        row["ok"] = True
+                else:
+                    row["ok"] = True
+            except XpsStoreError as exc:
+                row["reason"] = str(exc)
+            out.append(row)
+        return out
+
     def plan_fit_transfer(self, source_id: str, key: str, target_ids: list[str]) -> list[dict[str, Any]]:
         """What "Apply this fit model to ticked samples" would do (2026-11-21, third round): per target ``{"entry_id", "name", "key",
         "ok", "reason", "replaces", "pe"}`` (``replaces`` = the target region already holds components). The source itself is left out.
@@ -1323,6 +1350,8 @@ class XpsStore:
                 else:
                     row["pe"] = region.pass_energy_eV
                     row["key"] = region.key
+                    act = self.active_analysis(tid)  # round 1122e: the Preview marks a target whose active analysis is the ★ primary
+                    row["analysis"], row["primary"] = act.name, bool(act.primary)
                     bg = self.background_result(tid, region.key)
                     if not bg.ok:
                         row["reason"] = f"no background ({bg.message})"
@@ -1603,6 +1632,7 @@ class XpsStore:
                 row["pe"], row["key"] = region.pass_energy_eV, region.key
                 act = self.active_analysis(tid)
                 row["analysis"] = act.name + (" ★" if act.primary else "")
+                row["primary"] = bool(act.primary)
                 bg = self.background_result(tid, region.key)
                 if not bg.ok:
                     row["reason"] = f"no background ({bg.message})"

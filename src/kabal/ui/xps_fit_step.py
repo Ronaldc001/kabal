@@ -1247,6 +1247,7 @@ class FitStep:
         self._state_names = unique_names(self._library)
         self._fill_seed_choice()
         self.templates.refresh()
+        self.transfer.refresh()
         self.table.editors = self._table_editors(self._state_names, [c.name for c in self.model.components],
                                                  [component_label(c) for c in self.model.components])  # fmt: skip
         self._fill_models(store.fit_candidates(aid, key), store.region_doublet(aid, key) is not None)
