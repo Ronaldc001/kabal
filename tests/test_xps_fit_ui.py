@@ -101,7 +101,7 @@ def test_add_component_details_links_and_remove(app: KabalApp) -> None:  # noqa:
     m = store.fit_model(aid, key)
     c1, c2 = m.components
     assert c2.fwhm_ref == "c1" and c2.center_ref == "c1" and c2.center_offset == pytest.approx(round(c2.center - c1.center, 3))
-    assert "centre linked" in fs.table.value.iloc[1]["Status"] and "FWHM linked" in fs.table.value.iloc[1]["Status"]
+    assert "→ S 2p #1" in fs.table.value.iloc[1]["Status"] and "FWHM = S 2p #1" in fs.table.value.iloc[1]["Status"]
     fs.center_offset.value = 2.0
     assert store.fit_model(aid, key).components[1].center_offset == 2.0
     # keep fixed, and the doublet switch

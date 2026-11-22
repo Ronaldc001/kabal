@@ -267,7 +267,8 @@ def test_step3_constraint_columns_and_templates_box(app: KabalApp) -> None:  # n
     fs.on_table_edit("FWHM min", 0, "0.5")
     fs.on_table_edit("FWHM max", 0, "0.55")  # under the true 0.6 eV: the fit holds it there, flagged at limit
     fs.fit_btn.clicks += 1
-    assert "at limit (FWHM max)" in fs.table.value.iloc[0]["Status"]
+    status = fs.table.value.iloc[0]["Status"]
+    assert "FWHM at limit ⚠" in status and "At limit: FWHM max" in status  # the short line, and the full list in its hover
     fs.on_table_edit("FWHM max", 0, "")
     fs.on_table_edit("FWHM min", 0, "")
     fs.on_table_edit("± eV", 1, "0.4")

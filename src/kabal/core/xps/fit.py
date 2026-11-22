@@ -685,8 +685,10 @@ def _quality(
     return FitResult(True, message, fitted, sigma, metrics, warnings, not_significant, e, y, area_cov=area_cov)
 
 
-#: a free value within this share of its bound's span counts as "at limit"
+#: a free value within this share of its bound's span counts as "at limit" (the area's test)
 AT_LIMIT_FRACTION = 1e-3
+#: round 1122d: a free centre or FWHM within this many eV of its bound counts as "at limit" (the user's 0.001 eV)
+AT_LIMIT_EV = 1e-3
 
 
 def components_at_limit(model: FitModel, lo_eV: float, hi_eV: float, limits: FitLimits | None = None) -> dict[str, list[str]]:
@@ -697,14 +699,14 @@ def components_at_limit(model: FitModel, lo_eV: float, hi_eV: float, limits: Fit
         hits: list[str] = []
         if c.center_ref is None and not c.fix_center:
             a, b = center_bounds(c, lo_eV, hi_eV)
-            tol = AT_LIMIT_FRACTION * max(b - a, 1e-9)
+            tol = AT_LIMIT_EV
             if c.center - a <= tol:
                 hits.append("centre min")
             elif b - c.center <= tol:
                 hits.append("centre max")
         if c.fwhm_ref is None and not c.fix_fwhm:
             a, b = fwhm_bounds(c, limits)
-            tol = AT_LIMIT_FRACTION * (b - a)
+            tol = AT_LIMIT_EV
             if c.fwhm - a <= tol:
                 hits.append("FWHM min")
             elif b - c.fwhm <= tol:

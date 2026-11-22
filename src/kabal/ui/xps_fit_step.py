@@ -29,6 +29,7 @@ from kabal.core.xps.fit import (
     component_label,
     describe_links,
     envelope,
+    fwhm_bounds,
     shared_fwhm_anchor,
     suggest_components,
     validate_model,
@@ -106,10 +107,21 @@ CONTROL_HELP = {
 #: round 1122c: the per-component constraints are columns of the same table (centre window, FWHM bounds, lock and link); the table
 #: scrolls sideways when the card is narrow
 #: round 1122c follow-up: the centre (free | locked | → another component + ΔBE) and the area (own | → another component × k) links
-TABLE_COLUMNS = [
-    "Name", "State", "Centre (eV)", "Centre link", "ΔBE (eV)", "± eV", "FWHM (eV)", "FWHM min", "FWHM max", "FWHM lock", "FWHM link",
-    "% Lor.", "Area", "Area link", "Area k", "± 1σ", "Doublet", "Status",
+#: round 1122d: the nine columns of before are the default (collapsed) view; "Constraints ▸" adds the constraint columns after them
+COMPACT_COLUMNS = ["Name", "State", "Centre (eV)", "FWHM (eV)", "% Lor.", "Area", "± 1σ", "Doublet", "Status"]
+CONSTRAINT_COLUMNS = [
+    "Centre link", "ΔBE (eV)", "± eV", "FWHM min", "FWHM max", "FWHM lock", "FWHM link", "Area link", "Area k",
 ]  # fmt: skip
+TABLE_COLUMNS = [*COMPACT_COLUMNS, *CONSTRAINT_COLUMNS]
+CONSTRAINTS_CLOSED = "Constraints ▸"
+CONSTRAINTS_OPEN = "Constraints ▾"
+#: round 1122d: Status and Doublet wrap inside their cell (no sideways scroll, nothing cut off); the numeric columns get fixed widths
+TABLE_CSS = """
+.tabulator-cell[tabulator-field="Status"], .tabulator-cell[tabulator-field="Doublet"] { white-space: normal !important; }
+.tabulator-col .tabulator-col-title { white-space: normal !important; }
+"""
+TABLE_WIDTHS = {"Name": 96, "State": 96, "Centre (eV)": 92, "FWHM (eV)": 88, "% Lor.": 64, "Area": 72, "± 1σ": 60}
+AMBER_SPAN = "<span class='{cls}' style='color:#b45309; font-weight:600;'>{text}</span>"
 EDITABLE = {
     "Name": "name", "State": "state", "Centre (eV)": "center", "FWHM (eV)": "fwhm", "% Lor.": "mix", "± eV": "window",
     "FWHM min": "fwhm_min", "FWHM max": "fwhm_max", "FWHM lock": "fix_fwhm", "FWHM link": "fwhm_link",
@@ -157,6 +169,104 @@ def _num(v: Any) -> float | None:
     return f if math.isfinite(f) else None
 
 
+def _signed(v: float) -> str:
+    """``+1.30`` / ``−1.80`` (a true minus sign)."""
+    return f"{v:+.2f}".replace("-", "−")
+
+
+def _limit_words(hits: list[str]) -> list[str]:
+    """``["centre min", "FWHM max", "area 0"]`` → ``["centre at limit", "FWHM at limit", "area 0"]`` (one word per quantity)."""
+    out: list[str] = []
+    for h in hits:
+        w = "area 0" if h == "area 0" else f"{h.split()[0]} at limit"
+        if w not in out:
+            out.append(w)
+    return out
+
+
+def status_parts(model: FitModel, c: Any, hits: list[str], not_significant: bool) -> tuple[list[str], list[str]]:
+    """The Status line of one component (round 1122d): ``(constraints, flags)``, e.g. ``(["→ PS4 3- −1.80 eV", "FWHM locked"], [])``,
+    ``(["area = 0.25 × PS4 3-"], [])``, ``(["free"], ["FWHM at limit ⚠"])``, ``([], ["not significant"])``. Flags are shown amber."""
+    parts: list[str] = []
+    ref = model.by_id(c.center_ref) if c.center_ref else None
+    if ref is not None:
+        parts.append(f"→ {component_label(ref)} {_signed(c.center_offset)} eV")
+    elif c.fix_center:
+        parts.append("centre locked")
+    if shared_fwhm_anchor(model) is not None:
+        parts.append("FWHM shared")
+    elif c.fwhm_ref and model.by_id(c.fwhm_ref) is not None:
+        parts.append(f"FWHM = {component_label(model.by_id(c.fwhm_ref))}")
+    elif c.fix_fwhm:
+        parts.append("FWHM locked")
+    ref = model.by_id(c.area_ref) if c.area_ref else None
+    if ref is not None:
+        parts.append(f"area = {c.area_ratio:.3g} × {component_label(ref)}")
+    elif c.fix_area:
+        parts.append("area fixed")
+    flags = [f"{w} ⚠" for w in _limit_words(hits)]
+    if not_significant:
+        flags.append("not significant")
+    if not parts and not not_significant:
+        parts.append("free")
+    return parts, flags
+
+
+def status_details(model: FitModel, c: Any, shift: float, limits: Any, lo_eV: float | None, hi_eV: float | None,
+                   hits: list[str], not_significant: bool) -> list[str]:  # fmt: skip
+    """The full constraint list of one component, for the hover of its Status cell (energies on the axis shown)."""
+    out: list[str] = []
+    ref = model.by_id(c.center_ref) if c.center_ref else None
+    if ref is not None:
+        out.append(f"Centre: linked, = {component_label(ref)} {_signed(c.center_offset)} eV"
+                   + (" (the 2p1/2 partner follows through the splitting)" if c.doublet else ""))  # fmt: skip
+    elif c.fix_center:
+        out.append(f"Centre: locked at {c.center + shift:.2f} eV")
+    elif c.center_min is not None and c.center_max is not None:
+        out.append(f"Centre: free within ± {(c.center_max - c.center_min) / 2:.2g} eV of {(c.center_min + c.center_max) / 2 + shift:.2f} eV "
+                   f"({c.center_min + shift:.2f}–{c.center_max + shift:.2f} eV)")  # fmt: skip
+    elif lo_eV is not None and hi_eV is not None:
+        out.append(f"Centre: free in the fit range ({lo_eV + shift:.2f}–{hi_eV + shift:.2f} eV)")
+    else:
+        out.append("Centre: free")
+    if shared_fwhm_anchor(model) is not None:
+        out.append("FWHM: one FWHM shared by the whole region")
+    elif c.fwhm_ref and model.by_id(c.fwhm_ref) is not None:
+        out.append(f"FWHM: linked, = {component_label(model.by_id(c.fwhm_ref))}")  # type: ignore[arg-type]
+    elif c.fix_fwhm:
+        out.append(f"FWHM: locked at {c.fwhm:.3f} eV")
+    else:
+        a, b = fwhm_bounds(c, limits)
+        own = c.fwhm_min is not None or c.fwhm_max is not None
+        out.append(f"FWHM: free between {a:.3g} and {b:.3g} eV ({'this component' if own else 'the project limits'})")
+    out.append(f"% Lorentzian: {'fixed' if c.fix_mix else 'free'} ({c.mix:.0f})")
+    ref = model.by_id(c.area_ref) if c.area_ref else None
+    if ref is not None:
+        out.append(f"Area: linked, = {c.area_ratio:.3g} × {component_label(ref)}"
+                   + (" (the doublet's own partner ratio is kept)" if c.doublet else ""))  # fmt: skip
+    elif c.fix_area:
+        out.append("Area: fixed")
+    else:
+        out.append("Area: free, ≥ 0")
+    if c.shape == "la":
+        out.append(f"LA line shape: α {c.la_alpha:.2f} · β {c.la_beta:.2f} · m {c.la_m:.2f} eV")
+    if hits:
+        out.append("⚠ At limit: " + ", ".join(hits) + " (the fitted value sits on its bound, within 0.001 eV)")
+    if not_significant:
+        out.append("Not significant: its area is below 3σ of itself")
+    return out
+
+
+def status_cell(model: FitModel, c: Any, shift: float, limits: Any, lo_eV: float | None, hi_eV: float | None,
+                hits: list[str], not_significant: bool) -> str:  # fmt: skip
+    """The HTML of one Status cell: the short line (flags amber) with the full constraint list as its hover."""
+    parts, flags = status_parts(model, c, hits, not_significant)
+    full = "\n".join(status_details(model, c, shift, limits, lo_eV, hi_eV, hits, not_significant))
+    bits = [html.escape(x) for x in parts]
+    bits += [AMBER_SPAN.format(cls="kabal-xps-fit-at-limit" if "⚠" in f else "kabal-xps-fit-not-sig", text=html.escape(f)) for f in flags]
+    return f"<span class='kabal-xps-fit-status' title='{html.escape(full, quote=True)}'>{' · '.join(bits)}</span>"
+
+
 class FitStep:
     """The widgets of step ③ and their callbacks; ``section`` gives the store, the sample, the region and the axis shown."""
 
@@ -183,6 +293,9 @@ class FitStep:
         self.doublets_btn = pn.widgets.Button(name="Doublet table…", css_classes=["kabal-xps-fit-doublets"], **btn)
         self.next_btn = pn.widgets.Button(name="Next: ④ Quantify →", css_classes=["kabal-xps-fit-next"], visible=False, **btn)
         self.states_btn = pn.widgets.Button(name="Chemical states…", css_classes=["kabal-xps-fit-states"], **btn)
+        # round 1122d: the constraint columns of the components table, hidden by default; the choice is kept for the session
+        self.constraints_btn = pn.widgets.Button(name=CONSTRAINTS_CLOSED, css_classes=["kabal-xps-fit-constraints"], **btn)
+        self.show_constraints = False
         # 2026-11-21 (third round): components from the chemical-state library, centres within ± the window (also used by "Apply
         # this fit model to ticked samples")
         self.seed_btn = pn.widgets.Button(name="Seed from chemical states", css_classes=["kabal-xps-fit-seed"], **btn)
@@ -220,12 +333,14 @@ class FitStep:
         )  # fmt: skip
         self.table = pn.widgets.Tabulator(
             pd.DataFrame(columns=TABLE_COLUMNS), show_index=False, selectable=1, sizing_mode="stretch_width", theme="simple",
-            editors=self._table_editors([]), layout="fit_data_stretch", margin=(8, 0, 0, 0),
+            editors=self._table_editors([]), layout="fit_columns", margin=(8, 0, 0, 0), hidden_columns=list(CONSTRAINT_COLUMNS),
+            widths=dict(TABLE_WIDTHS), stylesheets=[TABLE_CSS],
             css_classes=["kabal-xps-fit-table"], header_tooltips={
                 "State": "Chemical state: the species this component stands for (your project's list: Chemical states…)",
                 "Centre (eV)": "Binding energy of the peak (the 2p3/2 of a doublet)", "FWHM (eV)": "Full width at half maximum",
                 "% Lor.": "% Lorentzian: 0 = Gaussian, 100 = Lorentzian; 30 = GL(30)", "Area": "Fitted area (both partners of a doublet)",
-                "± 1σ": "Standard uncertainty of the area from the fit", "Status": "Fixed or linked values, and significance",
+                "± 1σ": "Standard uncertainty of the area from the fit",
+                "Status": "Constraints in short (links, locks) and flags: ⚠ at limit, not significant; hover a cell for the full list",
                 "± eV": "Centre window: the centre stays within ± this of its library energy (empty = anywhere in the fit range)",
                 "FWHM min": "Smallest FWHM this component may take (empty = the project's limit)",
                 "FWHM max": "Largest FWHM this component may take (empty = the project's limit)",
@@ -236,7 +351,7 @@ class FitStep:
                 "ΔBE (eV)": "Offset of a linked centre: this centre − the centre it follows",
                 "Area link": "own area, or → another component: this area = k × that area (a doublet's own partner ratio is kept)",
                 "Area k": "Ratio of a linked area: this area ÷ the area it follows",
-            }, formatters={"Status": {"type": "html"}},
+            }, formatters={"Status": {"type": "html"}, "FWHM lock": {"type": "tickCross"}},
         )  # fmt: skip
         self.table_help = _help("table")
 
@@ -409,7 +524,8 @@ class FitStep:
             pn.Row(self.detect_btn, self.weak, self.next_btn, margin=0, styles={"flex-wrap": "wrap", "align-items": "center"}),
             pn.Row(self.seed_btn, self.seed_window, margin=(8, 0, 0, 0), styles={"flex-wrap": "wrap", "align-items": "flex-end"}),
             self.seed_choose_box, self.seed_fallback, self.seed_note,
-            pn.Row(self.add_btn, self.place_btn, self.fit_btn, self.clear_btn, self.doublets_btn, self.states_btn, margin=(8, 0, 0, 0),
+            pn.Row(self.add_btn, self.place_btn, self.fit_btn, self.clear_btn, self.doublets_btn, self.states_btn,
+                   self.constraints_btn, margin=(8, 0, 0, 0),
                    styles={"flex-wrap": "wrap"}),
             self.detect_ask,
             self.buttons_help, self.doublet_popover, self.state_popover, self.table, self.table_help, self.details, self.metrics, self.models_box, self.limits_row,
@@ -435,6 +551,7 @@ class FitStep:
         self.doublet_reset.on_click(lambda _e: self.s._safe(self.reset_doublet_table))
         self.doublet_add.on_click(lambda _e: self.s._safe(self._add_doublet_row))
         self.states_btn.on_click(lambda _e: self.s._safe(self.toggle_state_table))
+        self.constraints_btn.on_click(lambda _e: self.s._safe(lambda: self.set_constraints_visible(not self.show_constraints)))
         self.state_add.on_click(lambda _e: self.s._safe(self._add_state_row))
         self.state_save.on_click(lambda _e: self.s._safe(self.save_state_table))
         self.state_close.on_click(lambda _e: setattr(self.state_popover, "visible", False))
@@ -1144,6 +1261,14 @@ class FitStep:
         return build_fit_figure(e, y, comps, env, label, shift, calibrated, note, stale, store.hover_info(aid, e), sigma,
                                 component_info=links)  # fmt: skip
 
+    def set_constraints_visible(self, show: bool) -> None:
+        """Show (▾) or hide (▸) the constraint columns after the nine default ones; editing works in both views (round 1122d)."""
+        self.show_constraints = bool(show)
+        self.constraints_btn.name = CONSTRAINTS_OPEN if show else CONSTRAINTS_CLOSED
+        # collapsed: the nine columns share the card's width (no sideways scroll); expanded: each column at its content's width
+        self.table.layout = "fit_data_stretch" if show else "fit_columns"
+        self.table.hidden_columns = [] if show else list(CONSTRAINT_COLUMNS)
+
     def link_hover(self, c: Any) -> str:
         """The links of one component for its hover (round 1122c follow-up), e.g. "centre → PS4 3- +1.30 eV · FWHM = PS4 3-"."""
         d = describe_links(self.model, c)
@@ -1155,11 +1280,19 @@ class FitStep:
         sigma = (self.result or {}).get("sigma") or {} if not self.stale else {}
         not_sig = set((self.result or {}).get("not_significant") or []) if not self.stale else set()
         shift = self._shift()
+        # round 1122d: checked on the values shown whenever there are components (before, only for a current fit: a fit made outdated
+        # by a later change showed values on their bounds as "free")
         at_limit: dict[str, list[str]] = {}
-        if self.result is not None and not self.stale and self.model.components:
+        limits: Any = None
+        lo_hi: tuple[float | None, float | None] = (None, None)
+        if self.model.components:
             try:
                 store, aid, key = self._ctx
                 at_limit = store.components_at_limit(aid, key)
+                limits = store.fit_limits()
+                e = store.subtracted(aid, key)[0]
+                if e.size:
+                    lo_hi = (float(e.min()), float(e.max()))
             except XpsStoreError:
                 at_limit = {}
         anchor = shared_fwhm_anchor(self.model)
@@ -1169,30 +1302,8 @@ class FitStep:
             s_area = sigma.get(f"{c.cid}.area")
             if s_area is not None and c.doublet:
                 s_area *= 1.0 + c.ratio
-            status = []
             links = describe_links(self.model, c)
-            if c.center_ref:
-                status.append(f"centre linked {links.get('centre', '')}".strip())
-            elif c.fix_center:
-                status.append("centre fixed")
-            elif c.center_min is not None and c.center_max is not None:
-                status.append(f"centre ± {(c.center_max - c.center_min) / 2:.2g} eV")
-            if c.fwhm_ref:
-                status.append(f"FWHM linked {links.get('fwhm', '')}".strip())
-            elif c.fix_fwhm:
-                status.append("FWHM fixed")
-            if c.area_ref:
-                status.append(f"area linked {links.get('area', '')}".strip())
-            elif c.fix_area:
-                status.append("area fixed")
-            if c.shape == "la":
-                status.append(f"LA α {c.la_alpha:.2f} · β {c.la_beta:.2f} · m {c.la_m:.2f} eV")
-            if c.cid in not_sig:
-                status.append("not significant")
-            status_html = html.escape(", ".join(status) or "free")
-            if c.cid in at_limit:
-                status_html += (f"{', ' if status else ' · '}<span class='kabal-xps-fit-at-limit' style='color:#b45309; font-weight:600;'>"
-                                f"⚠ at limit ({html.escape(', '.join(at_limit[c.cid]))})</span>")  # fmt: skip
+            status_html = status_cell(self.model, c, shift, limits, *lo_hi, at_limit.get(c.cid, []), c.cid in not_sig)
             window = (round((c.center_max - c.center_min) / 2, 3) if c.center_min is not None and c.center_max is not None
                       and c.center_ref is None and not c.fix_center else "")  # fmt: skip
             link = LINK_SHARED if anchor is not None else (name_of.get(c.fwhm_ref, LINK_OWN) if c.fwhm_ref else LINK_OWN)
@@ -1202,12 +1313,12 @@ class FitStep:
                 if c.doublet and c.ratio > 0
                 else "—"
             )
-            rows.append([
-                c.name, c.state or "", round(c.center + shift, 3), links.get("centre", CENTER_FREE),
-                round(c.center_offset, 3) if c.center_ref else "", window, round(c.fwhm, 3),
-                "" if c.fwhm_min is None else round(c.fwhm_min, 3), "" if c.fwhm_max is None else round(c.fwhm_max, 3), bool(c.fix_fwhm),
-                link, round(c.mix, 1), f"{c.total_area:.0f}", links.get("area", LINK_OWN), round(c.area_ratio, 4) if c.area_ref else "",
+            rows.append([  # COMPACT_COLUMNS, then CONSTRAINT_COLUMNS
+                c.name, c.state or "", round(c.center + shift, 3), round(c.fwhm, 3), round(c.mix, 1), f"{c.total_area:.0f}",
                 "—" if s_area is None else f"{s_area:.0f}", dbl, status_html,
+                links.get("centre", CENTER_FREE), round(c.center_offset, 3) if c.center_ref else "", window,
+                "" if c.fwhm_min is None else round(c.fwhm_min, 3), "" if c.fwhm_max is None else round(c.fwhm_max, 3), bool(c.fix_fwhm),
+                link, links.get("area", LINK_OWN), round(c.area_ratio, 4) if c.area_ref else "",
             ])  # fmt: skip
         self._loading = True
         try:
@@ -1329,4 +1440,4 @@ class FitStep:
         )
 
 
-__all__ = ["CONTROL_HELP", "TABLE_COLUMNS", "FitStep"]
+__all__ = ["COMPACT_COLUMNS", "CONSTRAINT_COLUMNS", "CONTROL_HELP", "TABLE_COLUMNS", "FitStep", "status_cell", "status_parts"]

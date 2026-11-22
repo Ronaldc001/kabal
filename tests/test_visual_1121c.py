@@ -182,7 +182,7 @@ def test_visual_seed_from_chemical_states_and_far_warning(page: Page, xps_server
     _until(page, lambda: "not significant" in _table(page), tries=100)
     table = _table(page)
     _log("Fit table after seeding: " + " | ".join(" ".join(r.split()) for r in table.splitlines() if r.strip()))
-    assert "not significant" in table and "centre ± 0.3 eV" in table
+    assert "not significant" in table  # round 1122d: the centre window is in the Status hover and in Constraints ▸
     _shot(page, ".kabal-xps-step-fit", "x1121c_p5_seeded.png")
 
 

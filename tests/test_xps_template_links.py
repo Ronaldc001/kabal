@@ -17,12 +17,13 @@ import pytest
 
 from kabal.core.xps.background import BackgroundSpec
 from kabal.core.xps.calibration import Calibration
-from kabal.core.xps.fit import Component, describe_links, link_dependents
+from kabal.core.xps.fit import Component, FitLimits, FitModel, components_at_limit, describe_links, link_dependents
 from kabal.core.xps.formats_phi import parse_phi_bytes
 from kabal.core.xps.states import StateName
 from kabal.core.xps.templates import FitTemplate, TemplateState, build_model, fit_parsimonious, template_from_model
 from kabal.storage.xps import XpsStore, XpsStoreError
 from kabal.ui.app import KabalApp
+from kabal.ui.xps_fit_step import COMPACT_COLUMNS, CONSTRAINT_COLUMNS, TABLE_COLUMNS, status_cell, status_parts
 from tests.test_xps_ui import app  # noqa: F401  (the app fixture is used by name)
 from tests.xps_fixtures import Region, axis, build_phi, gaussian
 
@@ -233,7 +234,6 @@ def test_apply_writes_only_into_the_active_analysis_and_refuses_mixed_pe(app: Ka
 
 
 def test_step3_table_shows_and_edits_centre_and_area_links(app: KabalApp) -> None:  # noqa: F811
-    from kabal.ui.xps_fit_step import TABLE_COLUMNS
 
     store = XpsStore(app.catalog)
     store.save_state_names(LIB_P)
@@ -249,6 +249,13 @@ def test_step3_table_shows_and_edits_centre_and_area_links(app: KabalApp) -> Non
     t = fs.table.value
     assert list(t.columns) == TABLE_COLUMNS and list(t["Centre link"]) == ["free"] * 3 and list(t["Area link"]) == ["own"] * 3
     assert fs.table.editors["Centre link"]["values"] == ["free", "locked", "→ PS4 3-", "→ P2S7 4-", "→ Li3P"]
+    # round 1122d: nine columns by default, the constraint columns behind "Constraints ▸" (the same button hides them again)
+    assert fs.table.hidden_columns == CONSTRAINT_COLUMNS and fs.constraints_btn.name == "Constraints ▸"
+    assert fs.table.layout == "fit_columns"
+    fs.constraints_btn.clicks += 1
+    assert fs.table.hidden_columns == [] and fs.constraints_btn.name == "Constraints ▾" and fs.show_constraints
+    fs.constraints_btn.clicks += 1
+    assert fs.table.hidden_columns == CONSTRAINT_COLUMNS and fs.constraints_btn.name == "Constraints ▸"
     row = {s: i for i, s in enumerate(t["State"])}
     fs.on_table_edit("Centre link", row[P2S7], "→ PS4 3-")
     fs.on_table_edit("ΔBE (eV)", row[P2S7], "1.30")
@@ -257,7 +264,7 @@ def test_step3_table_shows_and_edits_centre_and_area_links(app: KabalApp) -> Non
     fs.on_table_edit("FWHM link", row[LI3P], store.fit_model(aid, _key(store, aid)).components[row[PS4]].name)
     t = fs.table.value
     assert t.iloc[row[P2S7]]["Centre link"] == "→ PS4 3- +1.30 eV" and t.iloc[row[P2S7]]["ΔBE (eV)"] == 1.3
-    assert "centre linked → PS4 3- +1.30 eV" in t.iloc[row[P2S7]]["Status"]
+    assert "→ PS4 3- +1.30 eV" in t.iloc[row[P2S7]]["Status"]
     assert t.iloc[row[LI3P]]["Area link"] == "→ PS4 3- ×0.25" and t.iloc[row[LI3P]]["Area k"] == 0.25
     m = store.fit_model(aid, _key(store, aid))
     assert fs.link_hover(m.components[row[P2S7]]) == "centre → PS4 3- +1.30 eV"
@@ -272,3 +279,53 @@ def test_step3_table_shows_and_edits_centre_and_area_links(app: KabalApp) -> Non
     box.name_input.value = TEMPLATE
     box.save_btn.clicks += 1
     assert "centre → PS4 3- +1.30 eV" in box.summary.object and "area → PS4 3- ×0.25" in box.summary.object
+
+
+# ------------------------------------------------------------------------------------------------- round 1122d: Status and "at limit"
+
+
+def _model() -> FitModel:
+    a = Component("c1", "P 2p #1", 129.5, fwhm=0.8, area=4000.0, state=PS4)
+    b = Component("c2", "P 2p #2", 127.7, fwhm=0.8, area=1000.0, state=P2S7, center_ref="c1", center_offset=-1.8, fix_fwhm=True)
+    c = Component("c3", "P 2p #3", 125.0, fwhm=0.8, area=1000.0, state=LI3P, area_ref="c1", area_ratio=0.25)
+    d = Component("c4", "P 2p #4", 131.0, fwhm=1.5, area=500.0, fwhm_min=0.5, fwhm_max=1.5)
+    return FitModel([a, b, c, d])
+
+
+def test_table_columns_default_nine_then_constraints() -> None:
+    assert COMPACT_COLUMNS == ["Name", "State", "Centre (eV)", "FWHM (eV)", "% Lor.", "Area", "± 1σ", "Doublet", "Status"]
+    assert TABLE_COLUMNS == [*COMPACT_COLUMNS, *CONSTRAINT_COLUMNS] and len(CONSTRAINT_COLUMNS) == 9
+
+
+def test_status_short_line_for_link_lock_ratio_at_limit_and_not_significant() -> None:
+    m = _model()
+    a, b, c, d = m.components
+    assert status_parts(m, b, [], False) == (["→ PS4 3- −1.80 eV", "FWHM locked"], [])
+    assert status_parts(m, c, [], False) == (["area = 0.25 × PS4 3-"], [])
+    assert status_parts(m, d, ["FWHM max"], False) == (["free"], ["FWHM at limit ⚠"])
+    assert status_parts(m, a, ["centre min"], False) == (["free"], ["centre at limit ⚠"])
+    assert status_parts(m, a, [], True) == ([], ["not significant"])
+    cell = status_cell(m, d, 0.0, FitLimits(), 120.0, 140.0, ["FWHM max"], False)
+    assert "free · <span class='kabal-xps-fit-at-limit'" in cell and "color:#b45309" in cell  # amber
+    assert "FWHM: free between 0.5 and 1.5 eV (this component)" in cell and "At limit: FWHM max" in cell  # the hover
+    cell = status_cell(m, a, 0.0, FitLimits(), 120.0, 140.0, [], True)
+    assert "kabal-xps-fit-not-sig" in cell and "color:#b45309" in cell
+
+
+def test_at_limit_within_one_millielectronvolt() -> None:
+    """A free FWHM within 0.001 eV of its min or max, or a centre on its window edge, is "at limit"; 0.002 eV inside is not."""
+    m = _model()
+    d = m.components[3]
+    lo, hi = 120.0, 140.0
+    assert components_at_limit(m, lo, hi, FitLimits()).get("c4") == ["FWHM max"]
+    d.fwhm = 1.5 - 0.0009
+    assert components_at_limit(m, lo, hi, FitLimits()).get("c4") == ["FWHM max"]
+    d.fwhm = 1.5 - 0.002
+    assert "c4" not in components_at_limit(m, lo, hi, FitLimits())
+    d.fwhm, d.fwhm_min, d.fwhm_max = 0.5, None, None  # the project's 0.5 eV minimum
+    assert components_at_limit(m, lo, hi, FitLimits()).get("c4") == ["FWHM min"]
+    d.fwhm, d.center_min, d.center_max = 1.0, 130.7, 131.3
+    d.center = 131.3
+    assert components_at_limit(m, lo, hi, FitLimits()).get("c4") == ["centre max"]
+    d.center = 131.298
+    assert "c4" not in components_at_limit(m, lo, hi, FitLimits())

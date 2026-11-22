@@ -73,6 +73,27 @@ def _to_fit(page: Page, url: str, sample: str, line: str) -> None:
     _until(page, lambda: page.locator(".kabal-xps-fit-seed").count() > 0, tries=100)
 
 
+def _expand_constraints(page: Page) -> None:
+    """Round 1122d: the constraint columns are behind "Constraints ▸"."""
+    page.locator(".kabal-xps-fit-constraints .bk-btn").first.click()
+    visual_wait.idle(page)
+    _until(page, lambda: "Constraints ▾" in _deep_text(page, ".kabal-xps-fit-constraints"), tries=100)
+
+
+def _visible_headers(page: Page) -> list[str]:
+    return page.locator(".kabal-xps-fit-table").first.evaluate(
+        "el => { const r = el.shadowRoot || el; const out = []; const walk = n => { if (!n) return; "
+        "if (n.classList && n.classList.contains('tabulator-col') && n.offsetWidth > 0) { "
+        "const t = n.querySelector('.tabulator-col-title'); if (t && t.textContent.trim()) out.push(t.textContent.trim()); } "
+        "if (n.shadowRoot) walk(n.shadowRoot); for (const c of n.children || []) walk(c); }; walk(r); return out; }"
+    )
+
+
+def _table_overflow(page: Page) -> list[int]:
+    """``[scrollWidth, clientWidth]`` of the table's scrolling body."""
+    return page.locator(".kabal-xps-fit-table .tabulator-tableholder").first.evaluate("el => [el.scrollWidth, el.clientWidth]")
+
+
 def test_visual_seed_with_p2p3_2_entries(page: Page, seed_server: str) -> None:
     _to_fit(page, seed_server, "B22_prist_01", "P 2p")
     _until(page, lambda: "PS4 3-" in _deep_text(page, ".kabal-xps-fit-seed-choose"), tries=100)
@@ -113,6 +134,8 @@ def series_server(tmp_path: Path) -> Generator[str, None, None]:
 def test_visual_constraints_and_template_applied_to_three_samples(page: Page, series_server: str) -> None:
     _to_fit(page, series_server, "B21_prist_01", "S 2p")
     _until(page, lambda: "Li2S" in _deep_text(page, ".kabal-xps-fit-table"), tries=100)
+    _expand_constraints(page)
+    _until(page, lambda: "FWHM min" in _deep_text(page, ".kabal-xps-fit-table"), tries=100)
     table = _deep_text(page, ".kabal-xps-fit-table")
     assert all(h in table for h in ("± eV", "FWHM min", "FWHM max", "FWHM lock", "FWHM link")) and "shared (region)" in table
     assert "Li2S" in _deep_text(page, ".kabal-xps-fit-seed-choose") and "PS4 3-" in _deep_text(page, ".kabal-xps-fit-seed-choose")
@@ -225,14 +248,53 @@ def links_server(tmp_path: Path) -> Generator[str, None, None]:
         _stop(srv)
 
 
+def test_visual_components_table_compact_and_constraints(page: Page, links_server: str) -> None:
+    """Round 1122d: nine columns by default with no sideways scroll at 1280 px; "Constraints ▸" adds the nine constraint columns after
+    them and hides them again; Status = the constraints in short, the full list in its hover."""
+    from kabal.ui.xps_fit_step import COMPACT_COLUMNS, CONSTRAINT_COLUMNS
+
+    _to_fit(page, links_server, "B22_prist_01", "P 2p")  # 1280 px wide
+    _until(page, lambda: "→ PS4 3- +1.30 eV" in _deep_text(page, ".kabal-xps-fit-table"), tries=150)
+    _until(page, lambda: _visible_headers(page) == COMPACT_COLUMNS, tries=100)
+    assert _visible_headers(page) == COMPACT_COLUMNS
+    sw, cw = _table_overflow(page)
+    assert sw <= cw + 1, f"sideways overflow at 1280 px: {sw} > {cw}"
+    table = _deep_text(page, ".kabal-xps-fit-table")
+    assert "area = 0.25 × PS4 3-" in table and "FWHM = PS4 3-" in table
+    titles = page.locator(".kabal-xps-fit-table").first.evaluate(
+        "el => { const r = el.shadowRoot || el; const out = []; const walk = n => { if (!n) return; "
+        "if (n.classList && n.classList.contains('kabal-xps-fit-status')) out.push(n.getAttribute('title') || ''); "
+        "if (n.shadowRoot) walk(n.shadowRoot); for (const c of n.children || []) walk(c); }; walk(r); return out; }"
+    )
+    assert any("Centre: linked, = PS4 3- +1.30 eV" in t for t in titles) and any("FWHM: free between" in t for t in titles)
+    assert "Constraints ▸" in _deep_text(page, ".kabal-xps-fit-constraints")
+    page.mouse.move(1275, 2295)
+    page.locator(".kabal-xps-step-fit").first.screenshot(path=str(ARTIFACTS / "xps_1122d_table_collapsed.png"))
+    _expand_constraints(page)
+    _until(page, lambda: _visible_headers(page) == [*COMPACT_COLUMNS, *CONSTRAINT_COLUMNS], tries=100)
+    page.mouse.move(1275, 2295)
+    page.locator(".kabal-xps-step-fit").first.screenshot(path=str(ARTIFACTS / "xps_1122d_table_expanded.png"))
+    holder = page.locator(".kabal-xps-fit-table .tabulator-tableholder").first  # expanded, the table scrolls sideways in the card
+    holder.evaluate("el => { el.scrollLeft = el.scrollWidth; }")
+    visual_wait.idle(page)
+    page.locator(".kabal-xps-fit-table").first.screenshot(path=str(ARTIFACTS / "xps_1122d_table_expanded_right.png"))
+    holder.evaluate("el => { el.scrollLeft = 0; }")
+    page.locator(".kabal-xps-fit-constraints .bk-btn").first.click()  # the same button hides them again
+    visual_wait.idle(page)
+    _until(page, lambda: _visible_headers(page) == COMPACT_COLUMNS, tries=100)
+    assert "Constraints ▸" in _deep_text(page, ".kabal-xps-fit-constraints")
+
+
 def test_visual_components_table_shows_links(page: Page, links_server: str) -> None:
     _to_fit(page, links_server, "B22_prist_01", "P 2p")
     page.set_viewport_size({"width": 1920, "height": 2300})  # the 18 columns side by side
     visual_wait.idle(page)
     _until(page, lambda: "→ PS4 3- +1.30 eV" in _deep_text(page, ".kabal-xps-fit-table"), tries=150)
+    _expand_constraints(page)
+    _until(page, lambda: "Area k" in _deep_text(page, ".kabal-xps-fit-table"), tries=100)
     table = _deep_text(page, ".kabal-xps-fit-table")
     assert all(h in table for h in ("Centre link", "ΔBE (eV)", "Area link", "Area k"))
-    assert "→ PS4 3- ×0.25" in table and "centre linked → PS4 3- +1.30 eV" in table
+    assert "→ PS4 3- ×0.25" in table and "→ PS4 3- +1.30 eV" in table
     hovers = page.locator(".kabal-xps-card .js-plotly-plot").first.evaluate("gd => gd.data.map(t => t.hovertemplate || '')")
     assert any("centre → PS4 3- +1.30 eV" in h for h in hovers) and any("area → PS4 3- ×0.25 · FWHM = PS4 3-" in h for h in hovers)
     page.mouse.move(1915, 2295)
