@@ -56,6 +56,9 @@ from kabal.ui.busy import (
     set_busy_controller,
 )
 from kabal.ui.catalog_sidebar import CatalogSidebar, format_experiment_row_label
+from kabal.ui.clean_plots import SESSION_KEY as CLEAN_PLOTS_KEY
+from kabal.ui.clean_plots import CleanPlots
+from kabal.ui.clean_plots import is_menu_item as is_clean_plots_item
 from kabal.ui.compare_view import CompareView
 from kabal.ui.dashboard_view import DashboardView
 from kabal.ui.dialogs import (
@@ -270,6 +273,15 @@ class KabalApp:
         self.busy = BusyController()
         #: the "✎ Edit legend" toggle next to every plot's legend (the user's answer of 2026-11-19)
         self.legend_mode = LegendModeBridge()
+        # 1123f: "Clean plots" (no editing chrome on any plot): a user preference remembered with the session, suspended while a legend is
+        # being edited
+        try:
+            clean_pref = bool(load_session_state().get(CLEAN_PLOTS_KEY))
+        except Exception:  # a broken session file never stops the app; logged
+            logger.exception("Could not read the Clean plots preference")
+            clean_pref = False
+        self.clean_plots = CleanPlots(clean_pref, on_change=lambda _on: self._clean_plots_changed())
+        self.legend_mode.on_editing = self.clean_plots.set_editing
         self.busy.on_error_notification = self.notify_error
         set_busy_controller(self.busy)
 
@@ -964,10 +976,17 @@ class KabalApp:
             f"{'✓ ' if pscale.get_default() == k else ''}Potential scale: {SCALE_LABELS[k]}"
             for k in (SCALE_REFERENCE, SCALE_LI)
         ]
+        clean = self.clean_plots.menu_item() if hasattr(self, "clean_plots") else None  # 1123f: next to New / Open project
         return [
-            "New Project", "Open Project", "Save Copy...", "Download .batdb", "Compact Project", "Show Log", "Composition dictionary…", None,
-            *scale_items,
+            "New Project", "Open Project", *([clean] if clean else []), "Save Copy...", "Download .batdb", "Compact Project", "Show Log",
+            "Composition dictionary…", None, *scale_items,
         ]  # fmt: skip
+
+    def _clean_plots_changed(self) -> None:
+        """The Clean plots preference changed (menu, top-bar toggle or Ctrl+Shift+L): tick the menu item and remember it."""
+        if hasattr(self, "_project_menu"):
+            self._project_menu.items = self._project_menu_items()
+        self._save_current_session()
 
     def _set_project_scale(self, mode: str) -> None:
         """The project default potential scale (Project ▾ menu): stored in the project, applied to every plot that does not override
@@ -1433,6 +1452,7 @@ class KabalApp:
                 "active_xrd_scan_id": self.experiment_view.active_sample_scan_id,
                 "active_xps_id": self.experiment_view.active_sample_xps_id,
                 "mode": str(mode_val).lower(),
+                CLEAN_PLOTS_KEY: bool(self.clean_plots.on) if hasattr(self, "clean_plots") else False,  # 1123f
                 "view_settings": {
                     "cycle_mode": getattr(self.experiment_view, "cycle_mode", "All"),
                     "current_single_cycle": getattr(self.experiment_view, "current_single_cycle", 1),
@@ -2929,6 +2949,9 @@ class KabalApp:
 
         def handle_project_menu(event: Any) -> None:
             action = getattr(event, "new", None) or str(event)
+            if is_clean_plots_item(action):  # 1123f: a display preference, never blocked by a busy task
+                self.clean_plots.set(not self.clean_plots.on)
+                return
             if self._notify_busy(action):  # never a silent no-op: the click was received, say why nothing happens
                 return
             if action == "New Project":
@@ -2966,6 +2989,7 @@ class KabalApp:
             self.mode_switch,
             pn.Spacer(),
             self._project_title_pane,
+            self.clean_plots.toggle,
             project_menu,
             import_btn,
             sizing_mode="stretch_width",
@@ -3393,7 +3417,7 @@ class KabalApp:
             ],
             raw_css=[CSS_FIELD_STYLES],
             modal=[self._modal_container],
-            sidebar=[self.busy.bridge, self.legend_mode],
+            sidebar=[self.busy.bridge, self.legend_mode, self.clean_plots.bridge],
         )
 
     def dispose(self) -> None:

@@ -73,9 +73,12 @@ def test_the_factor_scales_every_trace_alike_and_keeps_the_spacing(k: float) -> 
     one = xp.build_cascade_figure(traces, normalised=True)
     fig = xp.build_cascade_figure(traces, normalised=True, y_scale=k)
     assert _labels(fig) == pytest.approx(_labels(one))  # the baselines (and so the spacing) do not move
+    top = fig.layout.yaxis.range[1]
+    assert top == pytest.approx(one.layout.yaxis.range[1])  # 1123f: the frame is the one of ×1
     for a, b in zip(_lines(one), _lines(fig), strict=True):
         base = np.percentile(np.asarray(a.y), 5)  # the drawn baseline of that trace (shift included)
-        assert np.asarray(b.y) == pytest.approx(base + k * (np.asarray(a.y) - base), abs=1e-6)
+        expected = np.minimum(base + k * (np.asarray(a.y) - base), top)  # 1123f: cut at the frame's top edge
+        assert np.asarray(b.y) == pytest.approx(expected, abs=1e-6)
         assert list(b.customdata) == pytest.approx(list(a.customdata))  # the hover keeps the values before the factor
 
 
@@ -142,11 +145,13 @@ def test_the_ordered_stack_scales_clips_notes_and_pads() -> None:
     one, five, cut = _ordered(), _ordered(5), _ordered(5, clip=True)
     assert list(one.layout.yaxis.tickvals) == list(five.layout.yaxis.tickvals) == [0, 1, 2, 3, 4]  # rows stay one apart
     a, b = np.asarray(_lines(one)[2].y), np.asarray(_lines(five)[2].y)
-    assert b - 2 == pytest.approx(5 * (a - 2), abs=1e-6)
+    top = five.layout.yaxis.range[1]
+    assert top == pytest.approx(one.layout.yaxis.range[1])  # 1123f: the frame of ×1, every pattern cut at its top
+    assert b - 2 == pytest.approx(np.minimum(5 * (a - 2) + 2, top) - 2, abs=1e-6)
     assert _note(five) == ["×5"] and not _note(one)
     assert all(max(t.y) <= i + 1 + 1e-9 for i, t in enumerate(_lines(cut)[:-1]))
     lo, hi = five.layout.yaxis.range
-    assert min(_lines(five)[0].y) > lo and max(_lines(five)[-1].y) < hi  # nothing cut by the axis range
+    assert min(_lines(five)[0].y) > lo and max(_lines(five)[-1].y) <= hi + 1e-9  # nothing above the frame
 
 
 # --------------------------------------------------------------------------------------------------------- every trace a label

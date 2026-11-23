@@ -88,7 +88,8 @@ def test_two_phases_with_distinct_peaks_are_both_drawn_with_their_own_symbol_and
     assert set(got) == {"A", "B"}
     assert len(got["A"][0].x) == 3 and len(got["B"][0].x) == 3
     assert got["A"][0].marker.color == "#1f77b4" and got["B"][0].marker.color == "#d62728"
-    assert set(got["A"][0].marker.symbol) == {"circle"} and set(got["B"][0].marker.symbol) == {"triangle-up"}
+    # 1123f: one symbol per trace (the legend draws exactly the plotted marker)
+    assert got["A"][0].marker.symbol == "circle" and got["B"][0].marker.symbol == "triangle-up"
 
 
 def test_a_shared_peak_is_ambiguous_symbols_side_by_side_and_every_candidate_in_the_hover() -> None:
@@ -103,16 +104,18 @@ def test_a_shared_peak_is_ambiguous_symbols_side_by_side_and_every_candidate_in_
     assert mk.ambiguous and "A (Δ2θ" in mk.hover and "B (Δ2θ" in mk.hover and "score" in mk.hover
     fig = _cascade([marks])
     got = _identified(fig)
-    xa = [x for x in got["A"][0].x if abs(x - shared_tt) < 0.5]
-    xb = [x for x in got["B"][0].x if abs(x - shared_tt) < 0.5]
-    ya = [y for x, y in zip(got["A"][0].x, got["A"][0].y, strict=True) if abs(x - shared_tt) < 0.5]
-    yb = [y for x, y in zip(got["B"][0].x, got["B"][0].y, strict=True) if abs(x - shared_tt) < 0.5]
+    # 1123f: each phase has a filled and a hollow (ambiguous) trace; the points of both together
+    pts = {k: [(x, y) for t in got[k] for x, y in zip(t.x, t.y, strict=True)] for k in ("A", "B")}
+    xa = [x for x, _y in pts["A"] if abs(x - shared_tt) < 0.5]
+    xb = [x for x, _y in pts["B"] if abs(x - shared_tt) < 0.5]
+    ya = [y for x, y in pts["A"] if abs(x - shared_tt) < 0.5]
+    yb = [y for x, y in pts["B"] if abs(x - shared_tt) < 0.5]
     assert len(xa) == len(xb) == 1 and xa[0] != xb[0]  # side by side …
     assert abs(xa[0] - shared_tt) == pytest.approx(xp.AMBIGUOUS_DX_DEG / 2) and abs(xb[0] - shared_tt) == pytest.approx(
         xp.AMBIGUOUS_DX_DEG / 2
     )
     assert ya == pytest.approx(yb)  # … at one height
-    assert any(s.endswith("-open") for s in got["A"][0].marker.symbol)  # hollow = ambiguous
+    assert any(t.marker.symbol == "circle-open" for t in got["A"])  # hollow = ambiguous (a trace of its own, 1123f)
 
 
 def test_the_toggles_hide_a_phase_and_the_question_marks() -> None:

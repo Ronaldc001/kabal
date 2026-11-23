@@ -954,8 +954,18 @@ def apply_line_styles(fig: go.Figure, template: FigureTemplate, styles: Mapping[
         key = trace_key(trace)
         if not key:
             continue
-        style = pl.resolve_line_style(styles, key, trace_group(trace)) if styles else {}
-        if not style and not template_on:
+        meta = _meta(trace)
+        if "kabal_identify" in meta or meta.get("kabal_ref"):
+            # 1123f: an XRD phase's symbols and sticks keep their own symbol, fill, size and outline (the legend shows exactly the plotted
+            # marker); only a style set for that phase itself changes them, never the template or the whole-plot style
+            own = dict(styles.get(key) or {}) if styles else {}
+            own.pop("mode", None)
+            if not own:
+                continue
+            style = own
+        else:
+            style = pl.resolve_line_style(styles, key, trace_group(trace)) if styles else {}
+        if not style and not template_on and not ("kabal_identify" in meta or meta.get("kabal_ref")):
             continue
         mode = style.get("mode") or (t.curve_mode if t.curve_mode != "as_built" else None)
         if mode:

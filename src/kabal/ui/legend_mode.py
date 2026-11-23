@@ -140,6 +140,8 @@ class LegendModeBridge(pn.reactive.ReactiveHTML):
 
     def __init__(self, **params: Any) -> None:
         super().__init__(margin=0, width=0, height=0, **params)
+        #: 1123f: told whether any plot is in edit mode (Clean plots is suspended while a legend is edited)
+        self.on_editing: Any = None
 
     @param.depends("toggle", watch=True)
     def _on_toggle(self) -> None:
@@ -164,3 +166,8 @@ class LegendModeBridge(pn.reactive.ReactiveHTML):
     def sync(self) -> None:
         """Send the panes in edit mode to the browser."""
         self.editing = sorted(p.style_order for p in app_style.panes_in_legend_edit())
+        if self.on_editing is not None:
+            try:
+                self.on_editing(bool(self.editing))
+            except Exception:  # a display preference never breaks the edit mode; logged
+                logger.exception("Could not suspend Clean plots for the legend edit")

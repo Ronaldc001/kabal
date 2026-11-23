@@ -68,18 +68,25 @@ UNIDENTIFIED_NAME = "? unidentified"
 
 def draw_peak_marks(
     fig: go.Figure, tr: Trace, axis: str, window: Any, to_plot: Any, gap: float, row: int | None = None, col: int | None = None,
-    legend: bool = False,
+    legend: bool = False, y_max: float | None = None,
 ) -> None:  # fmt: skip
     """Draw ``tr.marks`` above their peaks: ``to_plot(y)`` maps the trace's intensity to the plotted y (offset / scale of the figure),
     ``gap`` above the apex. Round 1123d: the symbols of an ambiguous peak sit side by side (``AMBIGUOUS_DX_DEG`` apart, centred on the
-    peak) at one height. One Plotly trace per phase and per call (and one for the "?" marks); with ``legend`` each phase (and "?") is
-    listed ONCE per figure, whatever the number of scans."""
+    peak) at one height.
+
+    Round 1123f: one Plotly trace per phase AND fill (filled / hollow = ambiguous), each with ONE symbol, so the legend draws exactly the
+    plotted marker (a per-point symbol list made the legend show the first point's symbol, often the hollow one); ``legend`` makes the
+    phases eligible for the legend and :func:`pick_identify_legend` lists each phase (and "?") once per figure, by its filled marker
+    when it has one. ``y_max``: no marker above it (a peak cut at the frame's top edge has its marker at the edge)."""
     if not tr.marks:
         return
     tt = np.asarray(tr.two_theta, dtype=float)
     yy = np.asarray(tr.y, dtype=float)
-    listed = {t.legendgroup for t in fig.data if t.showlegend and str(t.legendgroup or "").startswith("identify-")}
-    by_phase: dict[tuple[str, str, str], dict[str, list[Any]]] = {}
+    by_phase: dict[tuple[str, str, str, bool], dict[str, list[Any]]] = {}
+
+    def at(y: float) -> float:
+        return min(y, y_max) if y_max is not None else y
+
     unknown: dict[str, list[Any]] = {"x": [], "y": [], "hover": []}
     for mk in tr.marks:
         if window is not None and not (min(window) <= mk.two_theta <= max(window)):
@@ -91,46 +98,74 @@ def draw_peak_marks(
         x = float(_x(np.array([mk.two_theta]), axis, tr.wavelength)[0])
         if not mk.phases:
             unknown["x"].append(x)
-            unknown["y"].append(base + gap)
+            unknown["y"].append(at(base + gap))
             unknown["hover"].append(mk.hover)
             continue
         n = len(mk.phases)
         for j, (name, color, symbol, hollow) in enumerate(mk.phases):
-            slot = by_phase.setdefault((name, color, symbol), {"x": [], "y": [], "sym": [], "hover": []})
+            slot = by_phase.setdefault((name, color, symbol, bool(hollow)), {"x": [], "y": [], "hover": []})
             off = (j - (n - 1) / 2.0) * AMBIGUOUS_DX_DEG if n > 1 else 0.0  # side by side, centred on the peak
             slot["x"].append(float(_x(np.array([mk.two_theta + off]), axis, tr.wavelength)[0]) if off else x)
-            slot["y"].append(base + gap)
-            slot["sym"].append(f"{symbol}-open" if hollow else symbol)
+            slot["y"].append(at(base + gap))
             slot["hover"].append(mk.hover)
     kw = {"row": row, "col": col} if row is not None else {}
-    for (name, color, symbol), s in by_phase.items():
-        group = f"identify-{name}"
+    for (name, color, symbol, hollow), s in sorted(by_phase.items(), key=lambda kv: kv[0][3]):  # the filled trace of a phase first
         fig.add_trace(go.Scatter(
-            x=s["x"], y=s["y"], mode="markers", name=f"{name}", showlegend=legend and group not in listed, legendgroup=group,
-            marker={"symbol": s["sym"], "size": 9, "color": color, "line": {"color": color, "width": 1.6}},
+            x=s["x"], y=s["y"], mode="markers", name=f"{name}", showlegend=False, legendgroup=f"identify-{name}",
+            marker={"symbol": f"{symbol}-open" if hollow else symbol, "size": MARK_SIZE, "color": color,
+                    "line": {"color": color, "width": MARK_EDGE}},
             hovertext=s["hover"], hovertemplate="%{hovertext}<extra>" + html_escape(name) + "</extra>",
-            meta={"kabal_identify": name, "kabal_key": phase_key(name)},
+            meta={"kabal_identify": name, "kabal_key": phase_key(name), "kabal_hollow": bool(hollow), "kabal_legend": bool(legend)},
         ), **kw)  # fmt: skip
-        listed.add(group)
     if unknown["x"]:
-        group = "identify-?"
         fig.add_trace(go.Scatter(
             x=unknown["x"], y=unknown["y"], mode="text", text=["?"] * len(unknown["x"]), name=UNIDENTIFIED_NAME,
-            showlegend=legend and group not in listed, legendgroup=group,
+            showlegend=False, legendgroup="identify-?",
             textfont={"size": 13, "color": "#6b7280"}, hovertext=unknown["hover"], hovertemplate="%{hovertext}<extra>no phase</extra>",
-            meta={"kabal_identify": "?"},
+            meta={"kabal_identify": "?", "kabal_legend": bool(legend)},
         ), **kw)  # fmt: skip
+    pick_identify_legend(fig)
+
+
+#: the identification markers (round 1123f: one size and outline for the plot and its legend)
+MARK_SIZE = 9
+MARK_EDGE = 1.6
+
+
+def pick_identify_legend(fig: go.Figure) -> None:
+    """In place (round 1123f): one legend entry per phase symbol (and "?"), on a trace that draws exactly that symbol: the phase's
+    filled marker when it has one, else its hollow (ambiguous) one. Only traces drawn with ``legend`` are eligible."""
+    chosen: dict[str, Any] = {}
+    for t in fig.data:
+        meta = t.meta if isinstance(t.meta, dict) else {}
+        if "kabal_identify" not in meta or not meta.get("kabal_legend"):
+            continue
+        group = str(t.legendgroup or "")
+        best = chosen.get(group)
+        if best is None or (best.meta.get("kabal_hollow") and not meta.get("kabal_hollow")):
+            chosen[group] = t
+    for t in fig.data:
+        meta = t.meta if isinstance(t.meta, dict) else {}
+        if "kabal_identify" in meta:
+            t.showlegend = chosen.get(str(t.legendgroup or "")) is t
+
+
+#: round 1123f: the phase legend's default place: one row ABOVE the plot frame, left-aligned (never over the data, no width taken from
+#: the plot); "✎ Edit legend" can still drag it (the dragged place is stored in the plot's look and wins)
+IDENTIFY_LEGEND = {"orientation": "h", "x": 0.0, "xanchor": "left", "y": 1.01, "yanchor": "bottom"}
+
+
+def has_identify_legend(fig: go.Figure) -> bool:
+    return any(isinstance(t.meta, dict) and "kabal_identify" in t.meta and t.showlegend for t in fig.data)
 
 
 def show_identify_legend(fig: go.Figure) -> go.Figure:
-    """Round 1123d: a stacked figure (cascade, vs state of charge) with identification symbols gets a legend, one entry per phase
-    symbol (and "? unidentified" when shown), in a row above the plot. Nothing changes without symbols."""
-    if any(isinstance(t.meta, dict) and "kabal_identify" in t.meta and t.showlegend for t in fig.data):
+    """Round 1123d: a figure with identification symbols gets a legend, one entry per phase symbol (and "? unidentified" when shown),
+    in a row above the plot frame (1123f: every XRD figure, the overlay too). Nothing changes without symbols."""
+    pick_identify_legend(fig)
+    if has_identify_legend(fig):
         top = max(int(fig.layout.margin.t or 30), 56)
-        fig.update_layout(
-            showlegend=True, margin={"t": top},
-            legend={"orientation": "h", "x": 0.0, "xanchor": "left", "y": 1.01, "yanchor": "bottom", "font": {"size": 11}},
-        )  # fmt: skip
+        fig.update_layout(showlegend=True, margin={"t": top}, legend={**IDENTIFY_LEGEND, "font": {"size": 11}})
     return fig
 
 
@@ -347,6 +382,8 @@ def build_pattern_figure(
         fig.update_xaxes(autorange="reversed")
     fig.update_layout(uirevision=f"{UIREVISION}-{axis}-{rng}", margin={"l": 70, "r": 30, "t": 30, "b": 55})
     _legend(fig, legend_position, len(traces))
+    if legend_position == "auto" and any(tr.marks for tr in traces):  # 1123f: a phase legend never sits over the data
+        show_identify_legend(fig)
     return fig
 
 
@@ -505,14 +542,22 @@ def build_cascade_figure(
     tops: list[float] = []
     base_levels: list[float] = []
     lows: list[float] = []
+    # 1123f: the frame is the one of ×1 (the factor never grows it): its top is fixed first and every trace is cut at it
+    prepared = []
     for i, tr in enumerate(traces):
         tt, y = _visible_slice(np.asarray(tr.two_theta), np.asarray(tr.y), window)
-        shift = i * step
-        x = _x(tt, axis, tr.wavelength)
         vis = window_mask(tt, window) if window is not None else np.ones(tt.shape, dtype=bool)
         v = y[vis] if vis.any() else y
         base = float(np.percentile(v, 5)) if v.size else 0.0
+        prepared.append((tt, y, vis, v, base))
+        tops.append((float(v.max()) if v.size else base) + i * step + (0.3 * step if tr.marks else 0.0))
+    frame_top = (max(tops) + 0.1 * step) if tops else None
+    for i, (tr, (tt, y, vis, v, base)) in enumerate(zip(traces, prepared, strict=True)):
+        shift = i * step
+        x = _x(tt, axis, tr.wavelength)
         ceiling = base + shift + step if (clip_next and i < len(traces) - 1) else None
+        if frame_top is not None:
+            ceiling = frame_top if ceiling is None else min(ceiling, frame_top)
         drawn = ss.stacked(y, base, k_scale, shift, ceiling)
         xd, yd = decimate(x, drawn, max_points)
         color = tr.color or get_dataset_color(i)
@@ -524,9 +569,10 @@ def build_cascade_figure(
                                  hovertemplate="%{x:.4f}<br>%{customdata:.4g}<extra>" + extra + "</extra>", customdata=decimate(x, y, max_points)[1]))  # fmt: skip
         dv = drawn[vis] if vis.any() else drawn
         base_levels.append(base + shift)
-        tops.append((float(dv.max()) if dv.size else base + shift) + (0.3 * step if tr.marks else 0.0))
         lows.append(float(dv.min()) if dv.size else base + shift)
-        draw_peak_marks(fig, tr, axis, window, lambda val, s=shift, b=base: b + k_scale * (val - b) + s, 0.08 * step, legend=True)
+        mark_top = None if frame_top is None else frame_top - 0.06 * step  # a cut peak's marker sits at the frame's top edge
+        draw_peak_marks(fig, tr, axis, window, lambda val, s=shift, b=base, c=ceiling: min(b + k_scale * (val - b) + s, c if c is not None else np.inf),
+                        0.08 * step, legend=True, y_max=mark_top)  # fmt: skip
         if side_labels:
             fig.add_annotation(
                 xref="paper", yref="y", x=1.005, y=base + shift + 0.15 * step, text=_short(tr.label), showarrow=False,
@@ -554,9 +600,8 @@ def build_cascade_figure(
                                      meta={"kabal_key": phase_key(name), "kabal_ref": True}))  # fmt: skip
             ref_label(fig, name, color, base + band * 0.9)
         floor = floor - len(bands) * band * 1.2 - 0.1 * band
-    if tops:
-        hi = max(tops) + 0.1 * step
-        fig.update_yaxes(range=[floor, hi])
+    if frame_top is not None:
+        fig.update_yaxes(range=[floor, frame_top])
     left = 70
     if y_ticks is not None and len(y_ticks) == len(base_levels):
         ticktext = [tick_label(t, amber) for t, amber in y_ticks]
@@ -1339,12 +1384,16 @@ def build_soc_ordered_figure(
         spans.append((float(np.percentile(v, 99.5)) if v.size else 0.0) - floor_level)
     tallest = max((s for s in spans if s > 0), default=1.0)
     scale = 0.85 / tallest
+    # 1123f: the frame of ×1: its top is fixed before the factor, and every pattern is cut at it
+    ones = [k + float(np.max((y - f) * scale)) for k, (_tt, y, f) in enumerate(rows) if np.asarray(y).size]
+    frame_top = max(len(items) - 0.05, (max(ones) + 0.05) if ones else 0.0)
     ticktext: list[str] = []
     lows: list[float] = []
     highs: list[float] = []
     for k, (it, (tt, y, floor_level)) in enumerate(zip(items, rows, strict=True)):
         color = it.trace.color or get_dataset_color(k)
         ceiling = k + 1.0 if (clip_next and k < len(items) - 1) else None
+        ceiling = frame_top if ceiling is None else min(ceiling, frame_top)  # 1123f: nothing above the frame of ×1
         drawn = ss.stacked((y - floor_level) * scale, 0.0, k_scale, float(k), ceiling)
         if drawn.size:
             lows.append(float(drawn.min()))
@@ -1360,8 +1409,8 @@ def build_soc_ordered_figure(
             fig.add_annotation(xref="paper", yref="y2" if has_profile else "y", x=1.005, y=k + 0.2, text=_short(it.trace.label, 28),
                                showarrow=False, xanchor="left", yanchor="middle",
                                font={"size": 11, "color": AMBER_TEXT if it.amber else color}, name="kabal-soc-label")  # fmt: skip
-        draw_peak_marks(fig, it.trace, axis, window, lambda val, k=k, f=floor_level: k + k_scale * (val - f) * scale, 0.09, row=1, col=pcol,
-                        legend=True)
+        draw_peak_marks(fig, it.trace, axis, window, lambda val, k=k, f=floor_level, c=ceiling: min(k + k_scale * (val - f) * scale, c),
+                        0.09, row=1, col=pcol, legend=True, y_max=frame_top - 0.06)  # fmt: skip
     floor = min(-0.3, (min(lows) - 0.12) if lows else -0.3)  # 1123c: the bottom pattern never sits on the axis
     yref = "y2" if has_profile else "y"
     for k, (st, color) in enumerate(sticks or []):
@@ -1400,8 +1449,7 @@ def build_soc_ordered_figure(
         fig.update_xaxes(title_text=profile.x_title, row=1, col=1)
         fig.update_yaxes(title_text=axis_title("Voltage (V)", potential_label), row=1, col=1)
     apply_plotly_publication_theme(fig, show_grid)
-    top = max(len(items) - 0.05, (max(highs) + 0.05) if highs else 0.0)
-    fig.update_yaxes(tickmode="array", tickvals=list(range(len(items))), ticktext=ticktext, range=[floor - 0.1, top],
+    fig.update_yaxes(tickmode="array", tickvals=list(range(len(items))), ticktext=ticktext, range=[floor - 0.1, frame_top],
                      title_text=order_title, row=1, col=pcol)  # fmt: skip
     add_scale_note(fig, k_scale)
     fig.update_xaxes(title_text=AXIS_LABELS[axis], row=1, col=pcol)

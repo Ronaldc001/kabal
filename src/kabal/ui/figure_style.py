@@ -80,6 +80,13 @@ def _style_axes(fig: go.Figure, tpl: FigureTemplate, px: Any) -> None:
     fig.update_yaxes(**common)
 
 
+def _as_built(trace: Any) -> bool:
+    """XRD phase symbols, reference sticks and lanes keep their own symbol, colour, size and outline (round 1123f: the legend and the
+    export draw exactly the plotted marker; a template never recolours a phase)."""
+    meta = trace.meta if isinstance(trace.meta, dict) else {}
+    return "kabal_identify" in meta or bool(meta.get("kabal_ref"))
+
+
 def _style_legend(fig: go.Figure, tpl: FigureTemplate, px: Any) -> None:
     legend: dict[str, Any] = {
         "font": {"family": tpl.font_stack, "size": px(tpl.sizes.legend), "color": "#000000"},
@@ -88,6 +95,9 @@ def _style_legend(fig: go.Figure, tpl: FigureTemplate, px: Any) -> None:
         "itemsizing": "trace", "tracegroupgap": 0, "orientation": "v",
         **_LEGEND_POSITIONS[tpl.legend.position],
     }  # fmt: skip
+    if any(_as_built(t) and t.showlegend for t in fig.data):  # 1123f: a phase legend keeps its place above the frame (or where dragged)
+        for k in ("x", "y", "xanchor", "yanchor", "orientation"):
+            legend.pop(k, None)
     fig.update_layout(legend=legend)
 
 
@@ -107,6 +117,8 @@ def _style_traces(fig: go.Figure, tpl: FigureTemplate, px: Any) -> None:
         meta = trace.meta if isinstance(trace.meta, dict) else {}
         role = meta.get("role", "")
         mode = str(getattr(trace, "mode", "") or "")
+        if _as_built(trace):
+            continue  # 1123f: phase symbols and reference sticks as built
         if role == "ticks":
             trace.update(
                 marker={"color": "#000000", "size": px(tpl.lines.marker_size_pt), "line": {"color": "#000000", "width": px(tpl.lines.width_pt * 0.7)}}
@@ -148,7 +160,11 @@ def apply_template(fig: go.Figure, template: FigureTemplate, scale: float = 1.0)
     _style_axes(fig, template, px)
     _style_legend(fig, template, px)
     _style_traces(fig, template, px)
-    fig.update_annotations(font={"family": template.font_stack, "size": px(template.sizes.annotation), "color": "#000000"})
+    is_lane = lambda a: str(a.name or "").startswith("kabal-phase-label")
+    fig.update_annotations(font={"family": template.font_stack, "size": px(template.sizes.annotation), "color": "#000000"},
+                           selector=lambda a: not is_lane(a))  # fmt: skip
+    # 1123f: the reference lanes keep their phase colour, at 0.8 × the tick-label size
+    fig.update_annotations(font={"family": template.font_stack, "size": round(0.8 * px(template.sizes.tick), 2)}, selector=is_lane)
     if fig.layout.title.text:  # 2026-11-21: no plot titles (they overlapped the plot in exports)
         fig.layout.title.text = None
     return fig
