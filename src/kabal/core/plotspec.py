@@ -27,6 +27,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
+from kabal.core.analysis.branch_cycles import BRANCH_MODES, BranchSelection, selection_of
 from kabal.core.analysis.dqdv import (
     DEFAULT_DELTA_V_MV,
     DEFAULT_SAVGOL_ORDER,
@@ -366,6 +367,15 @@ POTENTIAL_WINDOW_FIELDS: dict[str, Field] = {
 }
 _WINDOW = {"potential_window": _f("group", fields=POTENTIAL_WINDOW_FIELDS)}
 _RATE = {"rate": _f("group", fields=RATE_SELECTION_FIELDS), **_ORIGINS, **_WINDOW}
+#: Separate cycle selection for the charge and discharge branches of the profile and dQ/dV plots (round 1123b,
+#: ``core.analysis.branch_cycles``): ``mode`` same (both branches of the Cycles control's cycles) | separate (``charge`` / ``discharge``
+#: pick texts, displayed cycle numbers). A spec saved before has none: "same", the look it was saved with.
+BRANCH_FIELDS: dict[str, Field] = {
+    "mode": _f("enum", "same", choices=BRANCH_MODES),
+    "charge": _f("str", ""),
+    "discharge": _f("str", ""),
+}
+_BRANCHES = {"branches": _f("group", fields=BRANCH_FIELDS)}
 _LEGEND = {"legend_position": _f("enum", "auto", choices=LEGEND_POSITIONS)}
 _KK = {"kk": _f("group", fields=KK_FIELDS)}
 _DRT = {"drt": _f("group", fields=DRT_FIELDS)}
@@ -398,9 +408,10 @@ _XPS_REGION = {
 }
 
 ANALYSIS_FIELDS: dict[str, dict[str, Field]] = {
-    "profile": dict(_RATE),
+    "profile": {**_RATE, **_BRANCHES},
     "dqdv": {
         **_RATE,
+        **_BRANCHES,
         "delta_v_mV": _f("float", DEFAULT_DELTA_V_MV, lo=DELTA_V_RANGE_MV[0], hi=DELTA_V_RANGE_MV[1]),
         "smoothing_window_mV": _f("float", DEFAULT_SMOOTHING_WINDOW_MV, lo=0.0),
         "savgol_order": _f("int", DEFAULT_SAVGOL_ORDER, lo=SAVGOL_ORDER_RANGE[0], hi=SAVGOL_ORDER_RANGE[1]),
@@ -828,6 +839,13 @@ def potential_window_of(spec: PlotSpec) -> tuple[tuple[float | None, float | Non
     if low is None and high is None:
         return None, scale
     return (None if low is None else float(low), None if high is None else float(high)), scale
+
+
+def branches_of(spec: PlotSpec) -> BranchSelection:
+    """The branch selection of a profile / dQ/dV spec ("Same for both" for every other kind and for a spec saved before 1123b)."""
+    if spec.kind not in ("profile", "dqdv"):
+        return BranchSelection()
+    return selection_of(spec.analysis.get("branches"))
 
 
 def default_analysis(kind: str) -> dict[str, Any]:

@@ -431,6 +431,7 @@ def cycling_inputs_from_spec(spec: PlotSpec, catalog: CatalogManager, experiment
         cycle_pick=pick,
         potential_window=window,
         potential_window_scale=window_scale,
+        branches=ps.branches_of(spec),  # round 1123b: a spec saved before has none ("Same for both")
     )
 
 
@@ -499,6 +500,8 @@ def _render_cycling(
         result.message = "No data to plot for this selection."
         if spec.kind in ("capacity_ce", "retention"):
             result.message = "No complete cycles to summarise for this selection."
+        elif spec.kind in ("profile", "dqdv") and data.branch_notes:  # Separate branches: why nothing is drawn
+            result.message += " " + "; ".join(data.branch_notes) + "."
         return
     result.footnotes = plot_note_lines(data, spec.kind)  # currents, matched steps, potential window: under the plot, never in the legend
     if spec.kind == "retention":  # the reference cycle of each experiment; amber ones (suggested / > 110 %) also as notes

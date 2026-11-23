@@ -18,6 +18,7 @@ from typing import Any
 import pandas as pd
 import plotly.graph_objects as go
 
+from kabal.core.analysis import branch_cycles as bc
 from kabal.core.analysis.dqdv import DQDVTraceData, prepare_dqdv_series
 from kabal.core.analysis.efficiency import (
     CRateBlock,
@@ -98,6 +99,8 @@ class CyclingInputs:
     #: only what happens inside it counts (capacities, CE, retention, profile and dQ/dV points), ``core.analysis.potential_window``
     potential_window: tuple[float | None, float | None] | None = None
     potential_window_scale: str = "reference"
+    #: round 1123b: the cycles of each branch of the profile and dQ/dV plots ("Same for both" = the Cycles control for both branches)
+    branches: bc.BranchSelection = field(default_factory=bc.BranchSelection)
 
     @property
     def window(self) -> PotentialWindow:
@@ -162,6 +165,8 @@ class CyclingData:
     window_text: str = ""
     #: "Steps matched by current" of a comparison narrowed to some steps (a note under the plot, never in the legend)
     matched_note: str = ""
+    #: round 1123b, Separate branches: "Cycle 51 has no discharge branch" for every picked cycle without that branch (profile / dQ/dV)
+    branch_notes: list[str] = field(default_factory=list)
 
 
 FILE_CYCLE_MARK = "File cycle = cycle + "
@@ -366,6 +371,8 @@ def plot_note_lines(data: CyclingData, kind: str) -> list[str]:
     if data.matched_note:
         lines.append(data.matched_note)
     lines += window_note_lines(data.window_text, kind)
+    if kind in ("profile", "dqdv"):
+        lines += data.branch_notes
     return lines
 
 
@@ -432,6 +439,15 @@ def max_cycle_of(catalog: CatalogManager | None, experiment_ids: list[str]) -> t
                 max_c = max(max_c, int(c_series.max()))
                 min_c = min(min_c, int(c_series.min()))
     return min(1, min_c), max(1, max_c)
+
+
+def branch_selection_cycles(
+    sel: bc.BranchSelection, own_cycles: list[int], steps: list[RateStep], rate_keys: tuple[str, ...] | list[str]
+) -> dict[str, list[int]]:
+    """``{branch: cycles}`` of one experiment in Separate mode: each pick read against its own (displayed) cycles; with a rate series
+    and some steps chosen in the Current section, only the cycles of those steps."""
+    within = step_cycles(steps, list(rate_keys)) if len(steps) >= 2 and rate_keys else None
+    return bc.branch_cycles(sel, own_cycles, within)
 
 
 def resolve_cycle_filter(mode: str, one: int, pick: str, max_cycle: int) -> tuple[int, ...] | None:
@@ -566,6 +582,16 @@ def prepare_cycling_data(
         own_cycles = sorted({int(c) for c in cyc_col if c > 0}) if cyc_col is not None else []
         exp_cycles, capacity_cycles, shown_steps = apply_rate_selection(all_steps, inputs.rate_selection, selected_cycles, own_cycles)
         out.shown_steps[exp_id] = shown_steps
+        # round 1123b: Separate branches pick the cycles of each branch (displayed numbers, within the selected rate steps); both
+        # branches of every picked cycle are prepared, then only the picked branch of each cycle is kept
+        by_branch: dict[str, list[int]] | None = None
+        exp_step_types = step_types
+        if inputs.branches.separate:
+            by_branch = branch_selection_cycles(inputs.branches, own_cycles, all_steps, inputs.rate_keys)
+            exp_cycles, exp_step_types = bc.union(by_branch), ("charge", "discharge")
+            out.branch_notes += bc.missing_branch_notes(
+                by_branch, bc.branch_presence(df), exp_name if len(experiment_ids) > 1 else ""
+            )
         picked = capacity_pick(inputs.rate_selection, own_cycles)  # Pick... narrows Capacity & CE / Retention too (displayed numbers)
         exp_window = data_window(window, exp, inputs.potential_window_scale)
 
@@ -574,7 +600,7 @@ def prepare_cycling_data(
         first_dir = str(exp.get("first_half_cycle") or "discharge")
         bundle_key = (
             frame_fingerprint(df, list(df.columns)), meta_fingerprint(exp), exp_name, inputs.capacity_mode,
-            tuple(exp_cycles) if exp_cycles is not None else None, step_types, ref_m, inputs.delta_v_mV,
+            tuple(exp_cycles) if exp_cycles is not None else None, exp_step_types, ref_m, inputs.delta_v_mV,
             inputs.smoothing_window_mV, inputs.savgol_order, inputs.show_peaks, inputs.peak_prominence, inputs.max_peaks,
             inputs.reference_cycle, inputs.retention_basis, first_dir, inputs.parts,
             tuple((st.start_cycle, st.end_cycle, st.label, st.role, st.no_capacity, st.low_capacity) for st in shown_steps),
@@ -584,7 +610,7 @@ def prepare_cycling_data(
         def _build_bundle(
             df=df, exp=exp, exp_id=exp_id, ref_m=ref_m, active_m=active_m, area_cm2=area_cm2, first_dir=first_dir,
             selected_cycles=exp_cycles, all_steps=all_steps, shown_steps=shown_steps, capacity_cycles=capacity_cycles,
-            exp_window=exp_window,
+            exp_window=exp_window, step_types=exp_step_types,
         ) -> dict[str, Any]:
             p_traces: list[ProfileTraceData] = []
             dq_traces: list[DQDVTraceData] = []
@@ -651,6 +677,8 @@ def prepare_cycling_data(
 
         bundle = figure_cache.cached("compare-bundle", bundle_key, _build_bundle)
         p_traces, dq_traces = bundle["p"], bundle["dq"]
+        if by_branch is not None:  # new lists: the cached bundle is never changed
+            p_traces, dq_traces = bc.select_traces(p_traces, by_branch), bc.select_traces(dq_traces, by_branch)
         out.profile_traces.extend(p_traces)
         out.dqdv_traces.extend(dq_traces)
         if bundle["summary"] is not None:
@@ -752,6 +780,10 @@ def build_cycling_figure(
             fig = series_look(
                 fig, kind, mode, data.rate_steps, order=order, names=names, basis=inputs.rate_match_by, connect=display.connect_steps,
             )
+        if inputs.branches.separate and kind in ("profile", "dqdv"):
+            from kabal.ui.branch_look import apply_branch_look
+
+            fig = apply_branch_look(fig, single=display.color_by_cycle or display.color_by_current, is_dashboard=is_dashboard)
         return fig
 
     def _make() -> go.Figure:
@@ -854,5 +886,10 @@ def build_cycling_figure(
         return fig
 
     return figure_cache.cached(
-        cache_kind, (*cache_ctx, display.compare_color, display.connect_steps, display.show_earlier_cycles, refs_key, tuple(sorted(data.cycle_shifts.items()))), _build_with_hint
+        cache_kind,
+        (
+            *cache_ctx, display.compare_color, display.connect_steps, display.show_earlier_cycles, refs_key, tuple(sorted(data.cycle_shifts.items())),
+            inputs.branches if kind in ("profile", "dqdv") else None,
+        ),
+        _build_with_hint,
     )

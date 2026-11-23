@@ -257,6 +257,7 @@ def test_compare_spec_reads_the_view_state_and_panel_matches_the_plot(catalog, k
             "max_peaks": 2,
             "cycle_origins": {},
             "potential_window": {"low": None, "high": None, "scale": "reference"},
+            "branches": {"mode": "same", "charge": "", "discharge": ""},  # round 1123b: the view's default ("Same for both")
         }
     if kind == "capacity_ce":
         assert (spec.display["show_ce"], spec.display["ce_autoscale"], spec.display["ce_range"]) == (

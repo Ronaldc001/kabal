@@ -73,6 +73,7 @@ from kabal.ui import potential_scale as pscale
 from kabal.ui.add_to_dashboard import DashboardHooks, EditHooks, StarButton
 from kabal.ui.app_style import StyledPlotly
 from kabal.ui.axis_range_controls import AxisRangeControls
+from kabal.ui.branch_look import host_branches, init_host_branches
 from kabal.ui.busy import _safe_execute, get_busy_controller, run_busy
 from kabal.ui.catalog_sidebar import format_experiment_row_label
 from kabal.ui.compare_drt import CompareDRTCard
@@ -554,6 +555,8 @@ class CompareView:
         self.max_available_cycle: int = 1
         self.min_available_cycle: int = 1
         self.pick_cycle_spec: str = ""
+        init_host_branches(self)  # round 1123b: "Same for both" | "Separate" (Charge / Discharge picks) of the profile and dQ/dV plots
+        self._branch_notes: list[str] = []
         self.figure_shape: str = "4:3"
         self.aspect_ratio: float = 4.0 / 3.0
         #: Phase 8d review rounds: the colours of each cycling plot (ui/compare_colors.py): experiment | current | experiment_current,
@@ -1856,6 +1859,7 @@ class CompareView:
         # the other lines under the plot (2026-11-19: never in the legend): matched steps, the potential window
         self._matched_note = data.matched_note
         self._window_text = data.window_text
+        self._branch_notes = list(data.branch_notes)  # "Cycle 51 has no discharge branch" (Separate branches)
         self._retention_refs = list(data.retention_refs)
         self._last_cycle_summaries = data.cycle_summaries
         self._bundle_keys = data.bundle_keys
@@ -1891,6 +1895,7 @@ class CompareView:
             cycle_pick=self.pick_cycle_spec,
             potential_window=self._potential_window(),
             potential_window_scale=self.potential_window_scale,
+            branches=host_branches(self),
         )
 
     def _potential_window(self) -> tuple[float | None, float | None] | None:
@@ -2002,6 +2007,8 @@ class CompareView:
             from kabal.ui.cycling_render import window_note_lines
 
             lines += ([self._matched_note] if getattr(self, "_matched_note", "") else []) + window_note_lines(getattr(self, "_window_text", ""), kind)
+            if kind in ("profile", "dqdv"):
+                lines += list(getattr(self, "_branch_notes", []))
         refs = self._retention_refs if self.active_one_plot_type == "Retention" else []
         from kabal.ui.retention_reference import notes_html
 
@@ -2096,7 +2103,7 @@ class CompareView:
             self.show_dqdv_peaks, self.show_ce, self.show_incomplete_cycles, self.show_earlier_cycles, self.connect_steps, self.current_format, self.ce_autoscale, self.ce_range_min, self.ce_range_max,
             self.retention_ref_cycle, self.retention_skip_partial, self.retention_basis, self.figure_shape, self.layout_mode, pscale.get_scale(),
             tuple(sorted(experiment_references(self.catalog, self.selected_experiment_ids).items())),
-            self._potential_window(), self.potential_window_scale, self.pick_cycle_spec,
+            self._potential_window(), self.potential_window_scale, self.pick_cycle_spec, host_branches(self),
         )  # fmt: skip
 
     def _cached_figure(self, kind: str, build: Any) -> Any:

@@ -140,6 +140,25 @@ def _window_analysis(view: Any) -> dict[str, Any]:
     }
 
 
+def _branch_analysis(view: Any) -> dict[str, str]:
+    """The view's branch selection as the spec's ``analysis.branches`` group (round 1123b)."""
+    from kabal.core.analysis.branch_cycles import to_dict
+    from kabal.ui.branch_look import host_branches
+
+    return to_dict(host_branches(view))
+
+
+def _apply_branches(view: Any, spec: PlotSpec) -> None:
+    """Load a profile / dQ/dV spec's branch selection into a view (a spec saved before 1123b: "Same for both")."""
+    if spec.kind not in ("profile", "dqdv"):
+        return
+    sel = ps.branches_of(spec)
+    view.branch_mode, view.branch_charge, view.branch_discharge = sel.mode, sel.charge, sel.discharge
+    cyc = getattr(view, "_cycling", None)
+    if cyc is not None and hasattr(cyc, "sync_branches"):
+        cyc.sync_branches()
+
+
 def _apply_window(view: Any, spec: PlotSpec) -> None:
     """Load a spec's potential window into a view (a spec saved without one: no window)."""
     window, scale = ps.potential_window_of(spec)
@@ -216,6 +235,8 @@ def experiment_spec(view: Any, kind: str, with_provenance: bool = True) -> PlotS
     analysis["rate"] = _rate_analysis(view)
     analysis["cycle_origins"] = _origins_map(catalog, [eid])
     analysis["potential_window"] = _window_analysis(view)
+    if kind in ("profile", "dqdv"):
+        analysis["branches"] = _branch_analysis(view)
     if kind in ("profile", "dqdv"):
         # the Experiment cards colour one experiment by cycle (colour bar) or, for a rate series, by current (Phase 12b)
         display["color_by"] = "current" if (getattr(view, "rate_color_by", "cycle") == "current" and len(getattr(view, "_rate_steps", [])) >= 2) else "cycle"
@@ -403,6 +424,7 @@ def _apply_experiment(view: Any, spec: PlotSpec) -> None:
         view.retention_basis = str(a.get("retention_basis", view.retention_basis))
     _apply_rate(view, spec)
     _apply_window(view, spec)
+    _apply_branches(view, spec)
     if hasattr(view, "_cycling"):
         view._cycling.sync_from_host()  # every control of the side panel shows the loaded state (nothing is reported)
 
@@ -488,6 +510,8 @@ def compare_spec(view: Any, kind: str, with_provenance: bool = True) -> PlotSpec
     display["color_by"] = str(getattr(view, "compare_color_by", "experiment") or "experiment")  # Compare's colour mode (review round)
     analysis["rate"] = _rate_analysis(view)
     analysis["potential_window"] = _window_analysis(view)
+    if kind in ("profile", "dqdv"):
+        analysis["branches"] = _branch_analysis(view)
     spec = PlotSpec(
         kind=kind,
         experiments=tuple(refs),
@@ -554,6 +578,7 @@ def _apply_compare(view: Any, spec: PlotSpec) -> list[str]:
         _silent(btn, MODE_LABELS[view.compare_color_by])
     _apply_rate(view, spec)
     _apply_window(view, spec)
+    _apply_branches(view, spec)
     view.rate_color_by = "cycle"
     if hasattr(view, "_cycling"):
         view._cycling.current.sync_from_host()

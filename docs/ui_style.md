@@ -26,6 +26,9 @@ Short and concrete. The tokens and stylesheets live in `src/kabal/ui/style.py`; 
 * Implemented once: `ui/rate_controls.ChipGroup` with `CHIP_CSS` (the colours of `TOGGLE_BUTTON_GROUP_CSS`).
 * The one exception to "do not restyle a group locally": a five-segment group in the 300 px side panel (Cycles: All | First | Last |
   One | Pick…) uses `expanded_panel.NARROW_SEGMENTS_CSS` (4 px padding, 0.8 rem) so no segment is cut; colours and height are unchanged.
+* Profile and dQ/dV only (2026-11-23): under the Cycles segments, a two-segment group `Same for both | Separate` (default Same for both).
+  Separate replaces the Cycles segments and the Direction card by two text fields side by side, **Charge** and **Discharge** (each one
+  or more cycles and ranges, displayed numbers), with a one-line rule under them; the card summary reads "Charge 2 · Discharge 1".
 * In a control bar every group is `label + control` on one line: the label is 14 px / 600 with a 31 px line box (`rate_controls.group_label`),
   so the labels of all groups (Cycles, Direction, Units, Current, Colour by) sit on one baseline.
 

@@ -83,6 +83,7 @@ from kabal.ui import potential_scale as pscale
 from kabal.ui.add_to_dashboard import DashboardHooks, EditHooks, StarButton
 from kabal.ui.app_style import StyledPlotly
 from kabal.ui.banners import RequirementsBanner
+from kabal.ui.branch_look import host_branches, init_host_branches
 from kabal.ui.busy import _safe_execute, get_busy_controller, run_busy
 from kabal.ui.catalog_sidebar import format_experiment_row_label
 from kabal.ui.cycling_render import apply_rate_selection, rate_steps_for
@@ -514,6 +515,8 @@ class ExperimentView:
         self.direction_mode: str = "Both"  # "Charge", "Discharge", "Both"
         self.current_single_cycle: int = 1
         self.pick_cycle_spec: str = ""
+        init_host_branches(self)  # round 1123b: "Same for both" | "Separate" (Charge / Discharge picks) of the profile and dQ/dV cards
+        self._branch_notes: list[str] = []
         self.max_available_cycle: int = 1
         self.available_cycles: list[int] = []
         self.expanded_plot_key: str | None = None  # None = 3-plot grid, "profiles", "dqdv", "efficiency", "eis"
@@ -3762,7 +3765,10 @@ class ExperimentView:
         if kind is None:
             return []
         lines = [self._current_note_text] if (self._current_note_text and key in self._CURRENT_NOTE_KEYS) else []
-        return lines + window_note_lines(getattr(self, "_window_text", ""), kind)
+        lines += window_note_lines(getattr(self, "_window_text", ""), kind)
+        if kind in ("profile", "dqdv"):
+            lines += list(getattr(self, "_branch_notes", []))  # "Cycle 51 has no discharge branch" (Separate branches)
+        return lines
 
     def _plot_note_html(self, key: str) -> str:
         return "\n".join(
@@ -3887,11 +3893,41 @@ class ExperimentView:
         else:
             step_types = ("charge", "discharge")
 
+        # round 1123b: Separate branches: the Charge / Discharge picks (displayed numbers, within the chosen rate steps) replace the
+        # Cycles control and Direction for the profile and dQ/dV cards; both branches of every picked cycle are prepared, then only
+        # the picked branch of each cycle is drawn
+        branches = host_branches(self)
+        by_branch: dict[str, list[int]] | None = None
+        curve_cycles, curve_types = selected_cycles, step_types
+        self._branch_notes = []
+        if branches.separate:
+            from kabal.core.analysis import branch_cycles as bc
+            from kabal.ui.cycling_render import branch_selection_cycles
+
+            by_branch = branch_selection_cycles(branches, list(self.available_cycles), steps, tuple(self.rate_selected_keys))
+            curve_cycles, curve_types = bc.union(by_branch), ("charge", "discharge")
+            if df is not None and not df.empty:
+                self._branch_notes = bc.missing_branch_notes(by_branch, bc.branch_presence(df))
+
+        def _branches_of(traces: list[Any]) -> list[Any]:
+            if by_branch is None:
+                return traces
+            from kabal.core.analysis.branch_cycles import select_traces
+
+            return select_traces(traces, by_branch)
+
+        def _branch_look(fig: Any) -> Any:
+            if by_branch is None or fig is None:
+                return fig
+            from kabal.ui.branch_look import apply_branch_look
+
+            return apply_branch_look(fig, single=True)
+
         # Everything a figure is built from (see ui/figure_cache.py): data SHA, metadata SHA, view options, uirevision
         base_key = (
             data_fp, meta_fp, cap_mode, tuple(selected_cycles) if selected_cycles is not None else None, step_types,
             active_ref_mass, self.show_grid, uirevision, ref_electrode, rate_key, exp_window.key(),
-            tuple(sorted(picked)) if picked is not None else None,
+            tuple(sorted(picked)) if picked is not None else None, branches,
         )  # fmt: skip
 
         # 1. Profiles plot
@@ -3900,17 +3936,17 @@ class ExperimentView:
         if not (p_check.status == "BLOCKED" or df is None or df.empty):
 
             def _build_profile() -> Any:
-                traces = prepare_profile_series(
+                traces = _branches_of(prepare_profile_series(
                     df=df,
                     exp_metadata=clean_exp_meta,
                     mode=cap_mode,
-                    cycle_filter=selected_cycles,
-                    step_types=step_types,
+                    cycle_filter=curve_cycles,
+                    step_types=curve_types,
                     reference_mass_g=active_ref_mass,
                     potential_window=exp_window,
-                )
+                ))
                 with pscale.override(self.plot_scales.get("profile")):
-                    return build_profile_figure(
+                    return _branch_look(build_profile_figure(
                         traces=traces,
                         is_single_exp=True,
                         mode=cap_mode,
@@ -3919,7 +3955,7 @@ class ExperimentView:
                         is_export=False,
                         uirevision=uirevision,
                         step_colors=step_colors,
-                    )
+                    ))
 
             try:
                 fig_p = figure_cache.cached("profile", (*base_key, self.plot_scales.get("profile") or pscale.get_default()), _build_profile)
@@ -3939,12 +3975,12 @@ class ExperimentView:
         if not (dq_check.status == "BLOCKED" or df is None or df.empty):
 
             def _build_dqdv() -> Any:
-                series = prepare_dqdv_series(
+                series = _branches_of(prepare_dqdv_series(
                     df=df,
                     exp_metadata=clean_exp_meta,
                     mode=cap_mode,
-                    cycle_filter=selected_cycles,
-                    step_types=step_types,
+                    cycle_filter=curve_cycles,
+                    step_types=curve_types,
                     reference_mass_g=active_ref_mass,
                     delta_V_V=self.delta_v_mv * 1e-3,
                     smoothing_window_mV=self.smoothing_window_mv,
@@ -3953,7 +3989,7 @@ class ExperimentView:
                     peak_prominence=self.dqdv_peak_prominence,
                     max_peaks_per_trace=self.dqdv_max_peaks,
                     potential_window=exp_window,
-                )
+                ))
                 with pscale.override(self.plot_scales.get("dqdv")):
                     figure = build_dqdv_figure(
                         traces=series,
@@ -3966,7 +4002,7 @@ class ExperimentView:
                         uirevision=uirevision,
                         step_colors=step_colors,
                     )
-                return figure, series  # the series also fill the expanded peaks table
+                return _branch_look(figure), series  # the series also fill the expanded peaks table
 
             try:
                 fig_dq, dq_traces = figure_cache.cached(

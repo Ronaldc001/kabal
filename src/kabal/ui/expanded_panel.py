@@ -56,6 +56,8 @@ DIRECTIONS = ["Charge", "Discharge", "Both"]
 UNITS = ["mAh", "mAh/g", "mAh/cm²"]
 #: Cycling plot kinds (the PlotSpec kinds) and the EIS ones the panel knows.
 CYCLING_KINDS = ("profile", "dqdv", "capacity_ce", "retention")
+#: the plots whose branches can take their cycles apart (round 1123b, ``core.analysis.branch_cycles``)
+BRANCH_KINDS = ("profile", "dqdv")
 EIS_KINDS = ("nyquist", "bode", "drt")
 
 EXPANDED_SIDE_PANEL_CSS = """
@@ -297,6 +299,38 @@ class CyclingControls:
             f"<div style='font-size:12px; color:#5b5e64; line-height:1.4;' title='{PER_CYCLE_TIP}'>First / Last / One: profiles and dQ/dV only</div>",
             margin=(2, 0, 0, 0), sizing_mode="stretch_width", visible=False, css_classes=["kabal-per-cycle-note"],
         )  # fmt: skip
+        # round 1123b: the cycles of each branch of the profile and dQ/dV plots: "Same for both" (the Cycles control above, both
+        # branches) or "Separate" (a Charge and a Discharge pick, one or more cycles and ranges each, displayed cycle numbers)
+        from kabal.core.analysis.branch_cycles import MODE_LABELS as BRANCH_MODE_LABELS
+
+        self._branch_labels = dict(BRANCH_MODE_LABELS)
+        self.branch_btn = pn.widgets.RadioButtonGroup(
+            name="Branches", options=list(self._branch_labels.values()), value=self._branch_labels.get(getattr(host, "branch_mode", "same"), "Same for both"),
+            button_type="default", sizing_mode="stretch_width", css_classes=["kabal-branch-mode"], stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
+            margin=(6, 0, 0, 0),
+        )  # fmt: skip
+        self.branch_btn.description = "Same for both: both branches of the cycles above. Separate: pick the charge and the discharge cycles apart."
+        self.branch_charge_input = pn.widgets.TextInput(
+            name="Charge", placeholder="e.g. 2 or 1-5", value=str(getattr(host, "branch_charge", "") or ""), sizing_mode="stretch_width",
+            margin=(0, 4, 0, 0), css_classes=["kabal-branch-charge"],
+        )  # fmt: skip
+        self.branch_discharge_input = pn.widgets.TextInput(
+            name="Discharge", placeholder="e.g. 1 or 1, 10", value=str(getattr(host, "branch_discharge", "") or ""), sizing_mode="stretch_width",
+            margin=(0, 0, 0, 4), css_classes=["kabal-branch-discharge"],
+        )  # fmt: skip
+        self.branch_rule = pn.pane.HTML(
+            "<div style='font-size:12px; color:#5b5e64; line-height:1.4;'>One or more cycles and ranges each (1, 3-5), as the cycles are "
+            "numbered on the plot. Only the charge branches of the Charge cycles and the discharge branches of the Discharge cycles are "
+            "drawn.</div>",
+            margin=(2, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-branch-rule"],
+        )  # fmt: skip
+        self.branch_picks = pn.Column(
+            pn.Row(self.branch_charge_input, self.branch_discharge_input, sizing_mode="stretch_width", margin=0), self.branch_rule,
+            sizing_mode="stretch_width", margin=0, css_classes=["kabal-branch-picks"],
+        )  # fmt: skip
+        self.branch_box = pn.Column(
+            self.branch_btn, self.branch_picks, sizing_mode="stretch_width", margin=0, visible=False, css_classes=["kabal-branch-box"],
+        )  # fmt: skip
         self.direction_btn = pn.widgets.RadioButtonGroup(
             name="Direction", options=DIRECTIONS, value=host.direction_mode, button_type="default", sizing_mode="stretch_width",
             stylesheets=[TOGGLE_BUTTON_GROUP_CSS],
@@ -463,8 +497,8 @@ class CyclingControls:
 
         self.numbering = CycleNumbering(host)
         self.cycles_section = section_card(
-            "Cycles", self.cycle_mode_btn, self.per_cycle_note, self.stepper_box, self.pick_input, self.pick_rule, self.numbering.box,
-            css="kabal-sec-cycles", open=True, summary=self._cycles_summary,
+            "Cycles", self.cycle_mode_btn, self.per_cycle_note, self.stepper_box, self.pick_input, self.pick_rule, self.branch_box,
+            self.numbering.box, css="kabal-sec-cycles", open=True, summary=self._cycles_summary,
         )  # fmt: skip
         self.direction_section = section_card("Direction", self.direction_btn, css="kabal-sec-direction")
         # Phase 12b: Current (rate steps), shown only when there are two or more steps
@@ -593,6 +627,32 @@ class CyclingControls:
             h.current_format = str(e.new or "auto")
             self._on_change("rate")
 
+        def on_branch_mode(e: Any) -> None:
+            if self._locked():
+                return
+            mode = next((k for k, v in self._branch_labels.items() if v == e.new), "same")
+            h.branch_mode = mode
+            if mode == "separate" and not (getattr(h, "branch_charge", "") or getattr(h, "branch_discharge", "")):
+                first = self._branch_prefill()  # start from the cycles shown now, so switching never empties the plot
+                h.branch_charge = h.branch_discharge = first
+                self._set_silently(self.branch_charge_input, first)
+                self._set_silently(self.branch_discharge_input, first)
+            self.sync_cycle_visibility()
+            self._on_change("branches")
+
+        def on_branch_pick(branch: str) -> Callable[[Any], None]:
+            def _h(e: Any) -> None:
+                if self._locked():
+                    return
+                setattr(h, f"branch_{branch}", str(e.new or "").strip())
+                self.cycles_section.refresh_summary()
+                self._on_change("branches")
+
+            return _h
+
+        self.branch_btn.param.watch(on_branch_mode, "value")
+        self.branch_charge_input.param.watch(on_branch_pick("charge"), "value")
+        self.branch_discharge_input.param.watch(on_branch_pick("discharge"), "value")
         self.earlier_chk.param.watch(on_earlier, "value")
         self.ret_earlier_chk.param.watch(on_earlier, "value")
         self.current_format_select.param.watch(on_current_format, "value")
@@ -675,6 +735,29 @@ class CyclingControls:
         self.exp_ref_confirm.on_click(lambda _e: on_exp_ref(True))
         self.exp_ref_auto.on_click(lambda _e: on_exp_ref(False))
         self.ret_basis_select.param.watch(attr("retention_basis", "retention", str), "value")
+
+    def _set_silently(self, widget: Any, value: Any) -> None:
+        was, self._syncing = self._syncing, True
+        try:
+            if widget.value != value:
+                widget.value = value
+        finally:
+            self._syncing = was
+
+    def _branch_prefill(self) -> str:
+        """The pick both branches start from when Separate is chosen: the cycles the Cycles control shows now."""
+        h = self.host
+        if h.cycle_mode == "One":
+            return str(int(h.current_single_cycle))
+        if h.cycle_mode == PICK and h.pick_cycle_spec:
+            return str(h.pick_cycle_spec)
+        if h.cycle_mode in ("First", "Last"):
+            return h.cycle_mode.lower()
+        return str(max(1, int(getattr(h, "min_available_cycle", 1) or 1)))
+
+    def branches_separate(self) -> bool:
+        """True when the plot shown takes its cycles from the Charge / Discharge picks (Separate, profile or dQ/dV)."""
+        return self.kind in BRANCH_KINDS and getattr(self.host, "branch_mode", "same") == "separate"
 
     @staticmethod
     def _format_options(host: Any) -> dict[str, str]:
@@ -802,6 +885,11 @@ class CyclingControls:
 
     def _cycles_summary(self) -> str:
         h = self.host
+        if self.branches_separate():
+            from kabal.core.analysis.branch_cycles import summary
+            from kabal.ui.branch_look import host_branches
+
+            return summary(host_branches(h))
         scope = " in each step" if getattr(h, "cycles_within_steps", False) else ""
         if h.cycle_mode == "One":
             return f"Cycle {h.current_single_cycle} of {h.max_available_cycle}{scope}"
@@ -825,10 +913,24 @@ class CyclingControls:
         )
 
     def sync_cycle_visibility(self) -> None:
-        self.stepper_box.visible = self.host.cycle_mode == "One"
-        self.pick_input.visible = self.host.cycle_mode == PICK
-        self.pick_rule.visible = self.host.cycle_mode == PICK
+        separate = self.branches_separate()  # the two picks replace the Cycles control and Direction of a profile / dQ/dV plot
+        self.cycle_mode_btn.visible = not separate
+        self.stepper_box.visible = self.host.cycle_mode == "One" and not separate
+        self.pick_input.visible = self.host.cycle_mode == PICK and not separate
+        self.pick_rule.visible = self.host.cycle_mode == PICK and not separate
+        self.branch_box.visible = self.kind in BRANCH_KINDS
+        self.branch_picks.visible = separate
+        cycling = self.kind in CYCLING_KINDS or self.kind == RATE_SUMMARY_KIND
+        self.direction_section.visible = cycling and not separate
         self.cycles_section.refresh_summary()  # the card's own watchers run before the host state is set
+
+    def sync_branches(self) -> None:
+        """Show the host's branch selection (round 1123b) without reporting it."""
+        h = self.host
+        self._set_silently(self.branch_btn, self._branch_labels.get(getattr(h, "branch_mode", "same"), "Same for both"))
+        self._set_silently(self.branch_charge_input, str(getattr(h, "branch_charge", "") or ""))
+        self._set_silently(self.branch_discharge_input, str(getattr(h, "branch_discharge", "") or ""))
+        self.sync_cycle_visibility()
 
     def sync_peaks_visibility(self) -> None:
         on = bool(self.host.show_dqdv_peaks)
@@ -847,6 +949,9 @@ class CyclingControls:
             for widget, value in (
                 (self.cycle_mode_btn, h.cycle_mode),
                 (self.pick_input, h.pick_cycle_spec),
+                (self.branch_btn, self._branch_labels.get(getattr(h, "branch_mode", "same"), "Same for both")),
+                (self.branch_charge_input, str(getattr(h, "branch_charge", "") or "")),
+                (self.branch_discharge_input, str(getattr(h, "branch_discharge", "") or "")),
                 (self.direction_btn, h.direction_mode),
                 (self.unit_btn, units_of(h.capacity_mode)),
                 (self.grid_chk, h.show_grid),
@@ -906,6 +1011,7 @@ class CyclingControls:
             self.cycle_mode_btn.stylesheets = sheets
         self.sync_current_visibility()
         self.sync_peaks_visibility()
+        self.sync_cycle_visibility()  # Separate branches (profile / dQ/dV) hide the Cycles control and Direction
         self.ranges.sync()
         self.legend_names.sync()
         self.numbering.box.visible = cycling and self.numbering.box.visible

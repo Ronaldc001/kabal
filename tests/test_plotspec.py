@@ -48,7 +48,8 @@ EXAMPLES: dict[str, dict[str, Any]] = {
         "cycles": {"mode": "pick", "one": 1, "pick": "1, 5, 10-20"},
         "direction": "both",
         "units": {"capacity_mode": "specific"},
-        "analysis": {"rate": {"steps": ["rate:2e-06", "post_rate:1e-06"], "match_by": "c_rate", "cycles_per_step": "last", "pick": "", "current_format": "auto"}, "cycle_origins": {}, "potential_window": {"low": None, "high": None, "scale": "reference"}},
+        "analysis": {"rate": {"steps": ["rate:2e-06", "post_rate:1e-06"], "match_by": "c_rate", "cycles_per_step": "last", "pick": "", "current_format": "auto"}, "cycle_origins": {}, "potential_window": {"low": None, "high": None, "scale": "reference"},
+                     "branches": {"mode": "separate", "charge": "2", "discharge": "1, 3-5"}},  # round 1123b: the cycles of each branch
         "display": {"color_by": "experiment", "show_grid": False, "legend_position": "auto"},
     },
     "dqdv": {
@@ -60,6 +61,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "rate": {"steps": [], "match_by": "c_rate", "cycles_per_step": "all", "pick": "", "current_format": "auto"},
             "cycle_origins": {},
             "potential_window": {"low": 1.0, "high": None, "scale": "li"},
+            "branches": {"mode": "same", "charge": "", "discharge": ""},
             "delta_v_mV": 2.0,
             "smoothing_window_mV": 10.0,
             "savgol_order": 3,

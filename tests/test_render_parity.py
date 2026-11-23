@@ -175,3 +175,48 @@ def test_step_labels_above_the_plot_are_one_line_without_role_words_and_the_role
     view.set_active_experiment(rate_id)
     notes = {a.name: a.hovertext for a in getattr(view, PANE[kind]).object.layout.annotations if str(a.name or "").startswith("rate-step-")}
     assert "post-rate" in notes["rate-step-5"]  # the role stays in the tooltip (and in the Rate steps table)
+
+
+def _branch_renderings(catalog: Any, rate_id: str, kind: str) -> dict[str, dict[str, Any]]:
+    """The four renderings of the Experiment view's ``kind`` spec with Separate branches (round 1123b): discharge of cycle 1, charge of
+    cycle 2. The spec carries the choice into Compare and the Dashboard."""
+    from kabal.ui.compare_view import CompareView
+    from kabal.ui.experiment_view import ExperimentView
+
+    view = ExperimentView(catalog=catalog)
+    view.branch_mode, view.branch_charge, view.branch_discharge = "separate", "2", "1"
+    view.set_active_experiment(rate_id)
+    spec = spec_capture.experiment_spec(view, kind, with_provenance=False)
+    assert spec.analysis["branches"] == {"mode": "separate", "charge": "2", "discharge": "1"}
+    out: dict[str, dict[str, Any]] = {}
+    out["experiment"] = fingerprint(getattr(view, PANE[kind]).object, view._card_current_lines[CARD[kind]].object)
+    view._expand_plot_now(CARD[kind], kind)
+    out["analyze"] = fingerprint(view._expanded_plot_pane.object, view._current_note_text)
+    view.collapse_expanded_plot()
+
+    cmp_view = CompareView(catalog=catalog)
+    cmp_view.set_selected_experiments([rate_id])
+    spec_capture.apply_compare(cmp_view, spec)
+    assert (cmp_view.branch_mode, cmp_view.branch_charge, cmp_view.branch_discharge) == ("separate", "2", "1")
+    cmp_view._one_plot_selector.value = spec_capture.ONE_PLOT_LABEL[kind]
+    cmp_view.refresh()
+    out["compare"] = fingerprint(cmp_view._one_plot_pane.object, "\n".join(cmp_view._current_note_lines))
+
+    res = panel_render.render_spec(spec, catalog, is_dashboard=True)
+    assert res.figure is not None, res.message
+    out["dashboard"] = fingerprint(res.figure, "\n".join(res.footnotes))
+    return out
+
+
+@real
+@pytest.mark.parametrize("kind", ["dqdv", "profile"])
+def test_separate_branches_draw_alike_in_experiment_analyze_compare_and_dashboard(project, kind: str) -> None:  # noqa: F811
+    """Round 1123b: "Separate" (discharge 1, charge 2) is one spec and one drawing everywhere: the same branch curves and the same
+    legend ("Cycle 1 · discharge", "Cycle 2 · charge"; Compare names the branches too, so no legend exception is needed here)."""
+    catalog, rate_id, _other = project
+    prints = _branch_renderings(catalog, rate_id, kind)
+    base = prints["dashboard"]
+    assert sorted(set(base["legend"])) == ["Cycle 1 · discharge", "Cycle 2 · charge"]
+    for name, fp in prints.items():
+        diff = {k: (str(fp[k])[:300], str(base[k])[:300]) for k in fp if fp[k] != base[k]}
+        assert not diff, f"{kind}: {name} differs from the dashboard: {diff}"
