@@ -317,6 +317,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "offset": 0.5,
             "y_scale": 5.0,  # 1123c: "Vertical scale ×"
             "clip_next": True,
+            "show_scale": True,  # 1123i: "Show vertical scale factor"
             "references": ["REF-ab12cd34", "scan:XRD-0002"],
             "show_sticks": False,  # 1123e: "Reference sticks: Hide"
             "measured_mode": "pattern",
@@ -369,6 +370,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "side_names": False,
             "y_scale": 1.0,  # 1123c: the default ×1
             "clip_next": False,
+            "show_scale": False,
             "show_grid": False,
         },
     },

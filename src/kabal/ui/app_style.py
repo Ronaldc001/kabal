@@ -1142,8 +1142,8 @@ def apply_plot_text(fig: go.Figure, text: Mapping[str, Any]) -> None:
             built = axis.title.text if axis.title is not None and axis.title.text else ""
             new = ptx.axis_title_for(text, axis.plotly_name, built)
             if new is not None:
-                # 1123g: an XRD stack's vertical scale ("(×5)" after a label-only axis title) stays with a typed title
-                tag = re.search(r"\s*\(×[0-9.]+\)$", built)
+                # 1123g / 1123i: an XRD stack's vertical scale (" ×5" after the axis title, when shown) stays with a typed title
+                tag = re.search(r"\s+×[0-9.]+$", built)
                 if tag and "×" not in new:
                     new = f"{new}{tag.group(0)}"
                 axis.title.text = new

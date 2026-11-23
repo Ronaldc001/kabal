@@ -983,7 +983,7 @@ def figure_cascade(
     offset: float | None = None, show_grid: bool = False, references: list[str] | None = None, measured_mode: str = "sticks",
     order: str = "potential", identify: dict[str, Any] | None = None, direction: str = "auto", y_labels: str = "intensity",
     label_text: str = "state_potential", side_names: bool = True, y_scale: float = 1.0, clip_next: bool = False,
-    show_sticks: bool = True,
+    show_sticks: bool = True, show_scale: bool = False,
 ) -> FigureOut:  # fmt: skip
     """Cascade in ``order`` (2026-11-19: ``potential`` / ``path`` / ``acquisition``).
 
@@ -1038,6 +1038,7 @@ def figure_cascade(
             side_labels=y_labels == "intensity" or (y_labels == "potential" and side_names),
             y_scale=y_scale,
             clip_next=clip_next,
+            show_scale=show_scale,
         )
         if ticks is not None and fig.layout.yaxis.tickvals is not None:  # 2026-11-21: per-sample labels (Style ▸ Titles & labels)
             pos = {sid: k for k, sid in enumerate(seq.ids)}
@@ -1084,7 +1085,7 @@ def figure_soc(
     profile: dict[str, Any] | None = None, references: list[str] | None = None, show_grid: bool = False, measured_mode: str = "sticks",
     order: str = "potential", identify: dict[str, Any] | None = None, direction: str = "auto", y_labels: str = "intensity",
     label_text: str = "state_potential", side_names: bool = True, y_scale: float = 1.0, clip_next: bool = False,
-    show_sticks: bool = True,
+    show_sticks: bool = True, show_scale: bool = False,
 ) -> FigureOut:  # fmt: skip
     """Ex-situ XRD at selected states of charge: the voltage profile and the patterns on one shared voltage axis.
 
@@ -1101,7 +1102,8 @@ def figure_soc(
     """
     if order in ("path", "acquisition"):
         return _guard(lambda: _soc_ordered(svc, scan_ids, processing, axis, window, profile, references, show_grid, measured_mode, order,
-                                           identify, direction, y_labels, label_text, side_names, y_scale, clip_next, show_sticks))  # fmt: skip
+                                           identify, direction, y_labels, label_text, side_names, y_scale, clip_next, show_sticks,
+                                           show_scale))  # fmt: skip
 
     def _do() -> FigureOut:
         traces, use_axis, notes, kept = _compare_traces(svc, scan_ids, processing, axis)
@@ -1173,7 +1175,7 @@ def _soc_ordered(
     svc: XrdService, scan_ids: list[str], processing: ProcSel, axis: str, window: list[float] | None, profile: dict[str, Any] | None,
     references: list[str] | None, show_grid: bool, measured_mode: str, order: str, identify: dict[str, Any] | None = None,
     direction: str = "auto", y_labels: str = "intensity", label_text: str = "state_potential", side_names: bool = True,
-    y_scale: float = 1.0, clip_next: bool = False, show_sticks: bool = True,
+    y_scale: float = 1.0, clip_next: bool = False, show_sticks: bool = True, show_scale: bool = False,
 ) -> FigureOut:  # fmt: skip
     seq = ordered_scans(svc, scan_ids, order, direction)
     texts, tick_amber = seq.ticks(y_labels, label_text)
@@ -1208,7 +1210,7 @@ def _soc_ordered(
     title = "Scan" if y_labels == "name" else title
     fig = xp.build_soc_ordered_figure(items, curve, use_axis, window, sticks or None, show_grid, bands or None, pot_label, title,
                                       side_labels=y_labels == "intensity" or (y_labels == "potential" and side_names),
-                                      y_scale=y_scale, clip_next=clip_next)  # fmt: skip
+                                      y_scale=y_scale, clip_next=clip_next, show_scale=show_scale)  # fmt: skip
     return FigureOut(norm_revision(fig, processing), _count_noted(svc, processing, scan_ids, notes), use_axis,
                      identifications=idents, phase_styles=styles, semiquant=signals)  # fmt: skip
 
@@ -2410,6 +2412,7 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
             y_scale=d.get("y_scale") or 1.0,
             clip_next=bool(d.get("clip_next")),
             show_sticks=bool(d.get("show_sticks", True)),
+            show_scale=bool(d.get("show_scale")),
         )
     elif spec.kind == "xrd_soc":
         out = figure_soc(
@@ -2431,6 +2434,7 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
             y_scale=d.get("y_scale") or 1.0,
             clip_next=bool(d.get("clip_next")),
             show_sticks=bool(d.get("show_sticks", True)),
+            show_scale=bool(d.get("show_scale")),
         )
     elif spec.kind == "xrd_heatmap":
         out = figure_heatmap(svc, present, prm, win, spec.analysis.get("heatmap"), d["color_scale"], d["show_grid"], d.get("axis", "2theta"),

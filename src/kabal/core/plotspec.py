@@ -221,6 +221,7 @@ def _f(type_: str, default: Any = None, **kw: Any) -> Field:
 _XRD_STACK_SCALE: dict[str, Field] = {
     "y_scale": _f("float", 1.0, lo=1.0, hi=20.0),
     "clip_next": _f("bool", False),
+    "show_scale": _f("bool", False),  # 1123i: "Show vertical scale factor" (appended to the y-axis title); off = no scale note
 }
 
 

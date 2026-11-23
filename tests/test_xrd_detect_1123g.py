@@ -240,17 +240,17 @@ def test_the_controls_count_and_save() -> None:
 def test_the_scale_note_is_next_to_the_axis_title_never_over_the_legend() -> None:
     tr = xp.Trace("s", TT, _pattern([(25.0, 40.0)]), None)
     tr.marks = [xp.PeakMark(25.0, [("Alpha", "#1f77b4", "circle", False)], "A", keys=["REF-A"])]
+    default = xp.build_cascade_figure([tr], y_scale=5, y_ticks=[("D 0.50 V", False)], y_title="Reaction path", side_labels=False)
+    assert default.layout.yaxis.title.text == "Reaction path"  # 1123i: no scale note in a production figure by default
     fig = xp.build_cascade_figure(
-        [tr], y_scale=5, y_ticks=[("D 0.50 V", False)], y_title="Reaction path", side_labels=False
+        [tr], y_scale=5, y_ticks=[("D 0.50 V", False)], y_title="Reaction path", side_labels=False, show_scale=True
     )
-    assert not [
-        a for a in fig.layout.annotations if a.name == xp.SCALE_NOTE
-    ]  # no annotation that could sit on the legend or data
-    assert fig.layout.yaxis.title.text == "Reaction path (×5)"
-    assert (
-        fig.layout.legend.y >= 1.0 and fig.layout.legend.yanchor == "bottom"
-    )  # the legend above the frame, the note at the left
-    untitled = xp.build_cascade_figure([tr], y_scale=5, y_ticks=[("D 0.50 V", False)], y_title="", side_labels=False)
+    assert not [a for a in fig.layout.annotations if a.name == xp.SCALE_NOTE]  # never an annotation on the legend or data
+    assert fig.layout.yaxis.title.text == "Reaction path ×5"  # only in the axis title, when asked for
+    assert fig.layout.legend.y >= 1.0 and fig.layout.legend.yanchor == "bottom"  # the legend above the frame
+    untitled = xp.build_cascade_figure(
+        [tr], y_scale=5, y_ticks=[("D 0.50 V", False)], y_title="", side_labels=False, show_scale=True
+    )
     assert untitled.layout.yaxis.title.text == "×5"
     apply_plot_text(fig, {"axis_titles": {"y": "Path"}})  # a typed title keeps the factor
-    assert fig.layout.yaxis.title.text == "Path (×5)"
+    assert fig.layout.yaxis.title.text == "Path ×5"

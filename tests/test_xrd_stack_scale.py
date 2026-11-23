@@ -43,14 +43,15 @@ def _labels(fig) -> list[float]:
 
 
 def _note(fig) -> list[str]:
-    """1123g: the "×k" of a label-only axis is next to its title ("Reaction path (×5)", or "×5" alone), never an annotation."""
+    """1123i: the "×k" is shown only with "Show vertical scale factor", appended to the y-axis title ("Reaction path ×5", or "×5"
+    alone), never an annotation."""
     import re
 
     out = []
     for name in ("yaxis", "yaxis2"):
         ax = fig.layout[name] if name in fig.layout.to_plotly_json() or name == "yaxis" else None
         text = str(ax.title.text or "") if ax is not None and ax.title is not None else ""
-        m = re.search(r"\((×[0-9.]+)\)$", text) or re.fullmatch(r"(×[0-9.]+)", text)
+        m = re.search(r"(?:^|\s)(×[0-9.]+)$", text)
         if m:
             out.append(m.group(1))
     assert not [a for a in fig.layout.annotations if a.name == xp.SCALE_NOTE]
@@ -93,17 +94,23 @@ def test_the_factor_scales_every_trace_alike_and_keeps_the_spacing(k: float) -> 
         assert list(b.customdata) == pytest.approx(list(a.customdata))  # the hover keeps the values before the factor
 
 
-def test_the_intensity_title_says_xk_and_label_axes_get_a_corner_note() -> None:
+def test_the_scale_factor_is_shown_only_when_asked_and_only_in_the_axis_title() -> None:
     traces = _traces()
     assert xp.build_cascade_figure(traces, normalised=True).layout.yaxis.title.text == "Intensity (a.u.) + offset"
     fig = xp.build_cascade_figure(traces, normalised=True, y_scale=5)
-    assert fig.layout.yaxis.title.text == "Intensity (a.u.) ×5 + offset" and not _note(fig)
+    assert fig.layout.yaxis.title.text == "Intensity (a.u.) + offset" and not _note(fig)  # 1123i: off by default
+    shown = xp.build_cascade_figure(traces, normalised=True, y_scale=5, show_scale=True)
+    assert shown.layout.yaxis.title.text == "Intensity (a.u.) + offset ×5" and _note(shown) == ["×5"]
     ticks = [(f"D {i}.00 V", False) for i in range(4)]
     lab = xp.build_cascade_figure(
         traces, normalised=True, y_scale=5, y_ticks=ticks, y_title="Reaction path", side_labels=False
     )
-    assert lab.layout.yaxis.title.text == "Reaction path (×5)" and _note(lab) == ["×5"]  # 1123g: next to the axis title
-    assert not _note(xp.build_cascade_figure(traces, normalised=True, y_ticks=ticks, side_labels=False))  # ×1: no note
+    assert lab.layout.yaxis.title.text == "Reaction path" and not _note(lab)
+    lab = xp.build_cascade_figure(
+        traces, normalised=True, y_scale=5, y_ticks=ticks, y_title="Reaction path", side_labels=False, show_scale=True
+    )
+    assert lab.layout.yaxis.title.text == "Reaction path ×5" and _note(lab) == ["×5"]
+    assert not _note(xp.build_cascade_figure(traces, normalised=True, y_ticks=ticks, side_labels=False, show_scale=True))  # ×1
 
 
 def test_clip_at_the_next_trace_cuts_all_but_the_top_trace() -> None:
@@ -122,7 +129,7 @@ def test_clip_at_the_next_trace_cuts_all_but_the_top_trace() -> None:
 def test_every_x_axis(axis: str) -> None:
     wl = Wavelength.from_radiation("Cu", "file")
     fig = xp.build_cascade_figure(_traces(3, wavelength=wl), axis=axis, normalised=True, y_scale=4)
-    assert len(_lines(fig)) == 3 and fig.layout.yaxis.title.text.startswith("Intensity (a.u.) ×4")
+    assert len(_lines(fig)) == 3 and fig.layout.yaxis.title.text == "Intensity (a.u.) + offset"  # 1123i: no scale note
 
 
 @pytest.mark.parametrize("k", [1.0, 8.0])
@@ -149,7 +156,7 @@ def _ordered(k: float = 1.0, clip: bool = False) -> object:
     items = [
         xp.OrderedPattern(tr, 0.5 * i, f"D {i}", tick=f"D {i}.00 V") for i, tr in enumerate(_traces(5, background=0.1))
     ]
-    return xp.build_soc_ordered_figure(items, None, y_scale=k, clip_next=clip, side_labels=False)
+    return xp.build_soc_ordered_figure(items, None, y_scale=k, clip_next=clip, side_labels=False, show_scale=True)
 
 
 def test_the_ordered_stack_scales_clips_notes_and_pads() -> None:
@@ -207,14 +214,14 @@ def test_every_normalisation(series, norm: str) -> None:  # noqa: F811
     one = xr.figure_cascade(svc, ids, prm, order="potential").figure
     six = xr.figure_cascade(svc, ids, prm, order="potential", y_scale=6).figure
     assert _labels(one) == pytest.approx(_labels(six))  # the offsets do not change
-    assert "×6" in six.layout.yaxis.title.text
+    assert "×" not in six.layout.yaxis.title.text  # 1123i: no scale note by default
 
 
 @pytest.mark.parametrize("order", ["potential", "path", "acquisition"])
 def test_every_scan_order(series, order: str) -> None:  # noqa: F811
     svc, ids = series
     fig = xr.figure_cascade(
-        svc, ids, ProcessingParams(normalise="max"), order=order, y_labels="potential", y_scale=3
+        svc, ids, ProcessingParams(normalise="max"), order=order, y_labels="potential", y_scale=3, show_scale=True
     ).figure
     assert _note(fig) == ["×3"]
 
@@ -235,7 +242,7 @@ def test_plotspec_round_trip_and_old_panels_default_to_x1() -> None:
 def test_a_panel_renders_the_same_figure_as_compare(series) -> None:  # noqa: F811
     svc, ids = series
     prm = ProcessingParams(normalise="max")
-    display = {"normalise": "max", "order": "path", "y_labels": "potential", "y_scale": 4.0, "clip_next": True}
+    display = {"normalise": "max", "order": "path", "y_labels": "potential", "y_scale": 4.0, "clip_next": True, "show_scale": True}
     spec = xr.make_spec(svc, "xrd_cascade", ids, prm, display, {})
     res = RenderResult(kind="xrd_cascade")
     xr.render_xrd_spec(spec, svc.catalog, res)

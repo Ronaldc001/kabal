@@ -484,22 +484,24 @@ SCALE_NOTE = "kabal-yscale-note"
 
 
 def scale_suffix(y_scale: float) -> str:
-    """`` (×5)``: what a label-only y-axis title gets for a vertical scale other than ×1 (round 1123g); empty for ×1."""
+    """`` ×5``: what the y-axis title gets for a vertical scale other than ×1 when "Show vertical scale factor" is on (round 1123i);
+    empty for ×1."""
     from kabal.core.xrd.stack_scale import scale_tag
 
     tag = scale_tag(y_scale)
-    return f" ({tag})" if tag else ""
+    return f" {tag}" if tag else ""
 
 
 def add_scale_note(fig: go.Figure, y_scale: float, yaxis: str = "yaxis") -> None:
-    """In place: "×k" next to the y-axis title of a label-only axis (round 1123g: never an annotation over the plot, so it can never
-    overlap the legend above the frame or the data): "Reaction path (×5)", or "×5" alone when the axis has no title. Nothing for ×1."""
+    """In place: "×k" appended to the y-axis title ("Reaction path ×5", "Intensity (a.u.) + offset ×5", or "×5" alone when the axis
+    has no title). Round 1123i: only when the user asks for it ("Show vertical scale factor", off by default): a production figure
+    carries no scale note. Never an annotation. Nothing for ×1."""
     suffix = scale_suffix(y_scale)
     if not suffix:
         return
     axis = fig.layout[yaxis]
     title = str(axis.title.text or "") if axis.title is not None else ""
-    axis.title.text = f"{title}{suffix}" if title else suffix.strip(" ()")
+    axis.title.text = f"{title}{suffix}" if title else suffix.strip()
 
 
 def auto_offset(traces: list[Trace], window: tuple[float, float] | list[float] | None) -> float:
@@ -533,6 +535,7 @@ def build_cascade_figure(
     side_labels: bool = True,
     y_scale: float = 1.0,
     clip_next: bool = False,
+    show_scale: bool = False,
 ) -> go.Figure:
     """Scans stacked with a vertical ``offset`` per scan (first scan at the bottom); labels sit outside the plot area on the right.
 
@@ -628,10 +631,12 @@ def build_cascade_figure(
         fig.update_yaxes(title_text=y_title or "", tickmode="array", tickvals=base_levels, ticktext=ticktext, showticklabels=True,
                          ticks="outside", zeroline=False)  # fmt: skip
         left = tick_margin([t for t, _a in y_ticks], bool(y_title))
-        add_scale_note(fig, k_scale)  # label-only axis: the factor next to its title
+        if show_scale:  # 1123i: the factor only when asked for, appended to the axis title
+            add_scale_note(fig, k_scale)
     else:
-        title = ss.axis_title_with_scale(y_title or _y_title(normalised), k_scale)
-        fig.update_yaxes(title_text=title + " + offset", showticklabels=normalised)
+        fig.update_yaxes(title_text=(y_title or _y_title(normalised)) + " + offset", showticklabels=normalised)
+        if show_scale:
+            add_scale_note(fig, k_scale)
     fig.update_xaxes(title_text=AXIS_LABELS[axis])
     if rng is not None:
         fig.update_xaxes(range=rng)
@@ -1371,6 +1376,7 @@ def build_soc_ordered_figure(
     side_labels: bool = True,
     y_scale: float = 1.0,
     clip_next: bool = False,
+    show_scale: bool = False,
 ) -> go.Figure:
     """Ex-situ XRD at states of charge in reaction-path or acquisition order (2026-11-19).
 
@@ -1473,7 +1479,8 @@ def build_soc_ordered_figure(
     apply_plotly_publication_theme(fig, show_grid)
     fig.update_yaxes(tickmode="array", tickvals=list(range(len(items))), ticktext=ticktext, range=[floor - 0.1, frame_top],
                      title_text=order_title, row=1, col=pcol)  # fmt: skip
-    add_scale_note(fig, k_scale, "yaxis2" if has_profile else "yaxis")
+    if show_scale:  # 1123i: the factor only when asked for
+        add_scale_note(fig, k_scale, "yaxis2" if has_profile else "yaxis")
     fig.update_xaxes(title_text=AXIS_LABELS[axis], row=1, col=pcol)
     if rng is not None:
         fig.update_xaxes(range=rng, row=1, col=pcol)
