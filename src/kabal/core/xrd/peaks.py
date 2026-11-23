@@ -95,6 +95,116 @@ def detect_peaks(
     ]
 
 
+# ------------------------------------------------------------------------------------- noise-based detection (round 1123g)
+
+#: "Identify peaks" detection: a peak stands at least N local noise σ above its surroundings (prominence ≥ N·σ_local) and is at least
+#: this wide (FWHM, degrees 2θ). Never relative to the scan's maximum: a small peak next to a huge one is found the same way.
+DEFAULT_SENSITIVITY = 4.0
+SENSITIVITY_RANGE = (2.0, 10.0)
+DEFAULT_MIN_WIDTH_DEG = 0.05
+#: the window (degrees 2θ) of the smooth curve whose residual is the noise, and of the sliding MAD of that residual
+NOISE_SMOOTH_DEG = 0.1
+NOISE_WINDOW_DEG = 2.0
+#: a reflection tracked from other scans is "weak" from this significance on (σ)
+WEAK_SIGMA = 2.0
+
+
+def _odd(n: int) -> int:
+    return n if n % 2 else n + 1
+
+
+def local_noise(two_theta: np.ndarray, y: np.ndarray, smooth_deg: float = NOISE_SMOOTH_DEG, window_deg: float = NOISE_WINDOW_DEG) -> np.ndarray:
+    """σ of the noise at every point (round 1123g): the residual of ``y`` after a smooth Savitzky–Golay curve (order 2, ``smooth_deg``
+    wide, which follows the peaks and the background), its MAD in a sliding ``window_deg`` window, × 1.4826, divided by
+    sqrt(1 − c₀) (c₀ = the smoother's central weight: white noise of σ leaves a residual of σ·sqrt(1 − c₀)). Never 0: floored at a
+    tenth of the scan's median σ."""
+    import pandas as pd
+
+    from kabal.core._lazy import lazy_func
+
+    savgol_coeffs = lazy_func("scipy.signal", "savgol_coeffs")
+    tt = np.asarray(two_theta, dtype=float)
+    yy = np.asarray(y, dtype=float)
+    n = yy.size
+    if n < 7:
+        return np.full(n, max(robust_noise(yy), 1e-12))
+    step = float(np.median(np.diff(tt))) or 1e-3
+    win = min(_odd(max(5, round(smooth_deg / step))), _odd(n - 2))
+    smooth = savgol_filter(yy, win, 2)
+    c0 = float(savgol_coeffs(win, 2)[win // 2])
+    resid = pd.Series(yy - smooth)
+    w = max(7, round(window_deg / step))
+    med = resid.rolling(w, center=True, min_periods=max(3, w // 4)).median()
+    mad = (resid - med).abs().rolling(w, center=True, min_periods=max(3, w // 4)).median()
+    sigma = (1.4826 * mad / np.sqrt(max(1.0 - c0, 1e-6))).to_numpy(dtype=float)
+    good = np.isfinite(sigma) & (sigma > 0)
+    typical = float(np.median(sigma[good])) if good.any() else max(robust_noise(yy), 1e-12)
+    sigma = np.where(good, sigma, typical)
+    return np.maximum(sigma, 0.1 * typical if typical > 0 else 1e-12)
+
+
+@dataclass(frozen=True)
+class NoisePeak(DetectedPeak):
+    """A peak found by :func:`detect_peaks_noise`: also its local noise σ and its significance (prominence / σ)."""
+
+    sigma: float = 0.0
+    significance: float = 0.0
+
+
+def _detection_curve(tt: np.ndarray, yy: np.ndarray) -> np.ndarray:
+    step = float(np.median(np.diff(tt))) or 1e-3
+    win = min(_odd(max(5, round(0.06 / step))), _odd(yy.size - 2))
+    return savgol_filter(yy, win, 2) if 5 <= win < yy.size else yy
+
+
+def detect_peaks_noise(
+    two_theta: np.ndarray,
+    y: np.ndarray,
+    sensitivity: float = DEFAULT_SENSITIVITY,
+    min_width_deg: float = DEFAULT_MIN_WIDTH_DEG,
+    min_distance_deg: float = DEFAULT_MIN_DISTANCE,
+) -> list[NoisePeak]:
+    """Peaks whose prominence is at least ``sensitivity`` × the LOCAL noise σ (:func:`local_noise`) at the peak and whose FWHM is at
+    least ``min_width_deg`` (round 1123g). Nothing is relative to the scan's maximum. Run on a lightly smoothed copy (0.06°), like
+    :func:`detect_peaks`; the heights reported are ``y``'s; ``min_distance_deg`` apart (the higher one wins)."""
+    tt = np.asarray(two_theta, dtype=float)
+    yy = np.asarray(y, dtype=float)
+    if tt.size < 7 or not np.isfinite(yy).any():
+        return []
+    step = float(np.median(np.diff(tt))) or 1e-3
+    sigma = local_noise(tt, yy)
+    curve = _detection_curve(tt, yy)
+    idx, props = find_peaks(curve, prominence=0.0, distance=max(1, round(min_distance_deg / step)))
+    if idx.size == 0:
+        return []
+    widths = peak_widths(curve, idx, rel_height=0.5)[0] * step
+    out = []
+    for k, i in enumerate(idx):
+        sig = float(sigma[i])
+        prom = float(props["prominences"][k])
+        if prom >= float(sensitivity) * sig and widths[k] >= float(min_width_deg):
+            out.append(NoisePeak(float(tt[i]), float(yy[i]), prom, float(widths[k]), int(i), sig, prom / sig if sig > 0 else float("inf")))
+    return out
+
+
+def significance_near(two_theta: np.ndarray, y: np.ndarray, center: float, tolerance_deg: float) -> tuple[float, float] | None:
+    """``(2θ, significance in σ)`` of the strongest local maximum within ±``tolerance_deg`` of ``center`` (prominence / local σ), or
+    None when there is no maximum there: the weak-peak search of the cross-scan tracking (round 1123g)."""
+    tt = np.asarray(two_theta, dtype=float)
+    yy = np.asarray(y, dtype=float)
+    if tt.size < 7:
+        return None
+    curve = _detection_curve(tt, yy)
+    idx, props = find_peaks(curve, prominence=0.0)
+    sel = [k for k, i in enumerate(idx) if abs(tt[i] - center) <= tolerance_deg]
+    if not sel:
+        return None
+    sigma = local_noise(tt, yy)
+    best = max(sel, key=lambda k: props["prominences"][k] / max(sigma[idx[k]], 1e-12))
+    i = int(idx[best])
+    return float(tt[i]), float(props["prominences"][best] / max(float(sigma[i]), 1e-12))
+
+
 #: Default k of the counting-statistics test (a peak must stand k x sqrt(raw counts) above the baseline).
 POISSON_K = 3.0
 

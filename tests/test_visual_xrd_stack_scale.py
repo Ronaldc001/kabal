@@ -25,12 +25,12 @@ from tests.test_visual_xrd_1120_labels import TYPED, _to_compare, real_server  #
 
 pytestmark = [pytest.mark.visual]
 
-READ_JS = """gd => {
+READ_JS = r"""gd => {
   const y = gd.layout.yaxis || {};
   const lines = gd.data.filter(t => String(t.mode || '').includes('lines'));
   return {range: y.range || null, tickvals: y.tickvals || null, ticktext: y.ticktext || null,
           bottom_min: lines.length ? Math.min(...lines[0].y) : null,
-          notes: (gd.layout.annotations || []).filter(a => a.name === 'kabal-yscale-note').map(a => a.text)};
+          notes: (((y.title && y.title.text) || '').match(/\((×[0-9.]+)\)$/) || []).slice(1)};  // 1123g: "×k" next to the axis title
 }"""
 
 

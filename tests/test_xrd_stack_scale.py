@@ -43,7 +43,18 @@ def _labels(fig) -> list[float]:
 
 
 def _note(fig) -> list[str]:
-    return [a.text for a in fig.layout.annotations if a.name == xp.SCALE_NOTE]
+    """1123g: the "×k" of a label-only axis is next to its title ("Reaction path (×5)", or "×5" alone), never an annotation."""
+    import re
+
+    out = []
+    for name in ("yaxis", "yaxis2"):
+        ax = fig.layout[name] if name in fig.layout.to_plotly_json() or name == "yaxis" else None
+        text = str(ax.title.text or "") if ax is not None and ax.title is not None else ""
+        m = re.search(r"\((×[0-9.]+)\)$", text) or re.fullmatch(r"(×[0-9.]+)", text)
+        if m:
+            out.append(m.group(1))
+    assert not [a for a in fig.layout.annotations if a.name == xp.SCALE_NOTE]
+    return out
 
 
 # ------------------------------------------------------------------------------------------------------------------------ core
@@ -91,7 +102,7 @@ def test_the_intensity_title_says_xk_and_label_axes_get_a_corner_note() -> None:
     lab = xp.build_cascade_figure(
         traces, normalised=True, y_scale=5, y_ticks=ticks, y_title="Reaction path", side_labels=False
     )
-    assert lab.layout.yaxis.title.text == "Reaction path" and _note(lab) == ["×5"]
+    assert lab.layout.yaxis.title.text == "Reaction path (×5)" and _note(lab) == ["×5"]  # 1123g: next to the axis title
     assert not _note(xp.build_cascade_figure(traces, normalised=True, y_ticks=ticks, side_labels=False))  # ×1: no note
 
 

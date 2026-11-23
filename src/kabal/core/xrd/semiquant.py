@@ -192,7 +192,35 @@ def phase_signals(ident: object, areas: list[PeakArea], threshold: float | None 
     return ScanSignals(out, notes)
 
 
+def with_weak_peaks(signals: ScanSignals, weak: list[tuple[str, str, PeakArea]]) -> ScanSignals:
+    """``signals`` with the areas of the weak (tracked) peaks added (round 1123g, "Include weak peaks"; off by default): ``weak`` =
+    ``(phase key, phase name, area)``. A phase taking part gets them added; a phase not yet taking part takes part with them. Areas that
+    are not positive are left out."""
+    if not weak:
+        return signals
+    by_key: dict[str, list[tuple[str, PeakArea]]] = {}
+    for key, name, a in weak:
+        if math.isfinite(a.area) and a.area > 0:
+            by_key.setdefault(key, []).append((name, a))
+    if not by_key:
+        return signals
+    out: list[PhaseSignal] = []
+    for p in signals.phases:
+        extra = by_key.pop(p.key, [])
+        if extra and not p.below_threshold:
+            areas = [a for _n, a in extra]
+            sig = _quad([p.sigma, *[a.sigma for a in areas]])
+            p = PhaseSignal(p.key, p.name, p.area + float(sum(a.area for a in areas)), sig, p.peaks + tuple(a.two_theta for a in areas),
+                            p.left_out, p.known, p.ambiguous, p.below_threshold)  # fmt: skip
+        out.append(p)
+    for key, extra in by_key.items():
+        areas = [a for _n, a in extra]
+        out.append(PhaseSignal(key, extra[0][0], float(sum(a.area for a in areas)), _quad([a.sigma for a in areas]),
+                               tuple(a.two_theta for a in areas), 0, False))  # fmt: skip
+    return ScanSignals(out, [*signals.notes, f"Weak (tracked) peaks included: {len(weak)} peak(s)."])
+
+
 __all__ = [
     "HALF_WIDTH_FWHM", "LABEL", "MIN_HALF_POINTS", "MODES", "X_MODES", "PeakArea", "PhaseSignal", "ScanSignals", "peak_areas",
-    "peak_windows", "phase_signals",
+    "peak_windows", "phase_signals", "with_weak_peaks",
 ]  # fmt: skip

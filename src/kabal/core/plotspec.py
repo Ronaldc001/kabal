@@ -319,6 +319,12 @@ XRD_IDENTIFY_FIELDS: dict[str, Field] = {
     # the workspace's identification step) and the reference ids whose markers are hidden (every phase with a matched peak is drawn)
     "show_unidentified": _f("bool", None, nullable=True),
     "hidden": _f("strlist", []),
+    # round 1123g: noise-based detection (prominence >= N x local noise sigma, FWHM >= min width; never relative to the scan maximum),
+    # the cross-scan tracking of weak peaks (on by default) and whether weak peaks enter the semi-quantification (off by default)
+    "sensitivity": _f("float", 4.0, lo=2.0, hi=10.0),
+    "min_width_deg": _f("float", 0.05, lo=0.0, hi=2.0),
+    "track": _f("bool", True),
+    "include_weak": _f("bool", False),
 }
 #: The reference scan of a difference plot (every other scan is shown minus this one), whether each scan is shifted in 2θ to the
 #: reference first, and the smoothing window (points; 0 = off) of the difference.

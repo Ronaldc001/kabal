@@ -115,7 +115,7 @@ def test_a_shared_peak_is_ambiguous_symbols_side_by_side_and_every_candidate_in_
         xp.AMBIGUOUS_DX_DEG / 2
     )
     assert ya == pytest.approx(yb)  # … at one height
-    assert any(t.marker.symbol == "circle-open" for t in got["A"])  # hollow = ambiguous (a trace of its own, 1123f)
+    assert all(t.marker.symbol == "circle" for t in got["A"])  # 1123g: an ambiguous peak is filled (hollow now means weak)
 
 
 def test_the_toggles_hide_a_phase_and_the_question_marks() -> None:

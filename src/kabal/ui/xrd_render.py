@@ -102,18 +102,23 @@ def identify_scan(
 
 def identify_scan_signals(
     svc: XrdService, scan: XrdScan, prm: ProcessingParams, refs: list[str], settings: dict[str, Any] | None,
-    processing: ProcSel | None = None, with_signals: bool = True,
+    processing: ProcSel | None = None, with_signals: bool = True, pattern_out: dict[str, Any] | None = None,
 ) -> tuple[Any | None, list[str], Any | None]:  # fmt: skip
     """:func:`identify_scan` plus the semi-quantification of the scan (``core.xrd.semiquant.ScanSignals``, 2026-11-20): the matched
-    peaks integrated on the baseline-corrected counts (before smoothing and normalisation), 1σ from the measured counts."""
+    peaks integrated on the baseline-corrected counts (before smoothing and normalisation), 1σ from the measured counts.
+
+    Round 1123g: the peaks are detected by the noise rule (:func:`identify_peaks_of`). ``pattern_out`` (a dict) receives the processed
+    pattern the peaks were detected on, by scan id (the cross-scan tracking looks for weak peaks in it)."""
     from kabal.core.xrd.identify import ObservedPeak, PhaseInput, identify
 
     notes: list[str] = []
     if not scan.has_wavelength:
         return None, [f"{scan.name}: identifying peaks needs the X-ray wavelength."], None
     res = svc.pattern(scan.scan_id, prm)
-    detected = detect_scan_peaks(res, DEFAULT_PEAK_PROMINENCE, DEFAULT_PEAK_MIN_DISTANCE, pk.POISSON_K)
-    peaks = [ObservedPeak(d.two_theta, float(res.final[d.index])) for d in detected.kept]
+    if pattern_out is not None:
+        pattern_out[scan.scan_id] = res
+    found = identify_peaks_of(res, settings)
+    peaks = [ObservedPeak(d.two_theta, float(res.final[d.index])) for d in found]
     known = set((settings or {}).get("known") or [])
     if (settings or {}).get("internal_standard"):  # 2026-11-20: the internal standard takes its peaks first, like a known phase
         known.add(str(settings["internal_standard"]))  # type: ignore[index]
@@ -138,9 +143,26 @@ def identify_scan_signals(
     if with_signals:
         from kabal.core.xrd.semiquant import peak_areas, phase_signals
 
-        areas = peak_areas(res.two_theta, res.corrected, [d.two_theta for d in detected.kept], [d.fwhm_estimate for d in detected.kept], res.raw)
+        areas = peak_areas(res.two_theta, res.corrected, [d.two_theta for d in found], [d.fwhm_estimate for d in found], res.raw)
         signals = phase_signals(ident, areas)
     return ident, notes + ident.notes, signals
+
+
+def detection_settings(settings: dict[str, Any] | None) -> tuple[float, float]:
+    """``(sensitivity in σ, min FWHM in °2θ)`` of "Identify peaks" (round 1123g; a panel saved before: the defaults)."""
+    d = settings or {}
+    lo, hi = pk.SENSITIVITY_RANGE
+    sens = float(d.get("sensitivity") or pk.DEFAULT_SENSITIVITY)
+    width = d.get("min_width_deg")
+    return min(hi, max(lo, sens)), float(pk.DEFAULT_MIN_WIDTH_DEG if width is None else width)
+
+
+def identify_peaks_of(res: Any, settings: dict[str, Any] | None) -> list[Any]:
+    """The peaks "Identify peaks" works with (round 1123g): prominence ≥ N × the LOCAL noise σ and FWHM ≥ the min width, on the
+    processed (normalised) pattern the scan is drawn from, before the display's vertical scale; never relative to the scan's maximum
+    (``core.xrd.peaks.detect_peaks_noise``)."""
+    sens, width = detection_settings(settings)
+    return pk.detect_peaks_noise(res.two_theta, res.final, sens, width, DEFAULT_PEAK_MIN_DISTANCE)
 
 
 def estimate_scan_zero_shift(
@@ -209,10 +231,30 @@ def identification_marks(
         if not keys:
             continue  # every phase on it is hidden: nothing (it is not unidentified)
         names = {c.key: c.name for c in cands}
-        phases = [(names.get(k, k), styles.get(k, ("#111827", "circle"))[0], styles.get(k, ("#111827", "circle"))[1], lab.ambiguous)
+        # 1123g: hollow means "weak" (tracked from other scans); an ambiguous peak is filled, its symbols side by side
+        phases = [(names.get(k, k), styles.get(k, ("#111827", "circle"))[0], styles.get(k, ("#111827", "circle"))[1], False)
                   for k in keys]  # fmt: skip
         out.append(xp.PeakMark(lab.two_theta, phases, hover, ambiguous=lab.ambiguous, keys=keys))
     return out
+
+
+def weak_marks(weak: list[Any], styles: dict[str, tuple[str, str]], hidden: set[str] | frozenset[str] = frozenset()) -> list[xp.PeakMark]:
+    """The hollow symbols of the weak peaks of a scan (round 1123g; ``core.xrd.tracking.WeakPeak``): hover "weak: 2.6σ, tracked from
+    5 of 7 scans"."""
+    out = []
+    for w in weak:
+        if w.key in hidden:
+            continue
+        color, symbol = styles.get(w.key, ("#111827", "circle"))
+        hover = f"2θ {w.two_theta:.3f}°<br>{html.escape(w.name)}{f' ({html.escape(w.hkl)})' if w.hkl else ''}<br>{html.escape(w.hover())}"
+        out.append(xp.PeakMark(w.two_theta, [(w.name, color, symbol, True)], hover, keys=[w.key]))
+    return out
+
+
+def track_settings(settings: dict[str, Any] | None) -> tuple[bool, bool]:
+    """``(track across scans, include weak peaks in the semi-quantification)`` (round 1123g; defaults ON / OFF)."""
+    d = settings or {}
+    return bool(d.get("track", True)), bool(d.get("include_weak", False))
 
 
 def _identify_traces(
@@ -230,15 +272,58 @@ def _identify_traces(
         return out, styles
     hidden, unknown = hidden_phases(settings), show_unidentified(settings, kind)
     sources = {rid: svc.reference_source(rid) for rid in refs if svc.reference_exists(rid)}
+    patterns: dict[str, Any] = {}
+    by_scan: dict[str, tuple[xp.Trace, XrdScan]] = {}
     for tr, scan in zip(traces, kept, strict=True):
-        ident, n, sig = identify_scan_signals(svc, scan, pick(processing, scan.scan_id), refs, settings, processing, signals is not None)
+        ident, n, sig = identify_scan_signals(svc, scan, pick(processing, scan.scan_id), refs, settings, processing, signals is not None,
+                                              pattern_out=patterns)  # fmt: skip
         notes.extend(n)
         if ident is not None:
             tr.marks = identification_marks(ident, styles, hidden, unknown, sources)
             out[scan.scan_id] = (scan.name, ident)
+            by_scan[scan.scan_id] = (tr, scan)
             if signals is not None and sig is not None:
                 signals[scan.scan_id] = sig
+    track, include_weak = track_settings(settings)
+    if track and len(out) >= 2:  # 1123g: reflections identified in half of the scans are looked for in the others at 2σ
+        _track_weak(out, by_scan, patterns, settings, styles, hidden, signals if include_weak else None, notes)
     return out, styles  # the caveat ("a hint, not proof") is shown under the results and in the CSV
+
+
+def _track_weak(
+    out: dict[str, tuple[str, Any]], by_scan: dict[str, tuple[xp.Trace, XrdScan]], patterns: dict[str, Any], settings: dict[str, Any] | None,
+    styles: dict[str, tuple[str, str]], hidden: set[str], signals: dict[str, Any] | None, notes: list[str],
+) -> None:  # fmt: skip
+    """The weak peaks of the cross-scan tracking (``core.xrd.tracking``): on each identification (``ident.weak``), drawn hollow on its
+    trace, and (``signals`` given = "Include weak peaks") added to the scan's semi-quantification."""
+    from kabal.core.xrd.semiquant import peak_areas, with_weak_peaks
+    from kabal.core.xrd.tracking import ScanPattern, track_weak_peaks
+
+    st = identify_settings(settings)
+    pats = {
+        sid: ScanPattern(np.asarray(patterns[sid].two_theta), np.asarray(patterns[sid].final), float(scan.wavelength.ka1))  # type: ignore[union-attr]
+        for sid, (_tr, scan) in by_scan.items() if sid in patterns and scan.has_wavelength
+    }  # fmt: skip
+    try:
+        weak = track_weak_peaks({sid: out[sid][1] for sid in pats}, pats, st.tolerance_deg, st.zero_shift_deg)
+    except Exception:  # an extra layer of hints: never stops the figure; logged and said
+        logger.exception("Cross-scan tracking failed")
+        notes.append("Cross-scan tracking of weak peaks could not run (see the log).")
+        return
+    for sid, found in weak.items():
+        if not found:
+            continue
+        tr, _scan = by_scan[sid]
+        out[sid][1].weak = list(found)
+        tr.marks = [*tr.marks, *weak_marks(found, styles, hidden)]
+        if signals is not None and sid in signals:
+            res = patterns[sid]
+            areas = peak_areas(res.two_theta, res.corrected, [w.two_theta for w in found], [WEAK_FWHM_DEG] * len(found), res.raw)
+            signals[sid] = with_weak_peaks(signals[sid], [(w.key, w.name, a) for w, a in zip(found, areas, strict=True)])
+
+
+#: the integration width assumed for a weak peak (its FWHM cannot be measured at 2σ), degrees 2θ
+WEAK_FWHM_DEG = 0.15
 
 
 def detect_scan_peaks(

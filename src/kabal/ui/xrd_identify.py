@@ -75,6 +75,26 @@ class IdentifyControls:
         self.show_unknown = pn.widgets.Checkbox(
             name="Show unidentified peaks (?)", value=self.unidentified_default, margin=0, css_classes=[f"{css}-unknown"],
         )
+        # round 1123g: noise-based detection, the cross-scan tracking of weak peaks and whether they enter the semi-quantification
+        self.sensitivity = pn.widgets.FloatInput(
+            name="Peak sensitivity (N σ)", value=4.0, start=2.0, end=10.0, step=0.5, css_classes=[f"{css}-sensitivity"],
+            description="A peak must stand N local noise σ above its surroundings (prominence ≥ N·σ, σ from the residual after a smooth "
+                        "curve, per 2° window). Never relative to the scan's maximum: a small peak next to a huge one is found the same way.",
+            **w,
+        )  # fmt: skip
+        self.min_width = pn.widgets.FloatInput(
+            name="Min width (°2θ)", value=0.05, start=0.0, end=2.0, step=0.01, css_classes=[f"{css}-min-width"],
+            description="A peak narrower than this (FWHM) is a spike, not a reflection.", **w,
+        )  # fmt: skip
+        self.track = pn.widgets.Checkbox(
+            name="Track reflections across scans", value=True, margin=0, css_classes=[f"{css}-track"],
+        )
+        self.track.description = ("A reflection identified in at least half of the scans is looked for in the others at 2σ: found there, it is "
+                                  "drawn hollow (\u201cweak\u201d).")  # fmt: skip
+        self.include_weak = pn.widgets.Checkbox(
+            name="Include weak peaks (semi-quantification)", value=False, margin=0, css_classes=[f"{css}-include-weak"],
+        )
+        self.counts = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", css_classes=[f"{css}-counts"])
         self._hidden: set[str] = set()
         self._phase_toggles: dict[str, pn.widgets.Checkbox] = {}
         self.phase_box = pn.Column(margin=0, sizing_mode="stretch_width", css_classes=[f"{css}-phase-toggles"])
@@ -114,8 +134,9 @@ class IdentifyControls:
         if results_apart:  # under the plot a full-width button would span the page
             self.download.sizing_mode, self.download.width = "fixed", 220
         self.estimate_msg = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", css_classes=[f"{css}-estimate-msg"])
-        controls = (self.show_head, self.show_unknown, self.phase_box, self.known, self.standard, self.warn, self.tolerance,
-                    self.zero_shift, self.estimate, self.estimate_msg, self.k, self.use_intensity, self.threshold, self.shown)  # fmt: skip
+        controls = (self.show_head, self.show_unknown, self.phase_box, self.sensitivity, self.min_width, self.counts, self.track,
+                    self.include_weak, self.known, self.standard, self.warn, self.tolerance, self.zero_shift, self.estimate, self.estimate_msg,
+                    self.k, self.use_intensity, self.threshold, self.shown)  # fmt: skip
         results = (self.scan, self.ranked, self.download, self.caveat)
         self.results_box = pn.Column(
             *(results if results_apart else ()), margin=0, sizing_mode="stretch_width", css_classes=[f"{css}-results-box"],
@@ -132,7 +153,7 @@ class IdentifyControls:
         self._results: dict[str, tuple[str, Identification]] = {}
         self._styles: dict[str, tuple[str, str]] = {}
         for wd in (self.enabled, self.tolerance, self.zero_shift, self.k, self.use_intensity, self.threshold, self.known, self.shown,
-                   self.standard, self.show_unknown):  # fmt: skip
+                   self.standard, self.show_unknown, self.sensitivity, self.min_width, self.track, self.include_weak):  # fmt: skip
             wd.param.watch(self._changed, "value")
         self.scan.param.watch(lambda _e: self._render_results(), "value")
         self.estimate.on_click(lambda _e: self._estimate())
@@ -230,6 +251,8 @@ class IdentifyControls:
             "threshold": float(self.threshold.value if self.threshold.value is not None else 0.5), "known": list(self.known.value),
             "shown": list(self.shown.value), "internal_standard": self.standard.value or None,
             "show_unidentified": bool(self.show_unknown.value), "hidden": self.hidden(),
+            "sensitivity": float(self.sensitivity.value or 4.0), "min_width_deg": float(self.min_width.value if self.min_width.value is not None else 0.05),
+            "track": bool(self.track.value), "include_weak": bool(self.include_weak.value),
         }  # fmt: skip
 
     def apply(self, d: dict[str, Any] | None) -> None:
@@ -256,6 +279,10 @@ class IdentifyControls:
             unknown = d.get("show_unidentified")
             self.show_unknown.value = self.unidentified_default if unknown is None else bool(unknown)
             self._hidden = {str(v) for v in d.get("hidden") or []}
+            self.sensitivity.value = float(d.get("sensitivity") or 4.0)  # 1123g; a panel saved before: the defaults
+            self.min_width.value = float(d["min_width_deg"]) if d.get("min_width_deg") is not None else 0.05
+            self.track.value = bool(d.get("track", True))
+            self.include_weak.value = bool(d.get("include_weak", False))
             for rid, box in self._phase_toggles.items():
                 box.value = rid not in self._hidden
         finally:
@@ -282,6 +309,7 @@ class IdentifyControls:
     def show_results(self, results: dict[str, tuple[str, Identification]], styles: dict[str, tuple[str, str]]) -> None:
         """The identifications of the scans drawn (``FigureOut.identifications``): the ranked list and the table of the chosen scan."""
         self._results, self._styles = dict(results), dict(styles)
+        self.counts.object = counts_html(results)
         opts = {name: sid for sid, (name, _i) in results.items()}
         self._silent = True
         try:
@@ -317,6 +345,20 @@ class IdentifyControls:
             text = rows_to_csv(match_rows(ident), [f"scan: {name} ({sid})", f"wavelength: {ident.wavelength:.6g} Å", settings_line(ident)])
             parts.append(text)
         return io.StringIO("\n".join(parts) if parts else "# nothing identified\n")
+
+
+def peak_counts(results: dict[str, tuple[str, Identification]]) -> list[tuple[str, int, int]]:
+    """``[(scan name, detected peaks, weak peaks)]`` of the identified scans (round 1123g: the live count under the sensitivity)."""
+    return [(name, len(ident.peaks), len(getattr(ident, "weak", []) or [])) for _sid, (name, ident) in results.items()]
+
+
+def counts_html(results: dict[str, tuple[str, Identification]]) -> str:
+    """"Detected peaks: scan1 12 · scan2 9 (+2 weak)" (empty when nothing is identified)."""
+    rows = peak_counts(results)
+    if not rows:
+        return ""
+    parts = [f"{html.escape(n)} {d}" + (f" (+{w} weak)" if w else "") for n, d, w in rows]
+    return f"<div style='font-size:11.5px;color:#475569;'>Detected peaks: {' · '.join(parts)}</div>"
 
 
 def missing_cif_message(name: str) -> str:

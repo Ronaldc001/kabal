@@ -163,6 +163,8 @@ class Identification:
     settings: IdentifySettings
     wavelength: float
     notes: list[str] = field(default_factory=list)
+    #: round 1123g: the weak peaks tracked into this scan from the other scans (``core.xrd.tracking.WeakPeak``); never scored
+    weak: list = field(default_factory=list)
 
     @property
     def unmatched(self) -> list[int]:

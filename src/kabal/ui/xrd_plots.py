@@ -166,7 +166,13 @@ def show_identify_legend(fig: go.Figure) -> go.Figure:
     if has_identify_legend(fig):
         top = max(int(fig.layout.margin.t or 30), 56)
         fig.update_layout(showlegend=True, margin={"t": top}, legend={**IDENTIFY_LEGEND, "font": {"size": 11}})
+        if any(isinstance(t.meta, dict) and t.meta.get("kabal_hollow") for t in fig.data):  # 1123g: what filled / hollow mean
+            fig.update_layout(legend_title={"text": WEAK_LEGEND_TITLE, "side": "left", "font": {"size": 10, "color": "#475569"}})
     return fig
+
+
+#: the legend's key to the symbols when weak (tracked) peaks are drawn (round 1123g)
+WEAK_LEGEND_TITLE = "filled = detected · hollow = weak (tracked)"
 
 
 def message_figure(text: str) -> go.Figure:
@@ -472,14 +478,23 @@ def build_baseline_figure(
 SCALE_NOTE = "kabal-yscale-note"
 
 
-def add_scale_note(fig: go.Figure, y_scale: float) -> None:
-    """In place: a small "×k" in the top-right corner of the plot area when the vertical scale is not ×1 (nothing for ×1)."""
+def scale_suffix(y_scale: float) -> str:
+    """`` (×5)``: what a label-only y-axis title gets for a vertical scale other than ×1 (round 1123g); empty for ×1."""
     from kabal.core.xrd.stack_scale import scale_tag
 
     tag = scale_tag(y_scale)
-    if tag:
-        fig.add_annotation(xref="paper", yref="paper", x=1.0, y=1.0, xanchor="right", yanchor="top", text=tag, showarrow=False,
-                           font={"size": 11, "color": "#475569"}, name=SCALE_NOTE)  # fmt: skip
+    return f" ({tag})" if tag else ""
+
+
+def add_scale_note(fig: go.Figure, y_scale: float, yaxis: str = "yaxis") -> None:
+    """In place: "×k" next to the y-axis title of a label-only axis (round 1123g: never an annotation over the plot, so it can never
+    overlap the legend above the frame or the data): "Reaction path (×5)", or "×5" alone when the axis has no title. Nothing for ×1."""
+    suffix = scale_suffix(y_scale)
+    if not suffix:
+        return
+    axis = fig.layout[yaxis]
+    title = str(axis.title.text or "") if axis.title is not None else ""
+    axis.title.text = f"{title}{suffix}" if title else suffix.strip(" ()")
 
 
 def auto_offset(traces: list[Trace], window: tuple[float, float] | list[float] | None) -> float:
@@ -608,7 +623,7 @@ def build_cascade_figure(
         fig.update_yaxes(title_text=y_title or "", tickmode="array", tickvals=base_levels, ticktext=ticktext, showticklabels=True,
                          ticks="outside", zeroline=False)  # fmt: skip
         left = tick_margin([t for t, _a in y_ticks], bool(y_title))
-        add_scale_note(fig, k_scale)  # label-only axis: the factor in the corner
+        add_scale_note(fig, k_scale)  # label-only axis: the factor next to its title
     else:
         title = ss.axis_title_with_scale(y_title or _y_title(normalised), k_scale)
         fig.update_yaxes(title_text=title + " + offset", showticklabels=normalised)
@@ -1451,7 +1466,7 @@ def build_soc_ordered_figure(
     apply_plotly_publication_theme(fig, show_grid)
     fig.update_yaxes(tickmode="array", tickvals=list(range(len(items))), ticktext=ticktext, range=[floor - 0.1, frame_top],
                      title_text=order_title, row=1, col=pcol)  # fmt: skip
-    add_scale_note(fig, k_scale)
+    add_scale_note(fig, k_scale, "yaxis2" if has_profile else "yaxis")
     fig.update_xaxes(title_text=AXIS_LABELS[axis], row=1, col=pcol)
     if rng is not None:
         fig.update_xaxes(range=rng, row=1, col=pcol)
