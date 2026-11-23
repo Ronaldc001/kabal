@@ -1450,7 +1450,7 @@ class XrdScanView:
             return
         refs = self._selected_refs()
         names = {v: k for k, v in dict(self.ph_refs.options).items()}
-        self.identify.set_phases({names.get(r, r): r for r in refs})
+        self.identify.set_phases({names.get(r, r): r for r in refs}, styles=xr.stable_phase_styles(self.svc, refs))  # 1123h
         out = xr.figure_pattern(
             self.svc, self.scan_id, self._processing_for(self.ph_data.value), self.axis, self.navigator.window, bool(self.log_y.value), True,
             float(self.prominence.value or 2.0) / 100.0, float(self.min_dist.value or 0.2), refs, False, bool(self.grid.value), "auto", self._poisson(),

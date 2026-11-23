@@ -11,6 +11,7 @@ from kabal.core._lazy import lazy_func
 least_squares = lazy_func("scipy.optimize", "least_squares")  # scipy is imported on first use
 find_peaks = lazy_func("scipy.signal", "find_peaks")
 peak_widths = lazy_func("scipy.signal", "peak_widths")
+peak_prominences = lazy_func("scipy.signal", "peak_prominences")
 savgol_filter = lazy_func("scipy.signal", "savgol_filter")
 
 from kabal.core.xrd.model import Wavelength, require_wavelength
@@ -107,6 +108,8 @@ NOISE_SMOOTH_DEG = 0.1
 NOISE_WINDOW_DEG = 2.0
 #: a reflection tracked from other scans is "weak" from this significance on (σ)
 WEAK_SIGMA = 2.0
+#: round 1123h: a peak spans at least this many points at half maximum (a narrower bump is one or two noisy points)
+MIN_WIDTH_POINTS = 4
 
 
 def _odd(n: int) -> int:
@@ -151,10 +154,58 @@ class NoisePeak(DetectedPeak):
     significance: float = 0.0
 
 
-def _detection_curve(tt: np.ndarray, yy: np.ndarray) -> np.ndarray:
+def _detection_curve(tt: np.ndarray, yy: np.ndarray, scale_deg: float = 0.06) -> np.ndarray:
     step = float(np.median(np.diff(tt))) or 1e-3
-    win = min(_odd(max(5, round(0.06 / step))), _odd(yy.size - 2))
+    win = min(_odd(max(5, round(scale_deg / step))), _odd(yy.size - 2))
     return savgol_filter(yy, win, 2) if 5 <= win < yy.size else yy
+
+
+def scale_noise(two_theta: np.ndarray, curve: np.ndarray, scale_deg: float, window_deg: float = NOISE_WINDOW_DEG) -> np.ndarray:
+    """σ of the fluctuations of ``curve`` (already smoothed at ``scale_deg``) at that scale (round 1123h): the MAD of ``curve`` around
+    its rolling median (a background ``BACKGROUND_DEG`` wide, which peaks narrower than half of it hardly move), in a sliding
+    ``window_deg`` window, × 1.4826. On correlated noise (a pattern smoothed by its processing, a fine step) this is what a noise bump
+    of the peak's width really looks like, where the point-to-point σ of :func:`local_noise` is far too small."""
+    import pandas as pd
+
+    tt = np.asarray(two_theta, dtype=float)
+    cc = pd.Series(np.asarray(curve, dtype=float))
+    n = cc.size
+    if n < 9:
+        return np.full(n, 0.0)
+    step = float(np.median(np.diff(tt))) or 1e-3
+    wb = max(7, round(max(BACKGROUND_DEG, 8.0 * scale_deg) / step))
+    resid = cc - cc.rolling(wb, center=True, min_periods=max(3, wb // 4)).median()
+    w = max(7, round(window_deg / step))
+    med = resid.rolling(w, center=True, min_periods=max(3, w // 4)).median()
+    mad = (resid - med).abs().rolling(w, center=True, min_periods=max(3, w // 4)).median()
+    sig = (1.4826 * mad).to_numpy(dtype=float)
+    good = np.isfinite(sig)
+    return np.where(good, sig, float(np.median(sig[good])) if good.any() else 0.0)
+
+
+#: the rolling-median background of :func:`scale_noise` (degrees 2θ)
+BACKGROUND_DEG = 1.0
+
+
+def detection_sigma(two_theta: np.ndarray, y: np.ndarray, min_width_deg: float = DEFAULT_MIN_WIDTH_DEG) -> tuple[np.ndarray, np.ndarray]:
+    """``(detection curve, σ)`` of :func:`detect_peaks_noise` (round 1123h): the curve is ``y`` smoothed at the peak scale
+    (max(0.06°, ``min_width_deg``)); σ at each point is the LARGER of the point-to-point noise (:func:`local_noise`, right for white
+    noise) and the noise at the peak scale (:func:`scale_noise`, right for correlated noise)."""
+    tt = np.asarray(two_theta, dtype=float)
+    yy = np.asarray(y, dtype=float)
+    scale = max(0.06, float(min_width_deg or 0.0))
+    curve = _detection_curve(tt, yy, scale)
+    return curve, np.maximum(local_noise(tt, yy), scale_noise(tt, curve, scale))
+
+
+#: round 1123h: a peak's prominence is measured within ± half this window (degrees 2θ; wider for a broad peak: 4 × its FWHM), so a
+#: noise bump is compared with its neighbourhood, not with the lowest point of a long stretch of noise
+PROMINENCE_WINDOW_DEG = 0.4
+
+
+def _local_prominence(curve: np.ndarray, i: int, fwhm_pts: float, step: float) -> float:
+    wlen = max(round(PROMINENCE_WINDOW_DEG / step), round(4.0 * fwhm_pts), 3)
+    return float(peak_prominences(curve, [int(i)], wlen=_odd(int(wlen)))[0][0])
 
 
 def detect_peaks_noise(
@@ -164,45 +215,57 @@ def detect_peaks_noise(
     min_width_deg: float = DEFAULT_MIN_WIDTH_DEG,
     min_distance_deg: float = DEFAULT_MIN_DISTANCE,
 ) -> list[NoisePeak]:
-    """Peaks whose prominence is at least ``sensitivity`` × the LOCAL noise σ (:func:`local_noise`) at the peak and whose FWHM is at
-    least ``min_width_deg`` (round 1123g). Nothing is relative to the scan's maximum. Run on a lightly smoothed copy (0.06°), like
-    :func:`detect_peaks`; the heights reported are ``y``'s; ``min_distance_deg`` apart (the higher one wins)."""
+    """Peaks that stand at least ``sensitivity`` noise σ above their surroundings and are at least ``min_width_deg`` wide (FWHM;
+    round 1123g). Nothing is relative to the scan's maximum. The heights reported are ``y``'s; ``min_distance_deg`` apart (the higher
+    one wins).
+
+    The significance is the peak's prominence over the noise of a top-minus-base difference: prominence / (√2 · σ), σ being the local
+    noise of the detection curve. Round 1123h (a false peak on flat, smoother data): σ is taken at the peak scale too
+    (:func:`detection_sigma`), the prominence is measured locally (:data:`PROMINENCE_WINDOW_DEG`), a peak spans at least
+    :data:`MIN_WIDTH_POINTS` points at half maximum, and the outer edge of the scan (2 × the min width, at least the smoothing window)
+    is ignored."""
     tt = np.asarray(two_theta, dtype=float)
     yy = np.asarray(y, dtype=float)
-    if tt.size < 7 or not np.isfinite(yy).any():
+    if tt.size < 9 or not np.isfinite(yy).any():
         return []
     step = float(np.median(np.diff(tt))) or 1e-3
-    sigma = local_noise(tt, yy)
-    curve = _detection_curve(tt, yy)
-    idx, props = find_peaks(curve, prominence=0.0, distance=max(1, round(min_distance_deg / step)))
+    curve, sigma = detection_sigma(tt, yy, min_width_deg)
+    idx, _props = find_peaks(curve, distance=max(1, round(min_distance_deg / step)))
     if idx.size == 0:
         return []
-    widths = peak_widths(curve, idx, rel_height=0.5)[0] * step
+    widths_pts = peak_widths(curve, idx, rel_height=0.5)[0]
+    edge = max(2.0 * float(min_width_deg or 0.0), max(0.06, float(min_width_deg or 0.0)))
+    lo, hi = float(tt.min()) + edge, float(tt.max()) - edge
     out = []
     for k, i in enumerate(idx):
+        fwhm = float(widths_pts[k] * step)
+        if not (lo <= tt[i] <= hi) or widths_pts[k] < MIN_WIDTH_POINTS or fwhm < float(min_width_deg):
+            continue
         sig = float(sigma[i])
-        prom = float(props["prominences"][k])
-        if prom >= float(sensitivity) * sig and widths[k] >= float(min_width_deg):
-            out.append(NoisePeak(float(tt[i]), float(yy[i]), prom, float(widths[k]), int(i), sig, prom / sig if sig > 0 else float("inf")))
+        prom = _local_prominence(curve, int(i), float(widths_pts[k]), step)
+        z = prom / (np.sqrt(2.0) * sig) if sig > 0 else float("inf")
+        if z >= float(sensitivity):
+            out.append(NoisePeak(float(tt[i]), float(yy[i]), prom, fwhm, int(i), sig, float(z)))
     return out
 
 
 def significance_near(two_theta: np.ndarray, y: np.ndarray, center: float, tolerance_deg: float) -> tuple[float, float] | None:
-    """``(2θ, significance in σ)`` of the strongest local maximum within ±``tolerance_deg`` of ``center`` (prominence / local σ), or
-    None when there is no maximum there: the weak-peak search of the cross-scan tracking (round 1123g)."""
+    """``(2θ, significance in σ)`` of the strongest local maximum within ±``tolerance_deg`` of ``center`` (the significance of
+    :func:`detect_peaks_noise`), or None when there is no maximum there: the weak-peak search of the cross-scan tracking (round 1123g)."""
     tt = np.asarray(two_theta, dtype=float)
     yy = np.asarray(y, dtype=float)
     if tt.size < 7:
         return None
-    curve = _detection_curve(tt, yy)
-    idx, props = find_peaks(curve, prominence=0.0)
-    sel = [k for k, i in enumerate(idx) if abs(tt[i] - center) <= tolerance_deg]
+    curve, sigma = detection_sigma(tt, yy)  # 1123h: the same σ and significance as the detection
+    idx, _props = find_peaks(curve)
+    sel = [int(i) for i in idx if abs(tt[i] - center) <= tolerance_deg]
     if not sel:
         return None
-    sigma = local_noise(tt, yy)
-    best = max(sel, key=lambda k: props["prominences"][k] / max(sigma[idx[k]], 1e-12))
-    i = int(idx[best])
-    return float(tt[i]), float(props["prominences"][best] / max(float(sigma[i]), 1e-12))
+    step = float(np.median(np.diff(tt))) or 1e-3
+    widths = peak_widths(curve, sel, rel_height=0.5)[0]
+    z = [_local_prominence(curve, i, float(w), step) / (np.sqrt(2.0) * max(float(sigma[i]), 1e-12)) for i, w in zip(sel, widths, strict=True)]
+    best = int(np.argmax(z))
+    return float(tt[sel[best]]), float(z[best])
 
 
 #: Default k of the counting-statistics test (a peak must stand k x sqrt(raw counts) above the baseline).

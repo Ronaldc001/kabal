@@ -280,8 +280,8 @@ class KabalApp:
         except Exception:  # a broken session file never stops the app; logged
             logger.exception("Could not read the Clean plots preference")
             clean_pref = False
-        self.clean_plots = CleanPlots(clean_pref, on_change=lambda _on: self._clean_plots_changed())
-        self.legend_mode.on_editing = self.clean_plots.set_editing
+        self.clean_plots = CleanPlots(clean_pref, on_change=lambda _on: self._clean_plots_changed(), end_editing=self._end_legend_edits)
+        self.legend_mode.on_editing = self._legend_editing_changed
         self.busy.on_error_notification = self.notify_error
         set_busy_controller(self.busy)
 
@@ -981,6 +981,18 @@ class KabalApp:
             "New Project", "Open Project", *([clean] if clean else []), "Save Copy...", "Download .batdb", "Compact Project", "Show Log",
             "Composition dictionary…", None, *scale_items,
         ]  # fmt: skip
+
+    def _legend_editing_changed(self, editing: bool) -> None:
+        """A plot entered / left "✎ Edit legend" (1123h): Clean plots reads off while a legend is edited; the menu tick follows."""
+        self.clean_plots.set_editing(editing)
+        if hasattr(self, "_project_menu"):
+            self._project_menu.items = self._project_menu_items()
+
+    def _end_legend_edits(self) -> None:
+        """Leave "✎ Edit legend" on every plot (Clean plots turned on: no edit control may show with it)."""
+        for pane in app_style.panes_in_legend_edit():
+            pane.legend_edit = False
+        self.legend_mode.sync()
 
     def _clean_plots_changed(self) -> None:
         """The Clean plots preference changed (menu, top-bar toggle or Ctrl+Shift+L): tick the menu item and remember it."""
@@ -2950,7 +2962,7 @@ class KabalApp:
         def handle_project_menu(event: Any) -> None:
             action = getattr(event, "new", None) or str(event)
             if is_clean_plots_item(action):  # 1123f: a display preference, never blocked by a busy task
-                self.clean_plots.set(not self.clean_plots.on)
+                self.clean_plots.set(not self.clean_plots.active)
                 return
             if self._notify_busy(action):  # never a silent no-op: the click was received, say why nothing happens
                 return

@@ -9,6 +9,7 @@ axis, a bad parameter, a missing holder scan) comes back as a message figure plu
 from __future__ import annotations
 
 import html
+import json
 import logging
 from dataclasses import dataclass, field, replace
 from itertools import pairwise
@@ -89,6 +90,57 @@ def phase_styles(refs: list[str]) -> dict[str, tuple[str, str]]:
     }
 
 
+#: round 1123h: the project-meta key of every reference phase's symbol and colour ({reference id: [colour, symbol]})
+PHASE_STYLE_META = "xrd_phase_styles"
+
+
+def stable_phase_styles(svc: Any, refs: list[str]) -> dict[str, tuple[str, str]]:
+    """``{reference id: (colour, symbol)}`` that never changes with the order the phases are ticked in (round 1123h: before, the style
+    was the phase's position in the list, so two phases swapped symbol and colour when they were ticked in another order). A phase gets
+    its style the first time it is drawn (the first colour / symbol pair not yet used by another phase) and keeps it: stored in the
+    project (``PHASE_STYLE_META``). Without a project, the positional styles."""
+    from kabal.core.xrd.identify import PHASE_SYMBOLS
+
+    catalog = getattr(svc, "catalog", None)
+    if catalog is None or not hasattr(catalog, "get_meta"):
+        return phase_styles(refs)
+    try:
+        stored = json.loads(catalog.get_meta(PHASE_STYLE_META) or "{}")
+    except (TypeError, ValueError):
+        logger.warning("The stored phase styles could not be read; they are assigned again")
+        stored = {}
+    stored = {str(k): (str(v[0]), str(v[1])) for k, v in stored.items() if isinstance(v, (list, tuple)) and len(v) == 2}
+    changed = False
+    nc, ns = len(xp.REFERENCE_COLORS), len(PHASE_SYMBOLS)
+    for rid in refs:
+        if rid in stored:
+            continue
+        used = set(stored.values())
+        used_c = {c for c, _s in used}
+        used_s = {s for _c, s in used}
+        pick = next((i for i in range(nc * ns) if xp.REFERENCE_COLORS[i % nc] not in used_c and PHASE_SYMBOLS[i % ns] not in used_s), None)
+        if pick is None:
+            pick = next((i for i in range(nc * ns) if (xp.REFERENCE_COLORS[i % nc], PHASE_SYMBOLS[i % ns]) not in used), len(stored))
+        stored[rid] = (xp.REFERENCE_COLORS[pick % nc], PHASE_SYMBOLS[pick % ns])
+        changed = True
+    if changed:
+        try:
+            catalog.set_meta(PHASE_STYLE_META, json.dumps({k: list(v) for k, v in stored.items()}))
+        except Exception:  # a read-only project still draws (the styles are the same this session); logged
+            logger.exception("Could not store the phase styles in the project")
+    return {rid: stored[rid] for rid in refs}
+
+
+def set_phase_style(svc: Any, rid: str, color: str | None = None, symbol: str | None = None) -> tuple[str, str]:
+    """Change one phase's stored colour and / or symbol (round 1123h); returns the new ``(colour, symbol)``."""
+    style = stable_phase_styles(svc, [rid])[rid]
+    new = (color or style[0], symbol or style[1])
+    stored = json.loads(svc.catalog.get_meta(PHASE_STYLE_META) or "{}")
+    stored[rid] = list(new)
+    svc.catalog.set_meta(PHASE_STYLE_META, json.dumps(stored))
+    return new
+
+
 def identify_scan(
     svc: XrdService, scan: XrdScan, prm: ProcessingParams, refs: list[str], settings: dict[str, Any] | None,
     processing: ProcSel | None = None,
@@ -118,7 +170,7 @@ def identify_scan_signals(
     if pattern_out is not None:
         pattern_out[scan.scan_id] = res
     found = identify_peaks_of(res, settings)
-    peaks = [ObservedPeak(d.two_theta, float(res.final[d.index])) for d in found]
+    peaks = [ObservedPeak(d.two_theta, float(res.final[d.index]), getattr(d, 'significance', None), d.fwhm_estimate) for d in found]
     known = set((settings or {}).get("known") or [])
     if (settings or {}).get("internal_standard"):  # 2026-11-20: the internal standard takes its peaks first, like a known phase
         known.add(str(settings["internal_standard"]))  # type: ignore[index]
@@ -163,6 +215,41 @@ def identify_peaks_of(res: Any, settings: dict[str, Any] | None) -> list[Any]:
     (``core.xrd.peaks.detect_peaks_noise``)."""
     sens, width = detection_settings(settings)
     return pk.detect_peaks_noise(res.two_theta, res.final, sens, width, DEFAULT_PEAK_MIN_DISTANCE)
+
+
+def detection_report(
+    svc: XrdService, scan_ids: list[str], processing: ProcSel, settings: dict[str, Any] | None = None, near: float | None = None,
+    tolerance_deg: float = 0.2,
+) -> list[dict[str, Any]]:
+    """Per scan, what the "Identify peaks" detection saw (round 1123h, to diagnose a false or a missing peak): the step, whether the
+    processing smooths (and its window), the median point-to-point σ and peak-scale σ (``core.xrd.peaks.detection_sigma``), the number
+    of peaks, and (``near`` given) the detected peak within ``tolerance_deg`` of ``near``: its 2θ, prominence in σ, FWHM and width in
+    points. Read-only."""
+    sens, width = detection_settings(settings)
+    rows: list[dict[str, Any]] = []
+    for sid in scan_ids:
+        scan = svc.store.require_scan(sid)
+        prm = pick(processing, sid)
+        res = svc.pattern(sid, prm)
+        tt, y = np.asarray(res.two_theta, dtype=float), np.asarray(res.final, dtype=float)
+        step = float(np.median(np.diff(tt))) if tt.size > 1 else float("nan")
+        fine = pk.local_noise(tt, y)
+        curve, sigma = pk.detection_sigma(tt, y, width)
+        scale = pk.scale_noise(tt, curve, max(0.06, width))
+        found = pk.detect_peaks_noise(tt, y, sens, width, DEFAULT_PEAK_MIN_DISTANCE)
+        row: dict[str, Any] = {
+            "scan": scan.name, "step_deg": step, "smoothing": (f"window {prm.smooth_window}" if prm.smooth else "off"),
+            "sigma_fine": float(np.median(fine)), "sigma_scale": float(np.median(scale)), "sigma_used": float(np.median(sigma)),
+            "n_peaks": len(found), "peak": None,
+        }  # fmt: skip
+        if near is not None:
+            hits = [p for p in found if abs(p.two_theta - near) <= tolerance_deg]
+            if hits:
+                p = max(hits, key=lambda h: h.significance)
+                row["peak"] = {"two_theta": p.two_theta, "significance": p.significance, "fwhm_deg": p.fwhm_estimate,
+                               "width_points": p.fwhm_estimate / step if step > 0 else None}  # fmt: skip
+        rows.append(row)
+    return rows
 
 
 def estimate_scan_zero_shift(
@@ -216,7 +303,11 @@ def identification_marks(
 
     out = []
     for lab in ident.labels:
-        hover = f"2θ {lab.two_theta:.3f}°"
+        hover = f"2θ {lab.two_theta:.3f}° (measured peak)"
+        peak = ident.peaks[lab.peak] if lab.peak < len(ident.peaks) else None
+        sig, fwhm = getattr(peak, "significance", None), getattr(peak, "fwhm", None)
+        if sig is not None or fwhm is not None:  # 1123h: every marker says how strong and how wide its peak is
+            hover += "<br>prominence " + (f"{sig:.1f}σ" if sig is not None else "–") + " · FWHM " + (f"{fwhm:.3f}°" if fwhm is not None else "–")
         cands = list(getattr(lab, "matches", []) or [])
         if len(cands) > 1:
             hover += "<br>ambiguous: within the tolerance of " + str(len(cands)) + " phases"
@@ -251,6 +342,15 @@ def weak_marks(weak: list[Any], styles: dict[str, tuple[str, str]], hidden: set[
     return out
 
 
+#: round 1123h: how weak (tracked) peaks are drawn: hollow with their own "(weak)" legend entry, like the detected ones, or not at all
+WEAK_STYLES = ("hollow", "same", "hide")
+
+
+def weak_style(settings: dict[str, Any] | None) -> str:
+    value = str((settings or {}).get("weak_style") or "hollow")
+    return value if value in WEAK_STYLES else "hollow"
+
+
 def track_settings(settings: dict[str, Any] | None) -> tuple[bool, bool]:
     """``(track across scans, include weak peaks in the semi-quantification)`` (round 1123g; defaults ON / OFF)."""
     d = settings or {}
@@ -263,7 +363,7 @@ def _identify_traces(
 ) -> tuple[dict[str, tuple[str, Any]], dict[str, tuple[str, str]]]:  # fmt: skip
     """Identify every drawn scan and put its symbols on its trace; returns ``(identifications, phase styles)``. With ``signals`` (a
     dict), each scan's semi-quantification (``core.xrd.semiquant.ScanSignals``) is put in it by scan id."""
-    styles = phase_styles(refs)
+    styles = stable_phase_styles(svc, refs)  # 1123h: each phase keeps its symbol and colour (stored in the project)
     out: dict[str, tuple[str, Any]] = {}
     if not settings or not settings.get("enabled"):
         return out, styles
@@ -315,7 +415,12 @@ def _track_weak(
             continue
         tr, _scan = by_scan[sid]
         out[sid][1].weak = list(found)
-        tr.marks = [*tr.marks, *weak_marks(found, styles, hidden)]
+        style = weak_style(settings)
+        if style != "hide":  # 1123h: Hollow (default) | Same as detected | Hide (still counted)
+            marks = weak_marks(found, styles, hidden)
+            if style == "same":
+                marks = [xp.PeakMark(m.two_theta, [(n, c, s, False) for n, c, s, _h in m.phases], m.hover, keys=m.keys) for m in marks]
+            tr.marks = [*tr.marks, *marks]
         if signals is not None and sid in signals:
             res = patterns[sid]
             areas = peak_areas(res.two_theta, res.corrected, [w.two_theta for w in found], [WEAK_FWHM_DEG] * len(found), res.raw)
@@ -599,7 +704,7 @@ def _figure_pattern(
                     sticks.append(
                         (
                             with_info(svc, rid, svc.stick(rid, scan.wavelength, (float(res.two_theta[0]), float(res.two_theta[-1])))),
-                            xp.REFERENCE_COLORS[i % len(xp.REFERENCE_COLORS)],
+                            stable_phase_styles(svc, references)[rid][0],  # 1123h: the phase's own colour
                         )
                     )
                 except Exception as exc:  # noqa: BLE001 - a broken library entry must not hide the pattern
@@ -793,7 +898,7 @@ def reference_sticks(
             out.append(
                 (
                     with_info(svc, rid, svc.stick(rid, scan.wavelength, tt_range, ref_params(svc, rid, processing))),
-                    xp.REFERENCE_COLORS[i % len(xp.REFERENCE_COLORS)],
+                    stable_phase_styles(svc, refs)[rid][0],  # 1123h: the phase's own colour, the same as its markers
                 )
             )
         except Exception as exc:  # noqa: BLE001 - one broken library entry must not hide the patterns
@@ -829,7 +934,7 @@ def reference_bands(
             notes.append(f"Measured reference {rid} could not be drawn: {exc}")
             continue
         out.append(
-            (name, tt, y, svc.store.require_scan(sid).wavelength, xp.REFERENCE_COLORS[i % len(xp.REFERENCE_COLORS)])
+            (name, tt, y, svc.store.require_scan(sid).wavelength, stable_phase_styles(svc, refs)[rid][0])  # 1123h
         )
     return out
 
@@ -1922,6 +2027,8 @@ def figure_peak_track(
                 notes.append("The scans have no timestamps: the horizontal axis is the scan index.")
         has_wl = all(s.has_wavelength for s in scans)
         fig = xp.build_peak_track_figure(track, list(xs), title, show_grid, has_wl, x_ticks=path_ticks)
+        if xp.missing_fit_note(track):  # 1123h: under the plot, not in it
+            notes.append(xp.missing_fit_note(track))
         if not has_wl:
             notes.append("d is not shown for scans without a wavelength.")
         return FigureOut(fig, notes)

@@ -93,6 +93,14 @@ class IdentifyControls:
             name="Include weak peaks (semi-quantification)", value=False, margin=0, css_classes=[f"{css}-include-weak"],
         )
         self.counts = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", css_classes=[f"{css}-counts"])
+        # 1123h: how weak (tracked) peaks are drawn: hollow with a "(weak)" legend entry, like the detected ones, or not at all
+        self.weak_style = pn.widgets.RadioButtonGroup(
+            name="Weak peaks", options={"Hollow": "hollow", "Same as detected": "same", "Hide": "hide"}, value="hollow",
+            button_type="default", margin=0, sizing_mode="stretch_width", css_classes=[f"{css}-weak-style"],
+            description="Weak peaks: reflections found in this scan only at 2σ, tracked from the scans where they were detected.",
+        )  # fmt: skip
+        self.weak_head = pn.pane.HTML("<div style='font-size:12px;font-weight:600;color:#475569;'>Weak peaks</div>", margin=0,
+                                      sizing_mode="stretch_width")  # fmt: skip
         self._hidden: set[str] = set()
         self._phase_toggles: dict[str, pn.widgets.Checkbox] = {}
         self.phase_box = pn.Column(margin=0, sizing_mode="stretch_width", css_classes=[f"{css}-phase-toggles"])
@@ -133,7 +141,7 @@ class IdentifyControls:
             self.download.sizing_mode, self.download.width = "fixed", 220
         self.estimate_msg = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", css_classes=[f"{css}-estimate-msg"])
         controls = (self.show_head, self.show_unknown, self.phase_box, self.sensitivity, self.min_width, self.counts, self.track,
-                    self.include_weak, self.known, self.standard, self.warn, self.tolerance, self.zero_shift, self.estimate, self.estimate_msg,
+                    self.weak_head, self.weak_style, self.include_weak, self.known, self.standard, self.warn, self.tolerance, self.zero_shift, self.estimate, self.estimate_msg,
                     self.k, self.use_intensity, self.threshold, self.shown)  # fmt: skip
         results = (self.scan, self.ranked, self.download, self.caveat)
         self.results_box = pn.Column(
@@ -151,7 +159,8 @@ class IdentifyControls:
         self._results: dict[str, tuple[str, Identification]] = {}
         self._styles: dict[str, tuple[str, str]] = {}
         for wd in (self.enabled, self.tolerance, self.zero_shift, self.k, self.use_intensity, self.threshold, self.known, self.shown,
-                   self.standard, self.show_unknown, self.sensitivity, self.min_width, self.track, self.include_weak):  # fmt: skip
+                   self.standard, self.show_unknown, self.sensitivity, self.min_width, self.track, self.include_weak,
+                   self.weak_style):  # fmt: skip
             wd.param.watch(self._changed, "value")
         self.scan.param.watch(lambda _e: self._render_results(), "value")
         self.estimate.on_click(lambda _e: self._estimate())
@@ -174,7 +183,7 @@ class IdentifyControls:
                 out[self._not_loaded_label(v)] = v
         return out
 
-    def set_phases(self, options: dict[str, str], names: dict[str, str] | None = None) -> None:
+    def set_phases(self, options: dict[str, str], names: dict[str, str] | None = None, styles: dict[str, tuple[str, str]] | None = None) -> None:
         """The checked references (label -> id): the choices of "Known present", "Internal standard" and "Always show". Since 2026-11-20 a
         phase marked known present or internal standard that is no longer checked stays marked, labelled "(not loaded)" (the host
         warns: "Load a CIF for … first"); "Always show" drops it. ``names``: every reference the host knows (id -> name)."""
@@ -189,17 +198,18 @@ class IdentifyControls:
             self.standard.options = {NO_STANDARD: "", **self._marked_options(options, [std])}
         finally:
             self._silent = False
-        self._build_phase_toggles(options)
+        self._build_phase_toggles(options, styles)
 
-    def _build_phase_toggles(self, options: dict[str, str]) -> None:
+    def _build_phase_toggles(self, options: dict[str, str], styles: dict[str, tuple[str, str]] | None = None) -> None:
         """One show / hide toggle per checked reference (label -> id, in the order of the figure's styles): its symbol in its colour,
         then a checkbox named after it (ticked = drawn). Round 1123d."""
         from kabal.ui.xrd_render import phase_styles
 
-        if list(options.items()) == getattr(self, "_toggle_options", None):
+        styles = styles or phase_styles(list(options.values()))  # 1123h: the host passes each phase's stored (stable) style
+        key = (list(options.items()), sorted(styles.items()))
+        if key == getattr(self, "_toggle_options", None):
             return  # the same phases: keep the widgets (every redraw calls set_phases)
-        self._toggle_options = list(options.items())
-        styles = phase_styles(list(options.values()))
+        self._toggle_options = key
         rows, toggles = [], {}
         for label, rid in options.items():
             color, symbol = styles.get(rid, ("#111827", "circle"))
@@ -250,7 +260,7 @@ class IdentifyControls:
             "shown": list(self.shown.value), "internal_standard": self.standard.value or None,
             "show_unidentified": bool(self.show_unknown.value), "hidden": self.hidden(),
             "sensitivity": float(self.sensitivity.value or 4.0), "min_width_deg": float(self.min_width.value if self.min_width.value is not None else 0.05),
-            "track": bool(self.track.value), "include_weak": bool(self.include_weak.value),
+            "track": bool(self.track.value), "include_weak": bool(self.include_weak.value), "weak_style": self.weak_style.value or "hollow",
         }  # fmt: skip
 
     def apply(self, d: dict[str, Any] | None) -> None:
@@ -281,6 +291,7 @@ class IdentifyControls:
             self.min_width.value = float(d["min_width_deg"]) if d.get("min_width_deg") is not None else 0.05
             self.track.value = bool(d.get("track", True))
             self.include_weak.value = bool(d.get("include_weak", False))
+            self.weak_style.value = d.get("weak_style") if d.get("weak_style") in ("hollow", "same", "hide") else "hollow"  # 1123h
             for rid, box in self._phase_toggles.items():
                 box.value = rid not in self._hidden
         finally:

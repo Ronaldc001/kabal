@@ -85,7 +85,10 @@ def draw_peak_marks(
     by_phase: dict[tuple[str, str, str, bool], dict[str, list[Any]]] = {}
 
     def at(y: float) -> float:
-        return min(y, y_max) if y_max is not None else y
+        # 1123h: a peak cut by the frame (×k) has its marker ON the frame's top edge (drawn with cliponaxis off), never lost
+        if y_max is not None and (not math.isfinite(y) or y > y_max):
+            return float(y_max)
+        return y
 
     unknown: dict[str, list[Any]] = {"x": [], "y": [], "hover": []}
     for mk in tr.marks:
@@ -93,7 +96,8 @@ def draw_peak_marks(
             continue
         lo, hi = mk.two_theta - 0.08, mk.two_theta + 0.08
         sel = (tt >= lo) & (tt <= hi)
-        top = float(np.max(yy[sel])) if sel.any() else float(np.interp(mk.two_theta, tt, yy))
+        vals = yy[sel][np.isfinite(yy[sel])] if sel.any() else np.array([])
+        top = float(vals.max()) if vals.size else float(np.interp(mk.two_theta, tt[np.isfinite(yy)], yy[np.isfinite(yy)]))
         base = float(to_plot(top))
         x = float(_x(np.array([mk.two_theta]), axis, tr.wavelength)[0])
         if not mk.phases:
@@ -110,12 +114,14 @@ def draw_peak_marks(
             slot["hover"].append(mk.hover)
     kw = {"row": row, "col": col} if row is not None else {}
     for (name, color, symbol, hollow), s in sorted(by_phase.items(), key=lambda kv: kv[0][3]):  # the filled trace of a phase first
+        # 1123h: hollow = weak (tracked): its own legend entry "<phase> (weak)", drawn only when a weak marker is drawn
+        shown = weak_name(name) if hollow else name
         fig.add_trace(go.Scatter(
-            x=s["x"], y=s["y"], mode="markers", name=f"{name}", showlegend=False, legendgroup=f"identify-{name}",
+            x=s["x"], y=s["y"], mode="markers", name=shown, showlegend=False, legendgroup=f"identify-{shown}", cliponaxis=False,
             marker={"symbol": f"{symbol}-open" if hollow else symbol, "size": MARK_SIZE, "color": color,
                     "line": {"color": color, "width": MARK_EDGE}},
-            hovertext=s["hover"], hovertemplate="%{hovertext}<extra>" + html_escape(name) + "</extra>",
-            meta={"kabal_identify": name, "kabal_key": phase_key(name), "kabal_hollow": bool(hollow), "kabal_legend": bool(legend)},
+            hovertext=s["hover"], hovertemplate="%{hovertext}<extra>" + html_escape(shown) + "</extra>",
+            meta={"kabal_identify": name, "kabal_key": phase_key(shown), "kabal_hollow": bool(hollow), "kabal_legend": bool(legend)},
         ), **kw)  # fmt: skip
     if unknown["x"]:
         fig.add_trace(go.Scatter(
@@ -125,6 +131,11 @@ def draw_peak_marks(
             meta={"kabal_identify": "?", "kabal_legend": bool(legend)},
         ), **kw)  # fmt: skip
     pick_identify_legend(fig)
+
+
+def weak_name(name: str) -> str:
+    """The legend entry of a phase's weak (tracked, hollow) markers: "V2S3 Precursor (weak)"."""
+    return f"{name} (weak)"
 
 
 #: the identification markers (round 1123f: one size and outline for the plot and its legend)
@@ -166,13 +177,7 @@ def show_identify_legend(fig: go.Figure) -> go.Figure:
     if has_identify_legend(fig):
         top = max(int(fig.layout.margin.t or 30), 56)
         fig.update_layout(showlegend=True, margin={"t": top}, legend={**IDENTIFY_LEGEND, "font": {"size": 11}})
-        if any(isinstance(t.meta, dict) and t.meta.get("kabal_hollow") for t in fig.data):  # 1123g: what filled / hollow mean
-            fig.update_layout(legend_title={"text": WEAK_LEGEND_TITLE, "side": "left", "font": {"size": 10, "color": "#475569"}})
-    return fig
-
-
-#: the legend's key to the symbols when weak (tracked) peaks are drawn (round 1123g)
-WEAK_LEGEND_TITLE = "filled = detected · hollow = weak (tracked)"
+    return fig  # 1123h: no explanatory text in the legend (the "(weak)" entries say it)
 
 
 def message_figure(text: str) -> go.Figure:
@@ -585,7 +590,7 @@ def build_cascade_figure(
         dv = drawn[vis] if vis.any() else drawn
         base_levels.append(base + shift)
         lows.append(float(dv.min()) if dv.size else base + shift)
-        mark_top = None if frame_top is None else frame_top - 0.06 * step  # a cut peak's marker sits at the frame's top edge
+        mark_top = frame_top  # 1123h: a cut peak's marker sits ON the frame's top edge
         draw_peak_marks(fig, tr, axis, window, lambda val, s=shift, b=base, c=ceiling: min(b + k_scale * (val - b) + s, c if c is not None else np.inf),
                         0.08 * step, legend=True, y_max=mark_top)  # fmt: skip
         if side_labels:
@@ -947,11 +952,7 @@ def build_peak_track_figure(
     fig.update_xaxes(title_text=x_title, row=4, col=1)
     if x_ticks is not None:
         fig.update_xaxes(tickmode="array", tickvals=[float(v) for v in xs], ticktext=list(x_ticks))
-    n_miss = sum(1 for s in track.status if s != "ok")
-    if n_miss:
-        fig.add_annotation(xref="paper", yref="paper", x=0.0, y=1.04, showarrow=False, xanchor="left",
-                           text=f"{n_miss} of {len(track.status)} scans without a usable fit of this reflection", font={"size": 11, "color": "#9a3412"})  # fmt: skip
-    fig.update_layout(uirevision=f"{UIREVISION}-tr", margin={"l": 80, "r": 30, "t": 40, "b": 55})
+    fig.update_layout(uirevision=f"{UIREVISION}-tr", margin={"l": 80, "r": 30, "t": 40, "b": 55})  # 1123h: the missing fits are a note
     return fig
 
 
@@ -980,6 +981,12 @@ _LEG_NAME = {"charge": "charged", "discharge": "discharged", "pristine": "pristi
 #: marker colour of a point with no area (out of range / no data)
 _NO_AREA_GREY = "#94a3b8"
 WEAK_OPACITY = 0.4
+
+
+def missing_fit_note(track: TrackResult) -> str:
+    """"2 of 7 scans without a usable fit of this reflection" (a note under the plot, never drawn in it; round 1123h); empty if none."""
+    n_miss = sum(1 for s in track.status if s != "ok")
+    return f"{n_miss} of {len(track.status)} scans without a usable fit of this reflection" if n_miss else ""
 
 
 def _nonnegative_ticks(top: float) -> list[float]:
@@ -1425,7 +1432,7 @@ def build_soc_ordered_figure(
                                showarrow=False, xanchor="left", yanchor="middle",
                                font={"size": 11, "color": AMBER_TEXT if it.amber else color}, name="kabal-soc-label")  # fmt: skip
         draw_peak_marks(fig, it.trace, axis, window, lambda val, k=k, f=floor_level, c=ceiling: min(k + k_scale * (val - f) * scale, c),
-                        0.09, row=1, col=pcol, legend=True, y_max=frame_top - 0.06)  # fmt: skip
+                        0.09, row=1, col=pcol, legend=True, y_max=frame_top)  # fmt: skip
     floor = min(-0.3, (min(lows) - 0.12) if lows else -0.3)  # 1123c: the bottom pattern never sits on the axis
     yref = "y2" if has_profile else "y"
     for k, (st, color) in enumerate(sticks or []):

@@ -50,10 +50,13 @@ CAVEAT = "A positional match is a hint, not proof: confirm a phase with its full
 
 @dataclass(frozen=True)
 class ObservedPeak:
-    """A detected peak: its 2θ (degrees, as measured) and its height in the plotted pattern."""
+    """A detected peak: its 2θ (degrees, as measured) and its height in the plotted pattern; round 1123h: its prominence in local
+    noise σ and its FWHM (degrees) when the detection measured them (the hover of its marker)."""
 
     two_theta: float
     height: float
+    significance: float | None = None
+    fwhm: float | None = None
 
 
 @dataclass(frozen=True)

@@ -325,6 +325,8 @@ XRD_IDENTIFY_FIELDS: dict[str, Field] = {
     "min_width_deg": _f("float", 0.05, lo=0.0, hi=2.0),
     "track": _f("bool", True),
     "include_weak": _f("bool", False),
+    # round 1123h: how weak (tracked) peaks are drawn: hollow with a "(weak)" legend entry, like the detected ones, or not at all
+    "weak_style": _f("enum", "hollow", choices=("hollow", "same", "hide")),
 }
 #: The reference scan of a difference plot (every other scan is shown minus this one), whether each scan is shifted in 2θ to the
 #: reference first, and the smoothing window (points; 0 = off) of the difference.

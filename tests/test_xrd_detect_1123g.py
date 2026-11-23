@@ -66,7 +66,7 @@ def test_a_small_peak_next_to_a_huge_one_is_detected_by_the_noise_rule() -> None
 
 
 def test_the_sensitivity_changes_the_count_and_the_min_width_drops_spikes() -> None:
-    y = _pattern([(22.0, 3.0), (24.0, 7.0), (26.0, 12.0), (28.0, 25.0)], seed=4)
+    y = _pattern([(22.0, 4.0), (24.0, 9.0), (26.0, 20.0), (28.0, 40.0)], seed=4)  # 1123h: significance = prominence / (√2 σ)
     counts = {n: len(pk.detect_peaks_noise(TT, y, sensitivity=n)) for n in (2.0, 4.0, 10.0)}
     assert counts[2.0] >= counts[4.0] > counts[10.0] >= 1
     strict = pk.detect_peaks_noise(TT, y, sensitivity=10.0)
@@ -74,7 +74,10 @@ def test_the_sensitivity_changes_the_count_and_the_min_width_drops_spikes() -> N
     spiky = y.copy()
     spiky[np.argmin(np.abs(TT - 31.0))] += 60.0  # one point: a spike, not a reflection
     assert not _near(pk.detect_peaks_noise(TT, spiky, min_width_deg=0.05), 31.0)
-    assert _near(pk.detect_peaks_noise(TT, spiky, min_width_deg=0.0), 31.0)
+    assert _near(pk.detect_peaks_noise(TT, spiky, min_width_deg=0.0), 31.0)  # without a min width the smoothed spike passes
+    narrow = y + _gauss(31.0, 30.0, fwhm=0.07)  # 7 points at half maximum
+    assert _near(pk.detect_peaks_noise(TT, narrow, min_width_deg=0.05), 31.0)
+    assert not _near(pk.detect_peaks_noise(TT, narrow, min_width_deg=0.15), 31.0)
 
 
 def test_detection_settings_defaults_and_clamp() -> None:
@@ -98,7 +101,7 @@ def _series() -> tuple[dict, dict, dict]:
     """Four scans: 25° strong in all; 30° strong (12σ) in three, weak (3σ) in the fourth (below the 4σ detection)."""
     settings = IdentifySettings(threshold=0.3, k_strongest=2)
     idents, pats, raw = {}, {}, {}
-    for i, h30 in enumerate((12.0, 12.0, 12.0, 3.0)):
+    for i, h30 in enumerate((12.0, 12.0, 12.0, 3.5)):  # 1123h: 3.5 σ ≈ 2.5 in prominence / (√2 σ)
         y = _pattern([(25.0, 40.0), (30.0, h30)], seed=10 + i)
         found = pk.detect_peaks_noise(TT, y)
         ident = identify(
@@ -152,8 +155,9 @@ def test_weak_peaks_are_drawn_hollow_with_the_legend_key() -> None:
         and "weak:" in hollow[0].hovertext[0]
         and "tracked from 3 of 4 scans" in hollow[0].hovertext[0]
     )
-    assert fig.layout.legend.title.text == xp.WEAK_LEGEND_TITLE
-    assert [t for t in ident_traces if t.showlegend] == filled[:1]  # the legend shows the filled (detected) symbol
+    assert not (fig.layout.legend.title and fig.layout.legend.title.text)  # 1123h: no explanatory text in the legend
+    listed = {t.name: t.marker.symbol for t in fig.data if isinstance(t.meta, dict) and "kabal_identify" in t.meta and t.showlegend}
+    assert listed == {"Alpha": "circle", "Alpha (weak)": "circle-open"}  # the weak markers have their own entry
     assert xr.weak_marks(weak, styles, {"REF-A"}) == []  # a hidden phase draws no weak mark either
 
 

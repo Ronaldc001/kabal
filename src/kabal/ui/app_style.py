@@ -607,6 +607,15 @@ def _style_traces(fig: go.Figure, style: AppStyle, r: dict[str, float], override
     exp_ids = list(style.experiment_colors) if style.uses_experiment_colors else []
     palette = style.template.palette.categorical
     for trace in fig.data:
+        tmeta = _meta(trace)
+        if "kabal_identify" in tmeta or tmeta.get("kabal_ref"):
+            # 1123h: an XRD phase keeps its own stored colour (never the palette's); only a colour set for that phase itself changes it
+            own = overrides.get(trace_key(trace))
+            if own:
+                for path in _trace_color_paths(trace):
+                    if path != ("textfont", "color"):
+                        _set_color(trace, path, own)
+            continue
         for path in _trace_color_paths(trace):
             obj: Any = trace
             for part in path[:-1]:

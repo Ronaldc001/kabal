@@ -696,7 +696,8 @@ class XrdCompare:
             every = {r.ref_id: r.name for r in svc.store.list_references()} if svc is not None else {}
         except Exception:  # only names; logged
             logger.exception("Could not list the reference library")
-        self.identify.set_phases(opts, {**every, **{v: k for k, v in opts.items()}})
+        styles = xr.stable_phase_styles(svc, list(opts.values())) if svc is not None else None  # 1123h: each phase's stored style
+        self.identify.set_phases(opts, {**every, **{v: k for k, v in opts.items()}}, styles)
 
     def _not_loaded_warnings(self, svc: XrdService) -> list[str]:
         """2026-11-20: "Load a CIF for <phase> to explain its peaks first" for each phase marked known present or internal standard that

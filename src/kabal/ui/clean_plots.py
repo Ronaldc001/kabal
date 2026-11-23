@@ -104,47 +104,57 @@ class CleanPlots:
     """The preference, its top-bar toggle and the bridge. ``on_change(on)`` is called when the user changes the preference (the app
     saves the session and refreshes its menu)."""
 
-    def __init__(self, on: bool = False, on_change: Callable[[bool], None] | None = None) -> None:
+    def __init__(
+        self, on: bool = False, on_change: Callable[[bool], None] | None = None, end_editing: Callable[[], None] | None = None
+    ) -> None:
         self._on = bool(on)
         self._editing = False
         self._on_change = on_change
+        #: 1123h: called when Clean plots is turned on while a legend is being edited (the edit ends: "✓ Done" never shows with it on)
+        self.end_editing = end_editing
         self._silent = False
         self.bridge = CleanPlotsBridge()
         self.toggle = pn.widgets.Toggle(
             name="Clean plots", value=self._on, button_type="light", width=104, margin=0, css_classes=["kabal-clean-toggle"],
         )  # fmt: skip
         self.toggle.param.watch(lambda e: self._from_toggle(bool(e.new)), "value")
-        self.bridge.param.watch(lambda _e: self.set(not self._on), "shortcut")
+        self.bridge.param.watch(lambda _e: self.set(not self.active), "shortcut")
         self._sync()
 
     @property
     def on(self) -> bool:
-        """The user's preference."""
+        """The user's preference (remembered)."""
         return self._on
 
     @property
     def active(self) -> bool:
-        """In effect now: the preference, unless a legend is being edited."""
+        """In effect now: the preference, unless a legend is being edited. The toggle and the menu show THIS (round 1123h: while a legend
+        is edited Clean plots reads OFF, so its "✓ Done" is never shown with Clean plots ON)."""
         return self._on and not self._editing
 
     def menu_item(self) -> str:
-        return MENU_ON if self._on else MENU_OFF
+        return MENU_ON if self.active else MENU_OFF
 
     def set(self, on: bool) -> None:
-        """Turn the preference on / off (menu, toggle, shortcut)."""
+        """Turn Clean plots on / off (menu, toggle, shortcut). Turning it on while a legend is being edited ends that edit first."""
         on = bool(on)
-        if on == self._on:
-            return
+        if on and self._editing and self.end_editing is not None:
+            try:
+                self.end_editing()
+            except Exception:  # never stuck in edit mode because of a display preference; logged
+                logger.exception("Could not leave the legend edit for Clean plots")
+            self._editing = False
+        changed = on != self._on
         self._on = on
         self._sync()
-        if self._on_change is not None:
+        if changed and self._on_change is not None:
             try:
                 self._on_change(on)
             except Exception:  # saving a preference never breaks the page; logged
                 logger.exception("Could not save the Clean plots preference")
 
     def set_editing(self, editing: bool) -> None:
-        """A legend entered / left "✎ Edit legend" mode: Clean plots is suspended while it is edited."""
+        """A legend entered / left "✎ Edit legend" mode: Clean plots is off while it is edited (the preference is kept and comes back)."""
         self._editing = bool(editing)
         self._sync()
 
@@ -154,10 +164,10 @@ class CleanPlots:
 
     def _sync(self) -> None:
         self.bridge.active = self.active
-        if self.toggle.value != self._on:
+        if self.toggle.value != self.active:
             self._silent = True
             try:
-                self.toggle.value = self._on
+                self.toggle.value = self.active
             finally:
                 self._silent = False
 

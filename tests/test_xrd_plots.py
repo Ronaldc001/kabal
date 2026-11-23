@@ -148,7 +148,8 @@ def test_peak_track_figure_rows_and_gaps() -> None:
     res = track_reflection(pats, 28.4, wavelength=CU)
     fig = xp.build_peak_track_figure(res, [2.1, 2.2, 2.3, 2.4], "Potential (V)")
     assert len(fig.data) == 4 and fig.layout.xaxis4.title.text == "Potential (V)"
-    assert any("without a usable fit" in a.text for a in fig.layout.annotations)
+    assert not fig.layout.annotations  # 1123h: no note inside the plot; it goes under it
+    assert xp.missing_fit_note(res) == "1 of 4 scans without a usable fit of this reflection"
     assert len(fig.data[0].x) == 3  # the missed scan is a gap, not a point
     no_wl = xp.build_peak_track_figure(res, [1, 2, 3, 4], "Scan index", has_wavelength=False)
     assert len(no_wl.data) == 3

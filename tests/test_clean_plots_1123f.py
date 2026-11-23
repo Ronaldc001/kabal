@@ -123,10 +123,12 @@ def test_the_legend_shows_exactly_the_plotted_marker() -> None:
     tr.marks = _marks_ambiguous_first()
     fig = xp.build_cascade_figure([tr], normalised=True)
     entries = _legend_entries(fig)
-    assert set(entries) == {"A", "B"}
+    # 1123h: hollow marks are weak ones, with their own "(weak)" entry drawing the hollow symbol
+    assert set(entries) == {"A", "B", "A (weak)", "B (weak)"}
     for name, entry in entries.items():
-        color, symbol = STYLES[name]
-        assert entry.marker.symbol == symbol  # the filled marker the phase is drawn with, not the hollow ambiguous one
+        color, symbol = STYLES[name.removesuffix(" (weak)")]
+        symbol = f"{symbol}-open" if name.endswith("(weak)") else symbol
+        assert entry.marker.symbol == symbol  # exactly the symbol plotted for that entry
         assert entry.marker.color == color and entry.marker.size == xp.MARK_SIZE
         assert entry.marker.line.color == color and entry.marker.line.width == xp.MARK_EDGE
     for t in _identify(fig):  # every marker trace draws ONE symbol (the legend copies a trace's symbol)
@@ -140,7 +142,7 @@ def test_only_hollow_markers_give_a_hollow_legend_entry() -> None:
     a = STYLES["A"]
     tr.marks = [xp.PeakMark(30.0, [("A", a[0], a[1], True)], "A", ambiguous=True, keys=["A"])]
     fig = xp.build_cascade_figure([tr], normalised=True)
-    assert _legend_entries(fig)["A"].marker.symbol == "circle-open"
+    assert set(_legend_entries(fig)) == {"A (weak)"} and _legend_entries(fig)["A (weak)"].marker.symbol == "circle-open"
 
 
 def test_the_template_and_the_export_keep_the_phase_markers() -> None:
@@ -175,7 +177,8 @@ def test_no_trace_point_above_the_frame_at_x20() -> None:
             ys = [y for y in (t.y or []) if y is not None]
             assert not ys or max(ys) <= hi + 1e-9, t.name  # traces and markers
         marks = _identify(fig)
-        assert marks and max(marks[0].y) < hi  # the cut peak's marker sits at the frame's top edge, inside
+        assert marks and max(marks[0].y) == pytest.approx(hi)  # 1123h: the cut peak's marker ON the frame's top edge
+        assert all(t.cliponaxis is False for t in marks)  # drawn, not clipped away
 
 
 def test_no_pattern_point_above_the_frame_in_the_ordered_stack_at_x20() -> None:

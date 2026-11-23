@@ -254,7 +254,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "processing": dict(XRD_PROC),
             "data": "raw",
             "version": {"id": "V1", "name": "SNIP 60", "created_at": "2026-10-27T10:00:00"},
-            "identify": {"enabled": False, "tolerance_deg": 0.15, "zero_shift_deg": 0.0, "k": 5, "use_intensity": True, "threshold": 0.5, "known": [], "shown": [], "internal_standard": None, "semiquant": "share", "semiquant_x": "bars", "show_unidentified": None, "hidden": [], "sensitivity": 4.0, "min_width_deg": 0.05, "track": True, "include_weak": False},
+            "identify": {"enabled": False, "tolerance_deg": 0.15, "zero_shift_deg": 0.0, "k": 5, "use_intensity": True, "threshold": 0.5, "known": [], "shown": [], "internal_standard": None, "semiquant": "share", "semiquant_x": "bars", "show_unidentified": None, "hidden": [], "sensitivity": 4.0, "min_width_deg": 0.05, "track": True, "include_weak": False, "weak_style": "hollow"},
         },
         "display": {
             "axis": "d", "norm_window": None, "norm_window_q": None,
@@ -307,7 +307,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "raw_scans": [],
             "patterns": [],
             "scan_processing": {"XRD-0001": dict(XRD_PROC, baseline="snip")},
-            "identify": {"enabled": True, "tolerance_deg": 0.15, "zero_shift_deg": 0.02, "k": 5, "use_intensity": False, "threshold": 0.4, "known": ["REF-ab12cd34"], "shown": [], "internal_standard": "REF-ab12cd34", "semiquant": "standard", "semiquant_x": "path", "show_unidentified": True, "hidden": ["scan:XRD-0002"], "sensitivity": 6.0, "min_width_deg": 0.08, "track": False, "include_weak": True},
+            "identify": {"enabled": True, "tolerance_deg": 0.15, "zero_shift_deg": 0.02, "k": 5, "use_intensity": False, "threshold": 0.4, "known": ["REF-ab12cd34"], "shown": [], "internal_standard": "REF-ab12cd34", "semiquant": "standard", "semiquant_x": "path", "show_unidentified": True, "hidden": ["scan:XRD-0002"], "sensitivity": 6.0, "min_width_deg": 0.08, "track": False, "include_weak": True, "weak_style": "same"},
         },
         "display": {
             "axis": "Q", "norm_window": None, "norm_window_q": None,
@@ -353,7 +353,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "patterns": [],
             "scan_processing": {},
             "profile": {"experiment_id": "EXP-0001", "cycle": 2, "direction": "discharge"},
-            "identify": {"enabled": False, "tolerance_deg": 0.15, "zero_shift_deg": 0.0, "k": 5, "use_intensity": True, "threshold": 0.5, "known": [], "shown": [], "internal_standard": None, "semiquant": "share", "semiquant_x": "bars", "show_unidentified": None, "hidden": [], "sensitivity": 4.0, "min_width_deg": 0.05, "track": True, "include_weak": False},
+            "identify": {"enabled": False, "tolerance_deg": 0.15, "zero_shift_deg": 0.0, "k": 5, "use_intensity": True, "threshold": 0.5, "known": [], "shown": [], "internal_standard": None, "semiquant": "share", "semiquant_x": "bars", "show_unidentified": None, "hidden": [], "sensitivity": 4.0, "min_width_deg": 0.05, "track": True, "include_weak": False, "weak_style": "hollow"},
         },
         "display": {
             "axis": "2theta", "norm_window": None, "norm_window_q": None,
