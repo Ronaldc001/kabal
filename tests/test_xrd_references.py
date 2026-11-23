@@ -171,7 +171,7 @@ def test_a_measured_scan_is_a_peak_list_with_the_positions_of_its_peaks(app: Kab
     ref = svc.reference(MEASURED_PREFIX + _sid(app, "pristine reagent"))
     assert (
         ref.source == "peaklist"
-        and ref.name == "pristine reagent (measured)"
+        and ref.name == "pristine reagent"  # 1123e: the display name, no "(measured)"
         and ref.intensity.max() == pytest.approx(100.0)
     )
     tt = ph.d_to_two_theta(ref.d, CU.ka1)
@@ -186,7 +186,8 @@ def test_a_measured_scan_is_a_peak_list_with_the_positions_of_its_peaks(app: Kab
     assert svc.reference_exists(MEASURED_PREFIX + _sid(app, "scan1")) and not svc.reference_exists(
         MEASURED_PREFIX + "XRD-9999"
     )
-    assert svc.reference_name(MEASURED_PREFIX + _sid(app, "scan1")) == "scan1 (measured)"
+    assert svc.reference_name(MEASURED_PREFIX + _sid(app, "scan1")) == "scan1"  # 1123e: the source is said apart
+    assert svc.reference_source(MEASURED_PREFIX + _sid(app, "scan1")).startswith("measured pattern")
 
 
 def test_a_scan_without_wavelength_cannot_be_a_reference_and_says_why(app: KabalApp) -> None:
@@ -210,12 +211,8 @@ def test_the_measured_picker_lists_every_scan_and_several_references_can_be_acti
             x.meas_combo.committed = [1, lbl]  # ... and a measured reference
     assert x.measured == [_sid(app, "pristine reagent")]
     assert x.all_refs() == [*x.refs.value, MEASURED_PREFIX + _sid(app, "pristine reagent")]
-    sticks = [
-        t
-        for t in app.compare_view._one_plot_pane.object.data
-        if t.name.endswith(("(peak list)", "(measured)")) or t.name == "Si list"
-    ]
-    assert {t.name for t in sticks} == {"Si list", "pristine reagent (measured)"}  # both below the patterns, own labels
+    sticks = [t for t in app.compare_view._one_plot_pane.object.data if isinstance(t.meta, dict) and t.meta.get("kabal_ref")]
+    assert {t.name for t in sticks} == {"Si list", "pristine reagent"}  # both below the patterns, own labels (1123e: no "(measured)")
     assert len(x._pattern_rows.objects) == 1
     x._remove_measured(x.measured[0])
     assert x.measured == [] and len(x.meas_list.objects) == 0
@@ -228,10 +225,8 @@ def test_a_measured_reference_drawn_as_a_scaled_pattern_and_in_the_spec(app: Kab
     x.measured = [pristine]
     x.meas_mode.value = "pattern"
     fig = cv._one_plot_pane.object
-    band = fig.data[-1]
-    assert (
-        band.name == "pristine reagent (measured)" and band.mode == "lines" and len(band.x) > 100
-    )  # a line, not sticks
+    band = [t for t in fig.data if isinstance(t.meta, dict) and t.meta.get("kabal_ref")][-1]
+    assert band.name == "pristine reagent" and band.mode == "lines" and len(band.x) > 100  # a line, not sticks (1123e: no "(measured)")
     assert np.nanmax(np.asarray(fig.data[0].y, dtype=float)) > np.nanmax(
         np.asarray(band.y, dtype=float)
     )  # sits below the patterns
@@ -248,7 +243,7 @@ def test_phase_evolution_follows_a_measured_reference(app: KabalApp) -> None:
     x.measured = [_sid(app, "pristine reagent")]
     x._changed()
     fig = cv._one_plot_pane.object
-    assert fig.data and fig.data[0].name.startswith("pristine reagent (measured)")
+    assert fig.data and fig.data[0].name.startswith("pristine reagent") and "(measured)" not in fig.data[0].name  # 1123e
 
 
 def test_upload_message_and_reference_window_message_are_two_panes(app: KabalApp) -> None:

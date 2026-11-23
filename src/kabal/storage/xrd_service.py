@@ -71,6 +71,23 @@ class SeriesPoint:
 MEASURED_PREFIX = "scan:"
 
 
+
+def cif_lattice_text(content: str) -> str:
+    """``a = 5.431 Å`` or ``a = 3.2, b = 4.1, c = 5.0 Å`` from a CIF's ``_cell_length_*`` lines (the uncertainty in brackets dropped);
+    empty when the CIF states none (round 1123e: the hover of a reference)."""
+    import re
+
+    vals = {}
+    for axis in ("a", "b", "c"):
+        m = re.search(rf"^\s*_cell_length_{axis}\s+([0-9.]+)", content or "", flags=re.MULTILINE)
+        if m:
+            vals[axis] = m.group(1)
+    if not vals:
+        return ""
+    if len(set(vals.values())) == 1:
+        return f"a = {next(iter(vals.values()))} Å"
+    return ", ".join(f"{k} = {v}" for k, v in vals.items()) + " Å"
+
 class XrdService:
     """Processed patterns, potentials, series and exports for the scans of one project."""
 
@@ -129,12 +146,28 @@ class XrdService:
         return self.store.get_reference(ref_id) is not None
 
     def reference_name(self, ref_id: str) -> str:
-        """The name shown for a reference (the library name, or the scan name with ``(measured)``); the id when it no longer exists."""
+        """The display name of a reference: the library name, or the scan's name for a measured one (round 1123e: no "(measured)"
+        suffix in any plot; the source is in :meth:`reference_source`); the id when it no longer exists."""
         if self.is_measured(ref_id):
             scan = self.store.get_scan(ref_id[len(MEASURED_PREFIX) :])
-            return f"{scan.name} (measured)" if scan is not None else ref_id
+            return scan.name if scan is not None else ref_id
         ref = self.store.get_reference(ref_id)
         return ref.name if ref is not None else ref_id
+
+    def reference_source(self, ref_id: str) -> str:
+        """Where a reference comes from, for the hover and the phase list (round 1123e): "measured pattern · scan.xy",
+        "CIF · LPSCl.cif · a = 9.86 Å" (the cell lengths the CIF states), "peak list · Si.csv"; empty when it no longer exists."""
+        if self.is_measured(ref_id):
+            scan = self.store.get_scan(ref_id[len(MEASURED_PREFIX) :])
+            if scan is None:
+                return ""
+            return " · ".join(p for p in ("measured pattern", scan.source_filename or "") if p)
+        ref = self.store.get_reference(ref_id)
+        if ref is None:
+            return ""
+        if ref.source == "cif":
+            return " · ".join(p for p in ("CIF", ref.source_filename or "", cif_lattice_text(ref.content)) if p)
+        return " · ".join(p for p in ("peak list", ref.source_filename or "") if p)
 
     def measured_peaks(self, scan_id: str, params: ProcessingParams | None = None) -> ReferencePeaks:
         """The peaks detected in a scan's processed pattern as a peak list.
@@ -151,7 +184,7 @@ class XrdService:
         found = _pk.detect_peaks(res.two_theta, res.final, _pk.DEFAULT_PROMINENCE, _pk.DEFAULT_MIN_DISTANCE)
         kept = _pk.poisson_filter(found, res.corrected, res.raw, _pk.POISSON_K).kept
         ref = reference_from_peaks(
-            f"{scan.name} (measured)",
+            scan.name,  # 1123e: the display name; "measured pattern" is said in the hover
             np.array([p.two_theta for p in kept]),
             np.array([p.height for p in kept]),
             float(scan.wavelength.ka1 or 0.0),
@@ -169,7 +202,7 @@ class XrdService:
         return (
             np.asarray(res.two_theta, dtype=float),
             (y - lo) / (hi - lo if hi > lo else 1.0),
-            f"{scan.name} (measured)",
+            scan.name,  # 1123e: the display name; "measured pattern" is said in the hover
         )
 
     def add_reference_file(self, filename: str, data: bytes, name: str | None = None) -> str:

@@ -148,7 +148,7 @@ def test_visual_measured_reference_picker_searches_and_cascade_draws_cif_and_mea
     assert (
         info["traces"] == 3
         and "Si standard" in info["names"]
-        and any("precursor" in (n or "") and "(measured)" in (n or "") for n in info["names"])
+        and any((n or "") == "precursor" for n in info["names"])  # 1123e: the display name, no "(measured)"
     ), info
     # a second measured reference: the list opens in full again, the chosen scan is still offered
     combo.click()
@@ -163,12 +163,12 @@ def test_visual_measured_reference_picker_searches_and_cascade_draws_cif_and_mea
     page.locator(".kabal-xrd-meas-mode button", has_text="Pattern").first.click()
     visual_wait.idle(page)
     sizes = page.locator(".kabal-one-plot .js-plotly-plot").first.evaluate(
-        "gd => gd.data.map(d => [d.name, d.x.length])"
+        "gd => gd.data.filter(d => d.meta && d.meta.kabal_ref).map(d => [d.name, d.x.length])"
     )
     by_name = dict(sizes)
     assert (
-        by_name["precursor (measured)"] > 100
-        and by_name["pristine reagent (measured)"] > 100
+        by_name["precursor"] > 100
+        and by_name["pristine reagent"] > 100
         and by_name["Si standard"] < 100
     ), by_name
     page.screenshot(path=str(ARTIFACTS / "ux4_cascade_cif_and_measured_pattern.png"), full_page=True)

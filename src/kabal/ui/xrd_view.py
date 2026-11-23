@@ -780,7 +780,16 @@ class XrdScanView:
         )
         self.ph_add.on_click(lambda _e: self._add_reference())
         self.ph_del.on_click(lambda _e: self._delete_references())
-        for wd in (self.ph_refs, self.ph_mode, self.ph_tol, self.ph_strong):
+        # 1123e: "Reference sticks: Show | Hide" (the reference lanes under the pattern; the identification symbols stay)
+        from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
+
+        self.ph_sticks = pn.widgets.RadioButtonGroup(
+            name="Reference sticks", options={"Show": True, "Hide": False}, value=True, button_type="default",
+            stylesheets=[TOGGLE_BUTTON_GROUP_CSS], css_classes=["kabal-xrd-ws-sticks"], margin=(2, 6), width=180,
+        )  # fmt: skip
+        self.ph_sticks_head = pn.pane.HTML("<div style='font-size:12px; font-weight:600; color:#475569;'>Reference sticks</div>",
+                                           margin=(4, 6, 0, 6))  # fmt: skip
+        for wd in (self.ph_refs, self.ph_mode, self.ph_tol, self.ph_strong, self.ph_sticks):
             wd.param.watch(self._display_changed, "value")
         self.ph_info = pn.pane.HTML("", margin=(4, 6), css_classes=["kabal-xrd-ph-info"])
         # Part 4 (2026-11-19): Identify peaks on this scan against the ticked references
@@ -791,7 +800,7 @@ class XrdScanView:
             "", margin=(6, 0), sizing_mode="stretch_width", css_classes=["kabal-xrd-candidates"]
         )
         self.ph_section = section_card(
-            "Reference phases", self.ph_search, self.ph_list, self.ph_legend,
+            "Reference phases", self.ph_search, self.ph_list, self.ph_legend, self.ph_sticks_head, self.ph_sticks,
             pn.FlexBox(self.ph_file, self.ph_name, self.ph_add, self.ph_del, margin=0, align_items="flex-end"), self.ph_info,
             css="kabal-xrd-sec-refs", open=True,
         )  # fmt: skip
@@ -983,6 +992,7 @@ class XrdScanView:
             self.pk_mode.value = d.get("fit_mode", "window")
             refs = [r for r in d.get("references", []) if r in self.ph_refs.options.values()]
             self.ph_refs.value = refs
+            self.ph_sticks.value = bool(d.get("show_sticks", True))  # 1123e; older panels: Show
             self.tabs.active = 3 if refs else (2 if d.get("show_fits") else 0)
         finally:
             self._loading = False
@@ -1444,7 +1454,7 @@ class XrdScanView:
         out = xr.figure_pattern(
             self.svc, self.scan_id, self._processing_for(self.ph_data.value), self.axis, self.navigator.window, bool(self.log_y.value), True,
             float(self.prominence.value or 2.0) / 100.0, float(self.min_dist.value or 0.2), refs, False, bool(self.grid.value), "auto", self._poisson(),
-            self.identify.settings(),
+            self.identify.settings(), bool(self.ph_sticks.value),
         )  # fmt: skip
         self.phases_plot.object = out.figure
         self.identify.show_results(out.identifications, out.phase_styles)
@@ -1526,7 +1536,7 @@ class XrdScanView:
             )  # fmt: skip
         elif tab == "Phases":
             data = self.ph_data.value
-            display.update(show_peaks=True, references=self._selected_refs())
+            display.update(show_peaks=True, references=self._selected_refs(), show_sticks=bool(self.ph_sticks.value))
         try:
             extra: dict[str, Any] = {"data": data}
             if tab == "Phases":

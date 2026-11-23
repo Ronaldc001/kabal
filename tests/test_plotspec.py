@@ -268,6 +268,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "fit_window": 0.8,
             "fit_mode": "peak",
             "references": ["REF-ab12cd34"],
+            "show_sticks": True,
             "show_raw": False,
             "show_grid": False,
             "legend_position": "auto",
@@ -290,6 +291,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "log_y": True,
             "normalise": "max",
             "references": ["REF-ab12cd34", "scan:XRD-0003"],
+            "show_sticks": True,
             "measured_mode": "pattern",
             "show_grid": False,
             "legend_position": "auto",
@@ -316,6 +318,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "y_scale": 5.0,  # 1123c: "Vertical scale ×"
             "clip_next": True,
             "references": ["REF-ab12cd34", "scan:XRD-0002"],
+            "show_sticks": False,  # 1123e: "Reference sticks: Hide"
             "measured_mode": "pattern",
             "order": "path",
             "path_direction": "charge_first",
@@ -357,6 +360,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "window": [15.0, 35.0],
             "normalise": "max",
             "references": ["REF-ab12cd34"],
+            "show_sticks": True,
             "measured_mode": "sticks",
             "order": "acquisition",
             "path_direction": "auto",

@@ -184,6 +184,7 @@ def hidden_phases(settings: dict[str, Any] | None) -> set[str]:
 
 def identification_marks(
     ident: Any, styles: dict[str, tuple[str, str]], hidden: set[str] | frozenset[str] = frozenset(), show_unknown: bool = True,
+    sources: dict[str, str] | None = None,
 ) -> list[xp.PeakMark]:  # fmt: skip
     """The symbols of an identification (round 1123d): every phase with a reflection within the tolerance of a peak gets its own symbol
     there, in its colour; a peak of several phases is ambiguous (the symbols side by side, hollow) and its hover lists every candidate
@@ -197,7 +198,8 @@ def identification_marks(
         cands = list(getattr(lab, "matches", []) or [])
         if len(cands) > 1:
             hover += "<br>ambiguous: within the tolerance of " + str(len(cands)) + " phases"
-        hover += "".join("<br>" + html.escape(candidate_text(c)) for c in cands)
+        src = sources or {}  # 1123e: the source of each candidate (CIF / measured, file, lattice) in the hover, never in its name
+        hover += "".join("<br>" + html.escape(candidate_text(c) + (f" — {src[c.key]}" if src.get(c.key) else "")) for c in cands)
         if not lab.phases:
             if not show_unknown:
                 continue
@@ -227,11 +229,12 @@ def _identify_traces(
         notes.append("Identify peaks: tick reference phases (CIF or measured) first.")
         return out, styles
     hidden, unknown = hidden_phases(settings), show_unidentified(settings, kind)
+    sources = {rid: svc.reference_source(rid) for rid in refs if svc.reference_exists(rid)}
     for tr, scan in zip(traces, kept, strict=True):
         ident, n, sig = identify_scan_signals(svc, scan, pick(processing, scan.scan_id), refs, settings, processing, signals is not None)
         notes.extend(n)
         if ident is not None:
-            tr.marks = identification_marks(ident, styles, hidden, unknown)
+            tr.marks = identification_marks(ident, styles, hidden, unknown, sources)
             out[scan.scan_id] = (scan.name, ident)
             if signals is not None and sig is not None:
                 signals[scan.scan_id] = sig
@@ -470,17 +473,20 @@ def figure_pattern(
     legend_position: str = "auto",
     poisson_k: float | None = pk.POISSON_K,
     identify: dict[str, Any] | None = None,
+    show_sticks: bool = True,
 ) -> FigureOut:
+    """One scan's pattern. ``show_sticks`` (round 1123e, "Reference sticks: Show | Hide"): False leaves out the reference lanes (the
+    pattern takes their height); the identification symbols and their legend stay."""
     return _guard(
         _figure_pattern, svc, scan_id, processing, axis, window, log_y, show_peaks, peak_prominence, peak_min_distance,
-        references or [], show_raw, show_grid, legend_position, poisson_k, identify,
+        references or [], show_raw, show_grid, legend_position, poisson_k, identify, show_sticks,
     )  # fmt: skip
 
 
 def _figure_pattern(
     svc: XrdService, scan_id: str, processing: ProcessingParams, axis: str, window: list[float] | None, log_y: bool, show_peaks: bool,
     prominence: float, min_distance: float, references: list[str], show_raw: bool, show_grid: bool, legend_position: str,
-    poisson_k: float | None = pk.POISSON_K, identify: dict[str, Any] | None = None,
+    poisson_k: float | None = pk.POISSON_K, identify: dict[str, Any] | None = None, show_sticks: bool = True,
 ) -> FigureOut:  # fmt: skip
     scan = svc.store.require_scan(scan_id)
     msg = _need_wavelength(axis, [scan])
@@ -499,7 +505,7 @@ def _figure_pattern(
         found, counts = detected.kept, (detected.n_before, detected.n_after)
         notes.append(peak_count_note(detected, poisson_k))
     sticks = []
-    if references:
+    if references and show_sticks:
         if not scan.has_wavelength:
             notes.append("Reference phases need the X-ray wavelength; set the radiation of this scan.")
         else:
@@ -507,7 +513,7 @@ def _figure_pattern(
                 try:
                     sticks.append(
                         (
-                            svc.stick(rid, scan.wavelength, (float(res.two_theta[0]), float(res.two_theta[-1]))),
+                            with_info(svc, rid, svc.stick(rid, scan.wavelength, (float(res.two_theta[0]), float(res.two_theta[-1])))),
                             xp.REFERENCE_COLORS[i % len(xp.REFERENCE_COLORS)],
                         )
                     )
@@ -642,9 +648,10 @@ def _compare_traces(
 def figure_compare(
     svc: XrdService, scan_ids: list[str], processing: ProcSel, axis: str = "2theta", window: list[float] | None = None,
     log_y: bool = False, show_grid: bool = False, legend_position: str = "auto", references: list[str] | None = None,
-    measured_mode: str = "sticks",
+    measured_mode: str = "sticks", show_sticks: bool = True,
 ) -> FigureOut:  # fmt: skip
-    """Overlay: every pattern on one shared baseline; the reference phases (``references``) in lanes under the patterns."""
+    """Overlay: every pattern on one shared baseline; the reference phases (``references``) in lanes under the patterns (``show_sticks``
+    False, round 1123e: no lanes; the patterns take their height)."""
 
     def _do() -> FigureOut:
         traces, use_axis, notes, kept = _compare_traces(svc, scan_ids, processing, axis)
@@ -654,6 +661,8 @@ def figure_compare(
             notes.append(_axis_note(use_axis, bool(references)))
         sticks = reference_sticks(svc, references or [], kept[0], _ref_range(kept), notes, measured_mode, processing)
         bands = reference_bands(svc, references or [], notes, measured_mode, processing)
+        if not show_sticks:
+            sticks, bands = [], []
         fig = xp.build_pattern_figure(
             traces, use_axis, window, log_y, show_grid, None, None, sticks or None, legend_position, _is_normalised(processing),
             bands=bands or None,
@@ -698,13 +707,24 @@ def reference_sticks(
         try:
             out.append(
                 (
-                    svc.stick(rid, scan.wavelength, tt_range, ref_params(svc, rid, processing)),
+                    with_info(svc, rid, svc.stick(rid, scan.wavelength, tt_range, ref_params(svc, rid, processing))),
                     xp.REFERENCE_COLORS[i % len(xp.REFERENCE_COLORS)],
                 )
             )
         except Exception as exc:  # noqa: BLE001 - one broken library entry must not hide the patterns
             notes.append(f"Reference {rid} could not be drawn: {exc}")
     return out
+
+
+def with_info(svc: XrdService, rid: str, st: Any) -> Any:
+    """``st`` with its source for the hover (round 1123e: "CIF · file · lattice" / "measured pattern · file"); the name stays."""
+    from dataclasses import replace
+
+    try:
+        return replace(st, info=svc.reference_source(rid))
+    except Exception:  # only a hover text: logged
+        logger.exception("Could not describe the reference %s", rid)
+        return st
 
 
 def reference_bands(
@@ -773,6 +793,7 @@ def figure_cascade(
     offset: float | None = None, show_grid: bool = False, references: list[str] | None = None, measured_mode: str = "sticks",
     order: str = "potential", identify: dict[str, Any] | None = None, direction: str = "auto", y_labels: str = "intensity",
     label_text: str = "state_potential", side_names: bool = True, y_scale: float = 1.0, clip_next: bool = False,
+    show_sticks: bool = True,
 ) -> FigureOut:  # fmt: skip
     """Cascade in ``order`` (2026-11-19: ``potential`` / ``path`` / ``acquisition``).
 
@@ -811,6 +832,8 @@ def figure_cascade(
             notes.append(_axis_note(use_axis, bool(references)))
         sticks = reference_sticks(svc, references or [], kept[0], _ref_range(kept), notes, measured_mode, processing)
         bands = reference_bands(svc, references or [], notes, measured_mode, processing)
+        if not show_sticks:  # 1123e: "Reference sticks: Hide"
+            sticks, bands = [], []
         fig = xp.build_cascade_figure(
             traces,
             use_axis,
@@ -871,6 +894,7 @@ def figure_soc(
     profile: dict[str, Any] | None = None, references: list[str] | None = None, show_grid: bool = False, measured_mode: str = "sticks",
     order: str = "potential", identify: dict[str, Any] | None = None, direction: str = "auto", y_labels: str = "intensity",
     label_text: str = "state_potential", side_names: bool = True, y_scale: float = 1.0, clip_next: bool = False,
+    show_sticks: bool = True,
 ) -> FigureOut:  # fmt: skip
     """Ex-situ XRD at selected states of charge: the voltage profile and the patterns on one shared voltage axis.
 
@@ -887,7 +911,7 @@ def figure_soc(
     """
     if order in ("path", "acquisition"):
         return _guard(lambda: _soc_ordered(svc, scan_ids, processing, axis, window, profile, references, show_grid, measured_mode, order,
-                                           identify, direction, y_labels, label_text, side_names, y_scale, clip_next))  # fmt: skip
+                                           identify, direction, y_labels, label_text, side_names, y_scale, clip_next, show_sticks))  # fmt: skip
 
     def _do() -> FigureOut:
         traces, use_axis, notes, kept = _compare_traces(svc, scan_ids, processing, axis)
@@ -944,6 +968,8 @@ def figure_soc(
             svc, references or [], kept[0], _scan_range(svc, kept), notes, measured_mode, processing
         )
         bands = reference_bands(svc, references or [], notes, measured_mode, processing)
+        if not show_sticks:  # 1123e: "Reference sticks: Hide"
+            sticks, bands = [], []
         fig = xp.build_soc_figure(
             items, curve, use_axis, window, sticks or None, show_grid, bands=bands or None, potential_label=pot_label
         )
@@ -957,7 +983,7 @@ def _soc_ordered(
     svc: XrdService, scan_ids: list[str], processing: ProcSel, axis: str, window: list[float] | None, profile: dict[str, Any] | None,
     references: list[str] | None, show_grid: bool, measured_mode: str, order: str, identify: dict[str, Any] | None = None,
     direction: str = "auto", y_labels: str = "intensity", label_text: str = "state_potential", side_names: bool = True,
-    y_scale: float = 1.0, clip_next: bool = False,
+    y_scale: float = 1.0, clip_next: bool = False, show_sticks: bool = True,
 ) -> FigureOut:  # fmt: skip
     seq = ordered_scans(svc, scan_ids, order, direction)
     texts, tick_amber = seq.ticks(y_labels, label_text)
@@ -987,6 +1013,8 @@ def _soc_ordered(
     notes.append(f"Patterns stacked in {title.lower()} order; the voltage profile keeps its own axis (one potential can occur on both branches).")
     sticks = reference_sticks(svc, references or [], kept[0], _scan_range(svc, kept), notes, measured_mode, processing)
     bands = reference_bands(svc, references or [], notes, measured_mode, processing)
+    if not show_sticks:  # 1123e: "Reference sticks: Hide"
+        sticks, bands = [], []
     title = "Scan" if y_labels == "name" else title
     fig = xp.build_soc_ordered_figure(items, curve, use_axis, window, sticks or None, show_grid, bands or None, pot_label, title,
                                       side_labels=y_labels == "intensity" or (y_labels == "potential" and side_names),
@@ -2160,7 +2188,7 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
             out = figure_pattern(
                 svc, present[0], prm, d["axis"], win, d["log_y"], d["show_peaks"], d["peak_prominence"], d["peak_min_distance"],
                 [r for r in d["references"] if svc.reference_exists(r)], d["show_raw"], d["show_grid"], d["legend_position"],
-                d.get("peak_poisson_k"), spec.analysis.get("identify"),
+                d.get("peak_poisson_k"), spec.analysis.get("identify"), bool(d.get("show_sticks", True)),
             )  # fmt: skip
         missing_refs = [r for r in d["references"] if not svc.reference_exists(r)]
         if missing_refs:
@@ -2168,7 +2196,7 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
     elif spec.kind == "xrd_compare":
         out = figure_compare(
             svc, present, prm, d["axis"], win, d["log_y"], d["show_grid"], d["legend_position"], d.get("references") or [],
-            d.get("measured_mode", "sticks"),
+            d.get("measured_mode", "sticks"), bool(d.get("show_sticks", True)),
         )  # fmt: skip
     elif spec.kind == "xrd_cascade":
         out = figure_cascade(
@@ -2189,6 +2217,7 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
             side_names=bool(d.get("side_names")),
             y_scale=d.get("y_scale") or 1.0,
             clip_next=bool(d.get("clip_next")),
+            show_sticks=bool(d.get("show_sticks", True)),
         )
     elif spec.kind == "xrd_soc":
         out = figure_soc(
@@ -2209,6 +2238,7 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
             side_names=bool(d.get("side_names")),
             y_scale=d.get("y_scale") or 1.0,
             clip_next=bool(d.get("clip_next")),
+            show_sticks=bool(d.get("show_sticks", True)),
         )
     elif spec.kind == "xrd_heatmap":
         out = figure_heatmap(svc, present, prm, win, spec.analysis.get("heatmap"), d["color_scale"], d["show_grid"], d.get("axis", "2theta"),

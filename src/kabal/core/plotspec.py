@@ -554,6 +554,7 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
         "fit_window": _f("float", 1.0, lo=0.1, hi=20.0),
         "fit_mode": _f("enum", "window", choices=("window", "peak")),
         "references": _f("strlist", []),
+        "show_sticks": _f("bool", True),  # 1123e: "Reference sticks: Show | Hide" (the reference lanes under the patterns)
         "show_raw": _f("bool", False),
         **_GRID,
         **_LEGEND,
@@ -563,6 +564,7 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
         "normalise": _f("enum", "scan", choices=XRD_COMPARE_NORMS),
         # Phase 10b: reference phases in lanes under the overlay (older panels: none)
         "references": _f("strlist", []),
+        "show_sticks": _f("bool", True),  # 1123e: "Reference sticks: Show | Hide" (the reference lanes under the patterns)
         "measured_mode": _f("enum", "sticks", choices=("sticks", "pattern")),
         **_GRID,
         **_LEGEND,
@@ -573,6 +575,7 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
         "offset": _f("float", None, lo=0.0, nullable=True),
         **_XRD_STACK_SCALE,
         "references": _f("strlist", []),
+        "show_sticks": _f("bool", True),  # 1123e: "Reference sticks: Show | Hide" (the reference lanes under the patterns)
         "measured_mode": _f("enum", "sticks", choices=("sticks", "pattern")),
         "order": _f("enum", "potential", choices=XRD_SCAN_ORDERS),
         "path_direction": _f("enum", "auto", choices=XRD_PATH_DIRECTIONS),
@@ -587,6 +590,7 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
         "window": _f("pair", None, nullable=True),
         "normalise": _f("enum", "scan", choices=XRD_COMPARE_NORMS),
         "references": _f("strlist", []),
+        "show_sticks": _f("bool", True),  # 1123e: "Reference sticks: Show | Hide" (the reference lanes under the patterns)
         "measured_mode": _f("enum", "sticks", choices=("sticks", "pattern")),
         "order": _f("enum", "potential", choices=XRD_SCAN_ORDERS),
         "path_direction": _f("enum", "auto", choices=XRD_PATH_DIRECTIONS),

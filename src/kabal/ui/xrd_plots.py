@@ -108,7 +108,8 @@ def draw_peak_marks(
         fig.add_trace(go.Scatter(
             x=s["x"], y=s["y"], mode="markers", name=f"{name}", showlegend=legend and group not in listed, legendgroup=group,
             marker={"symbol": s["sym"], "size": 9, "color": color, "line": {"color": color, "width": 1.6}},
-            hovertext=s["hover"], hovertemplate="%{hovertext}<extra>" + html_escape(name) + "</extra>", meta={"kabal_identify": name},
+            hovertext=s["hover"], hovertemplate="%{hovertext}<extra>" + html_escape(name) + "</extra>",
+            meta={"kabal_identify": name, "kabal_key": phase_key(name)},
         ), **kw)  # fmt: skip
         listed.add(group)
     if unknown["x"]:
@@ -314,20 +315,21 @@ def build_pattern_figure(
                 yy += [base, base + 100.0 * float(iv) / imax, None]
             fig.add_trace(
                 go.Scatter(x=xx, y=yy, mode="lines", name=st.name, showlegend=False, line={"color": color, "width": 2},
-                           hovertemplate="%{x:.4f}<extra>" + st.name + "</extra>"),
+                           hovertemplate=stick_hover(st), meta={"kabal_key": phase_key(st.name), "kabal_ref": True}),
                 row=2, col=1,
             )  # fmt: skip
-            _lane_label(fig, st.name, color, base + 0.55 * lane_h)
+            ref_label(fig, st.name, color, base + 100.0, "x2", "y2")
         for j, (name, btt, by, bwl, color) in enumerate(bands or []):
             base = (lanes - 1 - len(sticks or []) - j) * lane_h
             btt_v, by_v = _visible_slice(np.asarray(btt), np.asarray(by), window)
             xd, yd = decimate(_x(btt_v, axis, bwl), base + 100.0 * np.asarray(by_v, dtype=float), max_points)
             fig.add_trace(
                 go.Scatter(x=xd, y=yd, mode="lines", name=name, showlegend=False, line={"color": color, "width": 1.3},
-                           hovertemplate="%{x:.4f}<extra>" + name + "</extra>"),
+                           hovertemplate="%{x:.4f}<br>measured pattern<extra>" + html_escape(name) + "</extra>",
+                           meta={"kabal_key": phase_key(name), "kabal_ref": True}),
                 row=2, col=1,
             )  # fmt: skip
-            _lane_label(fig, name, color, base + 0.55 * lane_h)
+            ref_label(fig, name, color, base + 100.0, "x2", "y2")
         fig.update_yaxes(range=[0, lanes * lane_h], showticklabels=False, ticks="", title_text="ref.", row=2, col=1)
     apply_plotly_publication_theme(fig, show_grid)
     yr = _y_range(y_all, log_y)
@@ -346,14 +348,6 @@ def build_pattern_figure(
     fig.update_layout(uirevision=f"{UIREVISION}-{axis}-{rng}", margin={"l": 70, "r": 30, "t": 30, "b": 55})
     _legend(fig, legend_position, len(traces))
     return fig
-
-
-def _lane_label(fig: go.Figure, name: str, color: str, y: float) -> None:
-    """The name of a reference lane, inside the strip at its right edge (the legend lists only the patterns)."""
-    fig.add_annotation(
-        xref="x domain", yref="y2", x=0.995, y=y, text=_short(name), showarrow=False, xanchor="right", yanchor="middle",
-        font={"size": 11, "color": color}, bgcolor="rgba(255,255,255,0.75)",
-    )  # fmt: skip
 
 
 def build_baseline_figure(
@@ -546,8 +540,7 @@ def build_cascade_figure(
         for k, (st, color) in enumerate(sticks):
             base = floor - (k + 1) * band * 1.2
             _add_stick_band(fig, st, color, axis, base, band * 0.9, window=None)
-            fig.add_annotation(xref="paper", yref="y", x=1.005, y=base + 0.4 * band, text=_short(st.name), showarrow=False, xanchor="left",
-                               yanchor="middle", font={"size": 11, "color": color})  # fmt: skip
+            ref_label(fig, st.name, color, base + band * 0.9)
         floor = floor - len(sticks) * band * 1.2 - 0.1 * band
     if bands:
         band = 0.5 * step
@@ -557,9 +550,9 @@ def build_cascade_figure(
             bx = _x(btt_v, axis, bwl)
             xd, yd = decimate(bx, base + band * 0.9 * by_v, max_points)
             fig.add_trace(go.Scatter(x=xd, y=yd, mode="lines", name=name, showlegend=False, line={"color": color, "width": 1.3},
-                                     hovertemplate="%{x:.4f}<extra>" + name + "</extra>"))  # fmt: skip
-            fig.add_annotation(xref="paper", yref="y", x=1.005, y=base + 0.4 * band, text=_short(name), showarrow=False, xanchor="left",
-                               yanchor="middle", font={"size": 11, "color": color})  # fmt: skip
+                                     hovertemplate="%{x:.4f}<br>measured pattern<extra>" + html_escape(name) + "</extra>",
+                                     meta={"kabal_key": phase_key(name), "kabal_ref": True}))  # fmt: skip
+            ref_label(fig, name, color, base + band * 0.9)
         floor = floor - len(bands) * band * 1.2 - 0.1 * band
     if tops:
         hi = max(tops) + 0.1 * step
@@ -581,7 +574,7 @@ def build_cascade_figure(
         fig.update_xaxes(autorange="reversed")
     fig.update_layout(
         uirevision=f"{UIREVISION}-cas-{axis}-{rng}-k{k_scale:g}{'c' if clip_next else ''}", showlegend=False,
-        margin={"l": left, "r": 190 if (side_labels or sticks or bands) else 40, "t": 30, "b": 55},
+        margin={"l": left, "r": 190 if side_labels else 40, "t": 30, "b": 55},  # 1123e: the lane names are inside the frame
     )  # fmt: skip
     return show_identify_legend(fig)  # 1123d: one legend entry per phase symbol
 
@@ -700,13 +693,40 @@ def _add_stick_band(
     kw = {"row": 1, "col": col} if col is not None else {}
     fig.add_trace(
         go.Scatter(x=xx, y=yy, mode="lines", name=st.name, showlegend=False, line={"color": color, "width": 2},
-                   hovertemplate="%{x:.4f}<extra>" + st.name + "</extra>"),
+                   hovertemplate=stick_hover(st), meta={"kabal_key": phase_key(st.name), "kabal_ref": True}),
         **kw,
     )  # fmt: skip
 
 
 def _short(label: str, n: int = 26) -> str:
     return label if len(label) <= n else label[: n - 1] + "…"
+
+
+#: round 1123e: the reference-lane names sit INSIDE the plot frame (no right margin is kept for them), left-aligned just above their
+#: row of sticks, at about 0.8 × the tick labels' size (10 px in the publication theme), on a translucent white so the sticks show
+REF_LABEL = "kabal-phase-label"
+REF_LABEL_SIZE = 8
+
+
+def phase_key(name: str) -> str:
+    """The curve key of a reference phase (its sticks, its lane name and its identification symbols): "Edit legend" renames them all."""
+    return f"phase:{name}"
+
+
+def ref_label(fig: go.Figure, name: str, color: str, y: float, xaxis: str = "x", yaxis: str = "y") -> None:
+    """The name of a reference lane inside the frame of ``xaxis`` / ``yaxis``: left-aligned, its bottom at ``y`` (the top of the row of
+    sticks). The annotation's ``name`` carries the phase key so a legend name typed in "Edit legend" reaches it."""
+    fig.add_annotation(
+        xref=f"{xaxis} domain", yref=yaxis, x=0.005, y=y, text=_short(name), showarrow=False, xanchor="left", yanchor="bottom",
+        font={"size": REF_LABEL_SIZE, "color": color}, bgcolor="rgba(255,255,255,0.7)", borderpad=1,
+        name=f"{REF_LABEL}|{phase_key(name)}",
+    )  # fmt: skip
+
+
+def stick_hover(st: StickPattern) -> str:
+    """The hover of a reference's sticks: 2θ, hkl when known, its source (CIF / measured, file, lattice); the phase name as the title."""
+    info = f"<br>{html_escape(st.info)}" if getattr(st, "info", "") else ""
+    return "%{x:.4f}" + info + "<extra>" + html_escape(st.name) + "</extra>"
 
 
 def tick_label(text: str, amber: bool = False) -> str:
@@ -1228,8 +1248,7 @@ def build_soc_figure(
         for k, (st, color) in enumerate(sticks):
             base = v_lo - 0.12 * (v_hi - v_lo + h) - (k + 1) * band * 1.2
             _add_stick_band(fig, st, color, axis, base, band * 0.9, window=None, col=pcol)
-            fig.add_annotation(xref="paper", yref="y2" if has_profile else "y", x=1.005, y=base + 0.4 * band, text=_short(st.name), showarrow=False,
-                               xanchor="left", yanchor="middle", font={"size": 11, "color": color})  # fmt: skip
+            ref_label(fig, st.name, color, base + band * 0.9, "x2" if has_profile else "x", "y2" if has_profile else "y")
         floor = v_lo - 0.12 * (v_hi - v_lo + h) - (len(sticks) + 0.3) * band * 1.2
     if bands:
         band = 0.6 * h
@@ -1240,9 +1259,9 @@ def build_soc_figure(
             btt_v, by_v = _visible_slice(np.asarray(btt), np.asarray(by), window)
             xd, yd = decimate(_x(btt_v, axis, bwl), base + band * 0.9 * by_v, max_points)
             fig.add_trace(go.Scatter(x=xd, y=yd, mode="lines", name=name, showlegend=False, line={"color": color, "width": 1.3},
-                                     hovertemplate="%{x:.4f}<extra>" + name + "</extra>"), row=1, col=pcol)  # fmt: skip
-            fig.add_annotation(xref="paper", yref=yref, x=1.005, y=base + 0.4 * band, text=_short(name), showarrow=False, xanchor="left",
-                               yanchor="middle", font={"size": 11, "color": color})  # fmt: skip
+                                     hovertemplate="%{x:.4f}<br>measured pattern<extra>" + html_escape(name) + "</extra>",
+                                     meta={"kabal_key": phase_key(name), "kabal_ref": True}), row=1, col=pcol)  # fmt: skip
+            ref_label(fig, name, color, base + band * 0.9, "x2" if has_profile else "x", yref)
         floor = top - (len(bands) + 0.3) * band * 1.2
     apply_plotly_publication_theme(fig, show_grid)
     fig.update_yaxes(range=[floor, v_hi + 1.15 * h], title_text=axis_title("Potential (V)", potential_label), col=1)
@@ -1348,17 +1367,16 @@ def build_soc_ordered_figure(
     for k, (st, color) in enumerate(sticks or []):
         base = floor - (k + 1) * 0.55
         _add_stick_band(fig, st, color, axis, base, 0.45, window=None, col=pcol)
-        fig.add_annotation(xref="paper", yref=yref, x=1.005, y=base + 0.2, text=_short(st.name), showarrow=False, xanchor="left",
-                           yanchor="middle", font={"size": 11, "color": color})  # fmt: skip
+        ref_label(fig, st.name, color, base + 0.45, "x2" if has_profile else "x", yref)
     floor -= len(sticks or []) * 0.55
     for k, (name, btt, by, bwl, color) in enumerate(bands or []):
         base = floor - (k + 1) * 0.55
         btt_v, by_v = _visible_slice(np.asarray(btt), np.asarray(by), window)
         xd, yd = decimate(_x(btt_v, axis, bwl), base + 0.45 * by_v, max_points)
         fig.add_trace(go.Scatter(x=xd, y=yd, mode="lines", name=name, showlegend=False, line={"color": color, "width": 1.3},
-                                 hovertemplate="%{x:.4f}<extra>" + name + "</extra>"), row=1, col=pcol)  # fmt: skip
-        fig.add_annotation(xref="paper", yref=yref, x=1.005, y=base + 0.2, text=_short(name), showarrow=False, xanchor="left",
-                           yanchor="middle", font={"size": 11, "color": color})  # fmt: skip
+                                 hovertemplate="%{x:.4f}<br>measured pattern<extra>" + html_escape(name) + "</extra>",
+                                 meta={"kabal_key": phase_key(name), "kabal_ref": True}), row=1, col=pcol)  # fmt: skip
+        ref_label(fig, name, color, base + 0.45, "x2" if has_profile else "x", yref)
     floor -= len(bands or []) * 0.55
     if profile is not None:
         fig.add_trace(go.Scatter(x=profile.capacity, y=profile.voltage, mode="lines", name=profile.label, showlegend=False,
@@ -1392,7 +1410,7 @@ def build_soc_ordered_figure(
     elif axis == "d":
         fig.update_xaxes(autorange="reversed", row=1, col=pcol)
     left = 70 if has_profile else int(min(260, max(70, 7 * longest + 40)))
-    right = 200 if (side_labels or sticks or bands) else 40
+    right = 200 if side_labels else 40  # 1123e: the lane names are inside the frame
     fig.update_layout(uirevision=f"{UIREVISION}-soc-ord-{axis}-{rng}-k{k_scale:g}{'c' if clip_next else ''}", showlegend=False, margin={"l": left, "r": right, "t": 30, "b": 55})
     return show_identify_legend(fig)  # 1123d: one legend entry per phase symbol
 

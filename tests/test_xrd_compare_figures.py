@@ -93,8 +93,8 @@ def test_cascade_draws_reference_sticks_below_the_patterns_in_the_phase_colour(p
     pattern_floor = min(float(np.min(tr.y)) for tr in out.figure.data[:3])
     assert max(ys) < pattern_floor  # the whole band is under the lowest pattern
     assert any(
-        a.text == "Si list" and a.xref == "paper" and a.x > 1.0 for a in out.figure.layout.annotations
-    )  # the label is outside the plot
+        a.text == "Si list" and a.xref == "x domain" and 0.0 <= a.x < 0.1 and a.xanchor == "left" for a in out.figure.layout.annotations
+    )  # 1123e: the label is inside the frame, left-aligned above its sticks
     # a missing library entry is a note, not an error
     gone = xr.figure_cascade(svc, ids, ProcessingParams(), "2theta", references=["REF-gone"])
     assert any("no longer in the library" in n for n in gone.notes) and len(gone.figure.data) == 3
@@ -348,12 +348,14 @@ def test_vs_state_of_charge_honours_the_sticks_pattern_toggle_of_a_measured_refe
     sel = {i: ProcessingParams(normalise="max") for i in ids}
     sticks = xr.figure_soc(svc, ids, sel, "2theta", None, PROFILE, [measured], False, "sticks")
     pattern = xr.figure_soc(svc, ids, sel, "2theta", None, PROFILE, [measured], False, "pattern")
-    names = lambda o: [t.name for t in o.figure.data]
-    assert names(sticks).count("scan1 (measured)") == 1 and names(pattern).count("scan1 (measured)") == 1
-    stick_trace = next(t for t in sticks.figure.data if t.name == "scan1 (measured)")
-    pattern_trace = next(t for t in pattern.figure.data if t.name == "scan1 (measured)")
+    # 1123e: the reference is named by the scan's display name ("measured pattern" is in the hover), its traces carry kabal_ref
+    refs = lambda o: [t for t in o.figure.data if isinstance(t.meta, dict) and t.meta.get("kabal_ref")]
+    assert [t.name for t in refs(sticks)] == ["scan1"] and [t.name for t in refs(pattern)] == ["scan1"]
+    stick_trace, pattern_trace = refs(sticks)[0], refs(pattern)[0]
     assert len(pattern_trace.x) > 10 * len(stick_trace.x)  # a whole scaled pattern, not a handful of reflections
-    assert any((a.text or "").startswith("scan1 (measured)") for a in pattern.figure.layout.annotations)
+    assert "measured pattern" in pattern_trace.hovertemplate
+    assert any((a.text or "") == "scan1" and str(a.name).startswith("kabal-phase-label") for a in pattern.figure.layout.annotations)
+    assert not any("(measured)" in (t.name or "") for t in [*sticks.figure.data, *pattern.figure.data])
 
 
 def test_a_measured_reference_follows_the_data_version_chosen_for_that_scan(project) -> None:

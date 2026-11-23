@@ -60,6 +60,9 @@ class StickPattern:
     hkl: list[str]
     wavelength: float
     source: str
+    #: round 1123e: where the reference comes from ("CIF · file.cif · a = 5.43 Å", "measured pattern · scan.xy"): hover only, the
+    #: name stays the phase's display name
+    info: str = ""
 
 
 # ---------------------------------------------------------------------------------------------------------- peak lists

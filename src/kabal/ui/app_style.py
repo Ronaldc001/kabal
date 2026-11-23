@@ -1160,6 +1160,13 @@ def apply_legend_names(fig: go.Figure, legends: Mapping[str, str]) -> None:
         text = legends.get(key) if key else None
         if text:
             trace.name = text.replace("\n", "<br>")  # a multi-line name (2026-11-19): one legend line per line
+    # 1123e: an XRD reference's lane name (inside the sticks panel) follows the name typed for its phase ("phase:<name>")
+    for ann in fig.layout.annotations or ():
+        tag = str(ann.name or "")
+        if tag.startswith("kabal-phase-label|"):
+            text = legends.get(tag.split("|", 1)[1])
+            if text:
+                ann.text = text.replace("\n", "<br>")
 
 
 #: a relayout key of an axis title edited on the plot (``xaxis.title.text``, ``yaxis2.title.text``)
