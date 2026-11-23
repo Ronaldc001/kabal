@@ -219,7 +219,7 @@ class XrdCompare:
         )
         self.meas_combo.param.watch(self._measured_chosen, "committed")
         self.meas_mode = pn.widgets.RadioButtonGroup(
-            name="Draw as", options={"Peaks (sticks)": "sticks", "Pattern (scaled)": "pattern"}, value="sticks", button_type="default",
+            name="Draw as", options={"Draw as profile": "pattern", "Sticks": "sticks"}, value="pattern", button_type="default",
             stylesheets=[TOGGLE_BUTTON_GROUP_CSS], css_classes=["kabal-xrd-meas-mode"], margin=0, sizing_mode="stretch_width",
         )  # fmt: skip
         # 1123e: "Reference sticks: Show | Hide": the reference lanes under the patterns (the identification symbols stay)
@@ -227,6 +227,9 @@ class XrdCompare:
             name="Reference sticks", options={"Show": True, "Hide": False}, value=True, button_type="default",
             stylesheets=[TOGGLE_BUTTON_GROUP_CSS], css_classes=["kabal-xrd-sticks"], margin=0, sizing_mode="stretch_width",
         )  # fmt: skip
+        from kabal.ui.xrd_ref_display import RefDisplayControls
+
+        self.refdisp = RefDisplayControls(lambda: self._changed())  # 1123i: stick height / scale / minimum / panel / guide lines
         self._sticks_head = pn.pane.HTML("<div style='font-size:12px; font-weight:600; color:#475569;'>Reference sticks</div>", margin=0)
         self.meas_list = pn.Column(
             margin=0, sizing_mode="stretch_width", css_classes=["kabal-xrd-meas-list"], styles=dict(FLEX_COLUMN)
@@ -456,7 +459,7 @@ class XrdCompare:
         self._sec_refs = section_card(
             "Reference phases",
             self.ref_picker.box,
-            self._sticks_head, self.show_sticks,
+            self._sticks_head, self.show_sticks, self.refdisp.box,
             pn.pane.HTML("<div style='font-size:12px; font-weight:600; color:#475569;'>Add a CIF or peak list to the library</div>", margin=0),
             self.ref_file, self.ref_name, self.ref_add, self.ref_msg,
             pn.pane.HTML("<div style='font-size:12px; font-weight:600; color:#475569; margin-top:4px;'>Measured reference</div>", margin=0),
@@ -611,6 +614,7 @@ class XrdCompare:
         self.log_y.visible = k == "xrd_compare"
         self.offset.visible = k == "xrd_cascade"
         self.show_sticks.visible = self._sticks_head.visible = k in ("xrd_compare", "xrd_cascade", "xrd_soc")  # 1123e
+        self.refdisp.box.visible = self.show_sticks.visible  # 1123i
         # 1123c: the stacks only (the cascade; "vs state of charge" in path / acquisition order)
         self.y_scale.visible = self.clip_next.visible = k == "xrd_cascade" or (k == "xrd_soc" and self.scan_order.value != "potential")
         self.show_scale.visible = self.y_scale.visible
@@ -701,6 +705,7 @@ class XrdCompare:
             logger.exception("Could not list the reference library")
         styles = xr.stable_phase_styles(svc, list(opts.values())) if svc is not None else None  # 1123h: each phase's stored style
         self.identify.set_phases(opts, {**every, **{v: k for k, v in opts.items()}}, styles)
+        self.refdisp.set_phases(opts)  # 1123i: the guide-line choices
 
     def _not_loaded_warnings(self, svc: XrdService) -> list[str]:
         """2026-11-20: "Load a CIF for <phase> to explain its peaks first" for each phase marked known present or internal standard that
@@ -1427,7 +1432,7 @@ class XrdCompare:
         if k == "xrd_compare":
             out = xr.figure_compare(
                 svc, ids, sel, axis, win, bool(self.log_y.value), grid, "auto", self.all_refs(), self.meas_mode.value,
-                show_sticks=bool(self.show_sticks.value),
+                show_sticks=bool(self.show_sticks.value), ref_display=self.refdisp.settings(),
             )
         elif k == "xrd_cascade":
             out = xr.figure_cascade(
@@ -1435,13 +1440,14 @@ class XrdCompare:
                 identify=self.identify.settings(), direction=self.path_dir.value, y_labels=self.y_labels.value,
                 label_text=self.label_text.value, side_names=bool(self.side_names.value), y_scale=self.vertical_scale(),
                 clip_next=bool(self.clip_next.value), show_sticks=bool(self.show_sticks.value), show_scale=bool(self.show_scale.value),
+                ref_display=self.refdisp.settings(),
             )
         elif k == "xrd_soc":
             out = xr.figure_soc(svc, ids, sel, axis, win, self.profile(), self.all_refs(), grid, self.meas_mode.value, order=self.scan_order.value,
                                 identify=self.identify.settings(), direction=self.path_dir.value, y_labels=self.y_labels.value,
                                 label_text=self.label_text.value, side_names=bool(self.side_names.value), y_scale=self.vertical_scale(),
                                 clip_next=bool(self.clip_next.value), show_sticks=bool(self.show_sticks.value),
-                                show_scale=bool(self.show_scale.value))
+                                show_scale=bool(self.show_scale.value), ref_display=self.refdisp.settings())
         elif k == "xrd_heatmap":
             out = xr.figure_heatmap(svc, ids, sel, win, self.heatmap_norm(), self.hm_scale.value, grid, axis, order=self.scan_order.value,
                                     direction=self.path_dir.value, y_labels=self.y_labels.value, label_text=self.label_text.value)
@@ -1574,18 +1580,18 @@ class XrdCompare:
         }  # fmt: skip
         if k == "xrd_compare":
             display.update(log_y=bool(self.log_y.value), references=self.all_refs(), measured_mode=self.meas_mode.value,
-                           show_sticks=bool(self.show_sticks.value))
+                           show_sticks=bool(self.show_sticks.value), **self.refdisp.settings())
         elif k == "xrd_cascade":
             display.update(offset=self.offset.value, references=self.all_refs(), measured_mode=self.meas_mode.value, order=self.scan_order.value,
                            path_direction=self.path_dir.value, y_labels=self.y_labels.value, label_text=self.label_text.value,
                            side_names=bool(self.side_names.value), y_scale=self.vertical_scale(), clip_next=bool(self.clip_next.value),
-                           show_sticks=bool(self.show_sticks.value), show_scale=bool(self.show_scale.value))
+                           show_sticks=bool(self.show_sticks.value), show_scale=bool(self.show_scale.value), **self.refdisp.settings())
             extra["identify"] = {**self.identify.settings(), **self.sq.settings()}
         elif k == "xrd_soc":
             display.update(references=self.all_refs(), measured_mode=self.meas_mode.value, order=self.scan_order.value,
                            path_direction=self.path_dir.value, y_labels=self.y_labels.value, label_text=self.label_text.value,
                            side_names=bool(self.side_names.value), y_scale=self.vertical_scale(), clip_next=bool(self.clip_next.value),
-                           show_sticks=bool(self.show_sticks.value), show_scale=bool(self.show_scale.value))
+                           show_sticks=bool(self.show_sticks.value), show_scale=bool(self.show_scale.value), **self.refdisp.settings())
             extra["profile"] = self.profile()
             extra["identify"] = {**self.identify.settings(), **self.sq.settings()}
         elif k == "xrd_diff":
@@ -1677,6 +1683,7 @@ class XrdCompare:
             self.y_scale.value = float(d.get("y_scale") or 1.0)  # 1123c; older panels: ×1
             self.clip_next.value = bool(d.get("clip_next"))
             self.show_scale.value = bool(d.get("show_scale"))  # 1123i; older panels: off
+            self.refdisp.apply(d)  # 1123i: the reference panel's look
             self.show_sticks.value = bool(d.get("show_sticks", True))  # 1123e; older panels: Show
             self.scan_order.value = d.get("order") or "potential"
             self.path_dir.value = d.get("path_direction") or "auto"
@@ -1686,7 +1693,7 @@ class XrdCompare:
             self._apply_references(d.get("references", []))
             self._sync_identify_phases()
             self.identify.apply(a.get("identify"))
-            self.meas_mode.value = d.get("measured_mode", "sticks")
+            self.meas_mode.value = d.get("measured_mode", "pattern")
             if spec.kind == "xrd_soc":
                 p = a.get("profile") or {}
                 if p.get("experiment_id") in self.prof_exp.options.values():

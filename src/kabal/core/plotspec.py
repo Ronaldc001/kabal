@@ -217,6 +217,17 @@ def _f(type_: str, default: Any = None, **kw: Any) -> Field:
     return Field(type_, default, **kw)
 
 
+#: 1123i: how the reference phases are drawn (core.xrd.stick_display): stick height x, scale, minimum height (% of the row), panel
+#: height, and the phases with guide lines (reference ids) above a share of their strongest reflection
+_XRD_REF_DISPLAY: dict[str, Field] = {
+    "stick_height": _f("float", 1.0, lo=1.0, hi=10.0),
+    "stick_scale": _f("enum", "linear", choices=("linear", "sqrt", "log")),
+    "stick_min": _f("float", 10.0, lo=0.0, hi=100.0),
+    "panel_height": _f("enum", "medium", choices=("small", "medium", "large")),
+    "guides": _f("strlist", []),
+    "guide_pct": _f("float", 5.0, lo=0.0, hi=100.0),
+}
+
 #: 1123c: the "Vertical scale ×" factor of the stacked XRD figures (core.xrd.stack_scale; ×1 = before 1123c) and "Clip at the next trace"
 _XRD_STACK_SCALE: dict[str, Field] = {
     "y_scale": _f("float", 1.0, lo=1.0, hi=20.0),
@@ -564,6 +575,7 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
         "fit_mode": _f("enum", "window", choices=("window", "peak")),
         "references": _f("strlist", []),
         "show_sticks": _f("bool", True),  # 1123e: "Reference sticks: Show | Hide" (the reference lanes under the patterns)
+        **_XRD_REF_DISPLAY,
         "show_raw": _f("bool", False),
         **_GRID,
         **_LEGEND,
@@ -574,7 +586,8 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
         # Phase 10b: reference phases in lanes under the overlay (older panels: none)
         "references": _f("strlist", []),
         "show_sticks": _f("bool", True),  # 1123e: "Reference sticks: Show | Hide" (the reference lanes under the patterns)
-        "measured_mode": _f("enum", "sticks", choices=("sticks", "pattern")),
+        **_XRD_REF_DISPLAY,
+        "measured_mode": _f("enum", "pattern", choices=("sticks", "pattern")),
         **_GRID,
         **_LEGEND,
     },
@@ -585,7 +598,8 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
         **_XRD_STACK_SCALE,
         "references": _f("strlist", []),
         "show_sticks": _f("bool", True),  # 1123e: "Reference sticks: Show | Hide" (the reference lanes under the patterns)
-        "measured_mode": _f("enum", "sticks", choices=("sticks", "pattern")),
+        **_XRD_REF_DISPLAY,
+        "measured_mode": _f("enum", "pattern", choices=("sticks", "pattern")),
         "order": _f("enum", "potential", choices=XRD_SCAN_ORDERS),
         "path_direction": _f("enum", "auto", choices=XRD_PATH_DIRECTIONS),
         "y_labels": _f("enum", "intensity", choices=XRD_Y_LABELS),
@@ -600,7 +614,8 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
         "normalise": _f("enum", "scan", choices=XRD_COMPARE_NORMS),
         "references": _f("strlist", []),
         "show_sticks": _f("bool", True),  # 1123e: "Reference sticks: Show | Hide" (the reference lanes under the patterns)
-        "measured_mode": _f("enum", "sticks", choices=("sticks", "pattern")),
+        **_XRD_REF_DISPLAY,
+        "measured_mode": _f("enum", "pattern", choices=("sticks", "pattern")),
         "order": _f("enum", "potential", choices=XRD_SCAN_ORDERS),
         "path_direction": _f("enum", "auto", choices=XRD_PATH_DIRECTIONS),
         "y_labels": _f("enum", "intensity", choices=XRD_Y_LABELS),

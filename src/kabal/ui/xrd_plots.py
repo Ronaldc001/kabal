@@ -279,6 +279,7 @@ def build_pattern_figure(
     max_points: int = DEFAULT_MAX_POINTS,
     wavelength: Wavelength | None = None,
     bands: list[tuple[str, np.ndarray, np.ndarray, Any, str]] | None = None,
+    ref_display: Any = None,
 ) -> go.Figure:
     """Overlay of patterns on one axis (one shared baseline); optional peak markers, fitted curves and reference lanes below.
 
@@ -287,10 +288,11 @@ def build_pattern_figure(
     colour)`` measured references drawn as their pattern: each gets its own lane in a strip UNDER the patterns (as in the cascade),
     in the phase colour and named at the right edge of its lane.
     """
+    disp = _disp(ref_display)  # 1123i: stick heights / scale / panel / guide lines
     wl0 = wavelength if wavelength is not None else (traces[0].wavelength if traces else None)
     lanes = len(sticks or []) + len(bands or [])
     rows = 2 if lanes else 1
-    strip = min(0.1 + 0.06 * lanes, 0.4)
+    strip = min((0.1 + 0.06 * lanes) * _disp(ref_display).panel_factor, 0.5)  # 1123i: Panel height
     fig = make_subplots(
         rows=rows, cols=1, shared_xaxes=True, vertical_spacing=0.03, row_heights=[1.0 - strip, strip] if lanes else [1.0]
     )
@@ -351,31 +353,13 @@ def build_pattern_figure(
         lane_h = 120.0
         for k, (st, color) in enumerate(sticks or []):
             base = (lanes - 1 - k) * lane_h
-            xs_ref = _stick_x(st, axis)
-            imax = float(np.max(st.intensity)) if len(st.intensity) else 1.0
-            imax = imax if imax > 0 else 1.0
-            xx: list[float | None] = []
-            yy: list[float | None] = []
-            for xv, iv in zip(xs_ref, st.intensity, strict=True):
-                xx += [float(xv), float(xv), None]
-                yy += [base, base + 100.0 * float(iv) / imax, None]
-            fig.add_trace(
-                go.Scatter(x=xx, y=yy, mode="lines", name=st.name, showlegend=False, line={"color": color, "width": 2},
-                           hovertemplate=stick_hover(st), meta={"kabal_key": phase_key(st.name), "kabal_ref": True}),
-                row=2, col=1,
-            )  # fmt: skip
+            fig.add_trace(stick_trace(st, color, axis, base, 100.0, disp), row=2, col=1)
             ref_label(fig, st.name, color, base + 100.0, "x2", "y2")
-        for j, (name, btt, by, bwl, color) in enumerate(bands or []):
+        for j, (name, btt, by, bwl, color, *more) in enumerate(bands or []):
             base = (lanes - 1 - len(sticks or []) - j) * lane_h
-            btt_v, by_v = _visible_slice(np.asarray(btt), np.asarray(by), window)
-            xd, yd = decimate(_x(btt_v, axis, bwl), base + 100.0 * np.asarray(by_v, dtype=float), max_points)
-            fig.add_trace(
-                go.Scatter(x=xd, y=yd, mode="lines", name=name, showlegend=False, line={"color": color, "width": 1.3},
-                           hovertemplate="%{x:.4f}<br>measured pattern<extra>" + html_escape(name) + "</extra>",
-                           meta={"kabal_key": phase_key(name), "kabal_ref": True}),
-                row=2, col=1,
-            )  # fmt: skip
+            fig.add_trace(profile_trace(name, btt, by, bwl, color, axis, window, base, 100.0, disp, _band_file(more), max_points), row=2, col=1)
             ref_label(fig, name, color, base + 100.0, "x2", "y2")
+        add_guide_lines(fig, sticks, axis, disp, "x", "paper")
         fig.update_yaxes(range=[0, lanes * lane_h], showticklabels=False, ticks="", title_text="ref.", row=2, col=1)
     apply_plotly_publication_theme(fig, show_grid)
     yr = _y_range(y_all, log_y)
@@ -536,6 +520,7 @@ def build_cascade_figure(
     y_scale: float = 1.0,
     clip_next: bool = False,
     show_scale: bool = False,
+    ref_display: Any = None,
 ) -> go.Figure:
     """Scans stacked with a vertical ``offset`` per scan (first scan at the bottom); labels sit outside the plot area on the right.
 
@@ -555,6 +540,7 @@ def build_cascade_figure(
     vertical lines BELOW the patterns, as in papers, in the phase colour with the phase name outside the plot area.
     ``bands`` = ``(name, 2θ, intensity 0-1, wavelength, colour)``: a measured reference drawn as its (scaled) pattern in such a band.
     """
+    disp = _disp(ref_display)  # 1123i: stick heights / scale / panel / guide lines
     from kabal.core.xrd import stack_scale as ss
 
     fig = go.Figure()
@@ -605,22 +591,18 @@ def build_cascade_figure(
     # 1123c: room under the LOWEST drawn point (not only under the bottom baseline): the bottom trace and its tick stay off the axis
     floor = (min(min(lows), min(base_levels) - 0.15 * step) - 0.12 * step) if base_levels else 0.0
     if sticks:
-        band = 0.5 * step
+        band = 0.5 * step * disp.panel_factor
         for k, (st, color) in enumerate(sticks):
             base = floor - (k + 1) * band * 1.2
-            _add_stick_band(fig, st, color, axis, base, band * 0.9, window=None)
+            _add_stick_band(fig, st, color, axis, base, band * 0.9, window=None, disp=disp)
             ref_label(fig, st.name, color, base + band * 0.9)
+        add_guide_lines(fig, sticks, axis, disp)
         floor = floor - len(sticks) * band * 1.2 - 0.1 * band
     if bands:
-        band = 0.5 * step
-        for k, (name, btt, by, bwl, color) in enumerate(bands):
+        band = 0.5 * step * disp.panel_factor
+        for k, (name, btt, by, bwl, color, *more) in enumerate(bands):
             base = floor - (k + 1) * band * 1.2 + 0.1 * band
-            btt_v, by_v = _visible_slice(np.asarray(btt), np.asarray(by), window)
-            bx = _x(btt_v, axis, bwl)
-            xd, yd = decimate(bx, base + band * 0.9 * by_v, max_points)
-            fig.add_trace(go.Scatter(x=xd, y=yd, mode="lines", name=name, showlegend=False, line={"color": color, "width": 1.3},
-                                     hovertemplate="%{x:.4f}<br>measured pattern<extra>" + html_escape(name) + "</extra>",
-                                     meta={"kabal_key": phase_key(name), "kabal_ref": True}))  # fmt: skip
+            fig.add_trace(profile_trace(name, btt, by, bwl, color, axis, window, base, band * 0.9, disp, _band_file(more), max_points))
             ref_label(fig, name, color, base + band * 0.9)
         floor = floor - len(bands) * band * 1.2 - 0.1 * band
     if frame_top is not None:
@@ -741,6 +723,83 @@ def _stick_x(st: StickPattern, axis: str) -> np.ndarray:
     return {"2theta": st.two_theta, "d": st.d, "Q": 2.0 * np.pi / st.d}[axis]
 
 
+def _disp(ref_display: Any) -> Any:
+    from kabal.core.xrd.stick_display import RefDisplay, ref_display_of
+
+    if isinstance(ref_display, RefDisplay):
+        return ref_display
+    return ref_display_of(ref_display if isinstance(ref_display, dict) else None)
+
+
+_X_HOVER = {"2theta": ("2θ", "°", 3), "Q": ("Q", " Å⁻¹", 4), "d": ("d", " Å", 4)}
+
+
+def stick_trace(st: StickPattern, color: str, axis: str, base: float, height: float, disp: Any = None) -> go.Scatter:
+    """The sticks of one reference phase from ``base`` up to ``base + height × h`` (``core.xrd.stick_display.stick_heights``: scale,
+    × factor, minimum, clipped to the row). Round 1123i: a compact hover per stick: the phase name, hkl (when known), its position on
+    the axis (and d), the relative intensity and the file name."""
+    from kabal.core.xrd.stick_display import stick_heights
+
+    disp = _disp(disp)
+    xs_ref = _stick_x(st, axis)
+    inten = np.asarray(st.intensity, dtype=float)
+    rel = 100.0 * inten / float(inten.max()) if inten.size and inten.max() > 0 else np.zeros(inten.shape)
+    hts = stick_heights(inten, disp)
+    sym, unit, nd = _X_HOVER.get(axis, ("2θ", "°", 3))
+    file = f"<br>{html_escape(st.file)}" if getattr(st, "file", "") else ""
+    xx: list[float | None] = []
+    yy: list[float | None] = []
+    texts: list[str] = []
+    for j, (xv, h) in enumerate(zip(xs_ref, hts, strict=True)):
+        hkl = st.hkl[j] if j < len(st.hkl) and st.hkl[j] else ""
+        d = f" · d {float(st.d[j]):.4f} Å" if axis != "d" and j < len(st.d) else ""
+        text = (f"<b>{html_escape(st.name)}</b>" + (f"<br>({html_escape(hkl)})" if hkl else "") + f"<br>{sym} {float(xv):.{nd}f}{unit}{d}"
+                f"<br>I {rel[j]:.0f} %{file}")  # fmt: skip
+        xx += [float(xv), float(xv), None]
+        yy += [base, base + height * float(h), None]
+        texts += [text, text, text]
+    return go.Scatter(x=xx, y=yy, mode="lines", name=st.name, showlegend=False, line={"color": color, "width": 2}, hovertext=texts,
+                      hovertemplate="%{hovertext}<extra></extra>", meta={"kabal_key": phase_key(st.name), "kabal_ref": True})  # fmt: skip
+
+
+def profile_trace(name: str, btt: Any, by: Any, wl: Any, color: str, axis: str, window: Any, base: float, height: float, disp: Any = None,
+                  file: str = "", max_points: int = DEFAULT_MAX_POINTS) -> go.Scatter:  # fmt: skip
+    """A measured reference drawn as its (0–1) profile in its row (round 1123i: the height factor and scale of the sticks, no
+    minimum); a compact hover: the name, the position, the relative intensity, the file name."""
+    from kabal.core.xrd.stick_display import profile_heights
+
+    btt_v, by_v = _visible_slice(np.asarray(btt), np.asarray(by), window)
+    h = profile_heights(np.asarray(by_v, dtype=float), _disp(disp))
+    xd, yd = decimate(_x(btt_v, axis, wl), base + height * h, max_points)
+    _xd, rel = decimate(_x(btt_v, axis, wl), 100.0 * np.clip(np.asarray(by_v, dtype=float), 0.0, 1.0), max_points)
+    sym, unit, nd = _X_HOVER.get(axis, ("2θ", "°", 3))
+    tail = f"<br>{html_escape(file)}" if file else ""
+    return go.Scatter(x=xd, y=yd, mode="lines", name=name, showlegend=False, line={"color": color, "width": 1.3}, customdata=rel,
+                      hovertemplate=f"<b>{html_escape(name)}</b><br>{sym} %{{x:.{nd}f}}{unit}<br>I %{{customdata:.0f}} %{tail}<extra></extra>",
+                      meta={"kabal_key": phase_key(name), "kabal_ref": True})  # fmt: skip
+
+
+def add_guide_lines(fig: go.Figure, sticks: Any, axis: str, disp: Any, xref: str = "x", yref: str = "y domain") -> None:
+    """Round 1123i: for each phase whose guide lines are on (``disp.guides``, by reference id), a thin dashed vertical line in its
+    colour at each reflection of at least ``disp.guide_pct`` % of its strongest one, through the whole figure, under the traces."""
+    from kabal.core.xrd.stick_display import guide_mask
+
+    disp = _disp(disp)
+    if not disp.guides:
+        return
+    for st, color in sticks or []:
+        if not getattr(st, "key", "") or st.key not in disp.guides:
+            continue
+        xs = _stick_x(st, axis)
+        for xv in np.asarray(xs, dtype=float)[guide_mask(st.intensity, disp.guide_pct)]:
+            fig.add_shape(type="line", xref=xref, yref=yref, x0=float(xv), x1=float(xv), y0=0.0, y1=1.0, layer="below",
+                          line={"color": color, "width": 0.8, "dash": "dash"}, name=f"kabal-guide|{st.key}")  # fmt: skip
+
+
+def _band_file(more: tuple) -> str:
+    return str(more[0]) if more else ""
+
+
 def _add_stick_band(
     fig: go.Figure,
     st: StickPattern,
@@ -750,22 +809,11 @@ def _add_stick_band(
     height: float,
     window: Any,
     col: int | None = None,
+    disp: Any = None,
 ) -> None:
-    """Vertical lines of a reference phase from ``base`` up to ``base + height * I / I_max``."""
-    xs_ref = _stick_x(st, axis)
-    imax = float(np.max(st.intensity)) if len(st.intensity) else 1.0
-    imax = imax if imax > 0 else 1.0
-    xx: list[float | None] = []
-    yy: list[float | None] = []
-    for xv, iv in zip(xs_ref, st.intensity, strict=True):
-        xx += [float(xv), float(xv), None]
-        yy += [base, base + height * float(iv) / imax, None]
+    """The sticks of a reference phase in the band ``[base, base + height]`` (:func:`stick_trace`)."""
     kw = {"row": 1, "col": col} if col is not None else {}
-    fig.add_trace(
-        go.Scatter(x=xx, y=yy, mode="lines", name=st.name, showlegend=False, line={"color": color, "width": 2},
-                   hovertemplate=stick_hover(st), meta={"kabal_key": phase_key(st.name), "kabal_ref": True}),
-        **kw,
-    )  # fmt: skip
+    fig.add_trace(stick_trace(st, color, axis, base, height, disp), **kw)
 
 
 def _short(label: str, n: int = 26) -> str:
@@ -1240,6 +1288,7 @@ def build_soc_figure(
     max_points: int = DEFAULT_MAX_POINTS,
     bands: list[tuple[str, np.ndarray, np.ndarray, Any, str]] | None = None,
     potential_label: str = "",
+    ref_display: Any = None,
 ) -> go.Figure:
     """Ex-situ XRD at selected states of charge: a voltage profile (left) and the patterns (right) on ONE shared voltage axis.
 
@@ -1251,6 +1300,7 @@ def build_soc_figure(
     (in volts) so they do not run into their neighbours; labels sit outside the plot area on the right. The scale is the SAME for every
     pattern (the tallest visible pattern is that height): the relative intensities set by the chosen normalisation are kept.
     """
+    disp = _disp(ref_display)  # 1123i: stick heights / scale / panel / guide lines
     ordered = sorted(scans, key=lambda t: t[1])
     pots = [e for _tr, e in ordered]
     has_profile = profile is not None
@@ -1316,23 +1366,21 @@ def build_soc_figure(
         )  # fmt: skip
     floor = v_lo - 0.08 * (v_hi - v_lo + h)
     if sticks:
-        band = 0.6 * h
+        band = 0.6 * h * disp.panel_factor
         for k, (st, color) in enumerate(sticks):
             base = v_lo - 0.12 * (v_hi - v_lo + h) - (k + 1) * band * 1.2
-            _add_stick_band(fig, st, color, axis, base, band * 0.9, window=None, col=pcol)
+            _add_stick_band(fig, st, color, axis, base, band * 0.9, window=None, col=pcol, disp=disp)
             ref_label(fig, st.name, color, base + band * 0.9, "x2" if has_profile else "x", "y2" if has_profile else "y")
         floor = v_lo - 0.12 * (v_hi - v_lo + h) - (len(sticks) + 0.3) * band * 1.2
+        add_guide_lines(fig, sticks, axis, disp, "x2" if has_profile else "x", ("y2" if has_profile else "y") + " domain")
     if bands:
-        band = 0.6 * h
+        band = 0.6 * h * disp.panel_factor
         top = floor if sticks else v_lo - 0.12 * (v_hi - v_lo + h) + 0.3 * band * 1.2
         yref = "y2" if has_profile else "y"
-        for k, (name, btt, by, bwl, color) in enumerate(bands):
+        for k, (name, btt, by, bwl, color, *more) in enumerate(bands):
             base = top - (k + 1) * band * 1.2
-            btt_v, by_v = _visible_slice(np.asarray(btt), np.asarray(by), window)
-            xd, yd = decimate(_x(btt_v, axis, bwl), base + band * 0.9 * by_v, max_points)
-            fig.add_trace(go.Scatter(x=xd, y=yd, mode="lines", name=name, showlegend=False, line={"color": color, "width": 1.3},
-                                     hovertemplate="%{x:.4f}<br>measured pattern<extra>" + html_escape(name) + "</extra>",
-                                     meta={"kabal_key": phase_key(name), "kabal_ref": True}), row=1, col=pcol)  # fmt: skip
+            fig.add_trace(profile_trace(name, btt, by, bwl, color, axis, window, base, band * 0.9, disp, _band_file(more), max_points),
+                          row=1, col=pcol)  # fmt: skip
             ref_label(fig, name, color, base + band * 0.9, "x2" if has_profile else "x", yref)
         floor = top - (len(bands) + 0.3) * band * 1.2
     apply_plotly_publication_theme(fig, show_grid)
@@ -1377,6 +1425,7 @@ def build_soc_ordered_figure(
     y_scale: float = 1.0,
     clip_next: bool = False,
     show_scale: bool = False,
+    ref_display: Any = None,
 ) -> go.Figure:
     """Ex-situ XRD at states of charge in reaction-path or acquisition order (2026-11-19).
 
@@ -1387,6 +1436,7 @@ def build_soc_ordered_figure(
     each, with the item's ``tick`` (else its order label) as the y tick (amber when the scan's state is missing). One potential can
     occur twice on a path (D 0.50 and C 0.50), so the patterns cannot share the voltage axis: the voltage profile (left) keeps its own,
     with a marker per scan named by the order label. ``side_labels = False``: no scan names on the right (the ticks are the names)."""
+    disp = _disp(ref_display)  # 1123i: stick heights / scale / panel / guide lines
     has_profile = profile is not None
     from kabal.core.xrd import stack_scale as ss
     from kabal.core.xrd.path import LABEL_MAX_CHARS
@@ -1441,20 +1491,19 @@ def build_soc_ordered_figure(
                         0.09, row=1, col=pcol, legend=True, y_max=frame_top)  # fmt: skip
     floor = min(-0.3, (min(lows) - 0.12) if lows else -0.3)  # 1123c: the bottom pattern never sits on the axis
     yref = "y2" if has_profile else "y"
+    row_h, stick_h = 0.55 * disp.panel_factor, 0.45 * disp.panel_factor  # 1123i: Panel height
     for k, (st, color) in enumerate(sticks or []):
-        base = floor - (k + 1) * 0.55
-        _add_stick_band(fig, st, color, axis, base, 0.45, window=None, col=pcol)
-        ref_label(fig, st.name, color, base + 0.45, "x2" if has_profile else "x", yref)
-    floor -= len(sticks or []) * 0.55
-    for k, (name, btt, by, bwl, color) in enumerate(bands or []):
-        base = floor - (k + 1) * 0.55
-        btt_v, by_v = _visible_slice(np.asarray(btt), np.asarray(by), window)
-        xd, yd = decimate(_x(btt_v, axis, bwl), base + 0.45 * by_v, max_points)
-        fig.add_trace(go.Scatter(x=xd, y=yd, mode="lines", name=name, showlegend=False, line={"color": color, "width": 1.3},
-                                 hovertemplate="%{x:.4f}<br>measured pattern<extra>" + html_escape(name) + "</extra>",
-                                 meta={"kabal_key": phase_key(name), "kabal_ref": True}), row=1, col=pcol)  # fmt: skip
-        ref_label(fig, name, color, base + 0.45, "x2" if has_profile else "x", yref)
-    floor -= len(bands or []) * 0.55
+        base = floor - (k + 1) * row_h
+        _add_stick_band(fig, st, color, axis, base, stick_h, window=None, col=pcol, disp=disp)
+        ref_label(fig, st.name, color, base + stick_h, "x2" if has_profile else "x", yref)
+    floor -= len(sticks or []) * row_h
+    add_guide_lines(fig, sticks, axis, disp, "x2" if has_profile else "x", f"{yref} domain")
+    for k, (name, btt, by, bwl, color, *more) in enumerate(bands or []):
+        base = floor - (k + 1) * row_h
+        fig.add_trace(profile_trace(name, btt, by, bwl, color, axis, window, base, stick_h, disp, _band_file(more), max_points),
+                      row=1, col=pcol)  # fmt: skip
+        ref_label(fig, name, color, base + stick_h, "x2" if has_profile else "x", yref)
+    floor -= len(bands or []) * row_h
     if profile is not None:
         fig.add_trace(go.Scatter(x=profile.capacity, y=profile.voltage, mode="lines", name=profile.label, showlegend=False,
                                  line={"color": "#1f3a5f", "width": 1.6}, hovertemplate="%{x:.4g}<br>%{y:.4f} V<extra>" + profile.label + "</extra>"),

@@ -269,6 +269,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "fit_mode": "peak",
             "references": ["REF-ab12cd34"],
             "show_sticks": True,
+            "stick_height": 1.0, "stick_scale": "linear", "stick_min": 10.0, "panel_height": "medium", "guides": [], "guide_pct": 5.0,
             "show_raw": False,
             "show_grid": False,
             "legend_position": "auto",
@@ -292,6 +293,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "normalise": "max",
             "references": ["REF-ab12cd34", "scan:XRD-0003"],
             "show_sticks": True,
+            "stick_height": 1.0, "stick_scale": "linear", "stick_min": 10.0, "panel_height": "medium", "guides": [], "guide_pct": 5.0,
             "measured_mode": "pattern",
             "show_grid": False,
             "legend_position": "auto",
@@ -320,6 +322,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "show_scale": True,  # 1123i: "Show vertical scale factor"
             "references": ["REF-ab12cd34", "scan:XRD-0002"],
             "show_sticks": False,  # 1123e: "Reference sticks: Hide"
+            "stick_height": 3.0, "stick_scale": "sqrt", "stick_min": 15.0, "panel_height": "large", "guides": ["REF-ab12cd34"], "guide_pct": 8.0,  # 1123i
             "measured_mode": "pattern",
             "order": "path",
             "path_direction": "charge_first",
@@ -362,6 +365,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "normalise": "max",
             "references": ["REF-ab12cd34"],
             "show_sticks": True,
+            "stick_height": 1.0, "stick_scale": "linear", "stick_min": 10.0, "panel_height": "medium", "guides": [], "guide_pct": 5.0,
             "measured_mode": "sticks",
             "order": "acquisition",
             "path_direction": "auto",

@@ -160,7 +160,7 @@ def test_visual_measured_reference_picker_searches_and_cascade_draws_cif_and_mea
     assert _plot_info(page, ".kabal-one-plot")["traces"] == 4
     page.screenshot(path=str(ARTIFACTS / "ux4_cascade_cif_and_measured_sticks.png"), full_page=True)
     # as the scaled pattern: the measured references become lines with many points (sticks have 3 points per line)
-    page.locator(".kabal-xrd-meas-mode button", has_text="Pattern").first.click()
+    page.locator(".kabal-xrd-meas-mode button", has_text="profile").first.click()  # 1123i: "Draw as profile" (the default)
     visual_wait.idle(page)
     sizes = page.locator(".kabal-one-plot .js-plotly-plot").first.evaluate(
         "gd => gd.data.filter(d => d.meta && d.meta.kabal_ref).map(d => [d.name, d.x.length])"

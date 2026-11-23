@@ -106,14 +106,15 @@ def test_the_ordered_stack_keeps_no_right_margin_for_lane_names() -> None:
     assert fig.layout.margin.r == 40 and _lane_names(fig)[0].xanchor == "left"
 
 
-def test_the_stick_hover_carries_the_source_and_the_title_is_the_name() -> None:
-    fig = xp.build_cascade_figure([_trace()], sticks=[(_stick("LPSCl", "CIF · LPSCl.cif · a = 9.86 Å"), "#1f77b4")])
+def test_the_stick_hover_is_compact_name_hkl_position_intensity_file() -> None:
+    from dataclasses import replace
+
+    st = replace(_stick("LPSCl", "CIF · LPSCl.cif · a = 9.86 Å"), file="LPSCl.cif")
+    fig = xp.build_cascade_figure([_trace()], sticks=[(st, "#1f77b4")])
     tr = _refs(fig)[0]
-    assert (
-        tr.name == "LPSCl"
-        and "<extra>LPSCl</extra>" in tr.hovertemplate
-        and "CIF · LPSCl.cif · a = 9.86 Å" in tr.hovertemplate
-    )
+    text = tr.hovertext[0]  # 1123i: compact: name, hkl, position (and d), relative intensity, file name only
+    assert tr.name == "LPSCl" and "<b>LPSCl</b>" in text and "(111)" in text and "2θ 28.440°" in text and "I 100 %" in text
+    assert "LPSCl.cif" in text and "a = 9.86" not in text and "CIF ·" not in text
 
 
 def test_edit_legend_renames_the_phase_everywhere() -> None:
@@ -174,7 +175,8 @@ def test_no_measured_suffix_in_any_label(project) -> None:  # noqa: F811
         texts += [str(t.hovertemplate or "").split("<extra>")[-1] for t in fig.data]  # the hover titles
         assert not [t for t in texts if "(measured)" in t or "(CIF)" in t], texts
     scan_name = svc.store.require_scan(ids[0]).name
-    assert any(t.name == scan_name and "measured pattern" in t.hovertemplate for t in _refs(figs[0]))
+    # 1123i: a measured reference is drawn as its profile by default; its compact hover names the file it was read from
+    assert any(t.name == scan_name and svc.reference_file(measured) in t.hovertemplate for t in _refs(figs[0]))
     assert svc.reference_name(measured) == scan_name and svc.reference_source(measured).startswith("measured pattern")
     assert svc.reference_source(ref).startswith("peak list")
 

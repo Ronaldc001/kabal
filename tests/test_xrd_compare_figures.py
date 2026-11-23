@@ -353,7 +353,7 @@ def test_vs_state_of_charge_honours_the_sticks_pattern_toggle_of_a_measured_refe
     assert [t.name for t in refs(sticks)] == ["scan1"] and [t.name for t in refs(pattern)] == ["scan1"]
     stick_trace, pattern_trace = refs(sticks)[0], refs(pattern)[0]
     assert len(pattern_trace.x) > 10 * len(stick_trace.x)  # a whole scaled pattern, not a handful of reflections
-    assert "measured pattern" in pattern_trace.hovertemplate
+    assert "scan1.xy" in pattern_trace.hovertemplate and "<b>scan1</b>" in pattern_trace.hovertemplate  # 1123i: compact hover
     assert any((a.text or "") == "scan1" and str(a.name).startswith("kabal-phase-label") for a in pattern.figure.layout.annotations)
     assert not any("(measured)" in (t.name or "") for t in [*sticks.figure.data, *pattern.figure.data])
 

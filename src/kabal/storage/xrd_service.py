@@ -154,6 +154,22 @@ class XrdService:
         ref = self.store.get_reference(ref_id)
         return ref.name if ref is not None else ref_id
 
+    def reference_file(self, ref_id: str) -> str:
+        """The file name a reference was read from (round 1123i: the compact hover of its sticks / profile): never a path; the scan's
+        name for a measured reference without one; empty when it no longer exists."""
+        from pathlib import PurePath
+
+        if self.is_measured(ref_id):
+            scan = self.store.get_scan(ref_id[len(MEASURED_PREFIX) :])
+            if scan is None:
+                return ""
+            src = (scan.source_filename or "").replace("\\", "/")
+            return PurePath(src).name if src else scan.name
+        ref = self.store.get_reference(ref_id)
+        if ref is None:
+            return ""
+        return PurePath((ref.source_filename or "").replace("\\", "/")).name
+
     def reference_source(self, ref_id: str) -> str:
         """Where a reference comes from, for the hover and the phase list (round 1123e): "measured pattern · scan.xy",
         "CIF · LPSCl.cif · a = 9.86 Å" (the cell lengths the CIF states), "peak list · Si.csv"; empty when it no longer exists."""

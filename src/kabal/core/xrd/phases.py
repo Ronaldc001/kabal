@@ -63,6 +63,9 @@ class StickPattern:
     #: round 1123e: where the reference comes from ("CIF · file.cif · a = 5.43 Å", "measured pattern · scan.xy"): hover only, the
     #: name stays the phase's display name
     info: str = ""
+    #: round 1123i: the reference id (guide lines are switched per phase) and the file name it was read from (hover; never a path)
+    key: str = ""
+    file: str = ""
 
 
 # ---------------------------------------------------------------------------------------------------------- peak lists

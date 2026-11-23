@@ -664,12 +664,13 @@ def figure_pattern(
     poisson_k: float | None = pk.POISSON_K,
     identify: dict[str, Any] | None = None,
     show_sticks: bool = True,
+    ref_display: dict[str, Any] | None = None,
 ) -> FigureOut:
     """One scan's pattern. ``show_sticks`` (round 1123e, "Reference sticks: Show | Hide"): False leaves out the reference lanes (the
     pattern takes their height); the identification symbols and their legend stay."""
     return _guard(
         _figure_pattern, svc, scan_id, processing, axis, window, log_y, show_peaks, peak_prominence, peak_min_distance,
-        references or [], show_raw, show_grid, legend_position, poisson_k, identify, show_sticks,
+        references or [], show_raw, show_grid, legend_position, poisson_k, identify, show_sticks, ref_display,
     )  # fmt: skip
 
 
@@ -677,6 +678,7 @@ def _figure_pattern(
     svc: XrdService, scan_id: str, processing: ProcessingParams, axis: str, window: list[float] | None, log_y: bool, show_peaks: bool,
     prominence: float, min_distance: float, references: list[str], show_raw: bool, show_grid: bool, legend_position: str,
     poisson_k: float | None = pk.POISSON_K, identify: dict[str, Any] | None = None, show_sticks: bool = True,
+    ref_display: dict[str, Any] | None = None,
 ) -> FigureOut:  # fmt: skip
     scan = svc.store.require_scan(scan_id)
     msg = _need_wavelength(axis, [scan])
@@ -712,7 +714,7 @@ def _figure_pattern(
     idents, styles = _identify_traces(svc, traces[:1], [scan], processing, references, identify, notes, kind="xrd_pattern")
     fig = xp.build_pattern_figure(
         traces, axis, window, log_y, show_grid, [(f.two_theta, f.height) for f in found] or None, None, sticks or None,
-        legend_position, _is_normalised(processing),
+        legend_position, _is_normalised(processing), ref_display=ref_display,
     )  # fmt: skip
     return FigureOut(cps_axis_titles(fig, processing), notes, axis, found, peak_counts=counts, identifications=idents, phase_styles=styles)
 
@@ -838,7 +840,7 @@ def _compare_traces(
 def figure_compare(
     svc: XrdService, scan_ids: list[str], processing: ProcSel, axis: str = "2theta", window: list[float] | None = None,
     log_y: bool = False, show_grid: bool = False, legend_position: str = "auto", references: list[str] | None = None,
-    measured_mode: str = "sticks", show_sticks: bool = True,
+    measured_mode: str = "pattern", show_sticks: bool = True, ref_display: dict[str, Any] | None = None,
 ) -> FigureOut:  # fmt: skip
     """Overlay: every pattern on one shared baseline; the reference phases (``references``) in lanes under the patterns (``show_sticks``
     False, round 1123e: no lanes; the patterns take their height)."""
@@ -855,7 +857,7 @@ def figure_compare(
             sticks, bands = [], []
         fig = xp.build_pattern_figure(
             traces, use_axis, window, log_y, show_grid, None, None, sticks or None, legend_position, _is_normalised(processing),
-            bands=bands or None,
+            bands=bands or None, ref_display=ref_display,
         )  # fmt: skip
         return FigureOut(norm_revision(fig, processing), _count_noted(svc, processing, scan_ids, notes), use_axis)
 
@@ -911,7 +913,7 @@ def with_info(svc: XrdService, rid: str, st: Any) -> Any:
     from dataclasses import replace
 
     try:
-        return replace(st, info=svc.reference_source(rid))
+        return replace(st, info=svc.reference_source(rid), key=rid, file=svc.reference_file(rid))  # 1123i: guide key, file name
     except Exception:  # only a hover text: logged
         logger.exception("Could not describe the reference %s", rid)
         return st
@@ -934,7 +936,7 @@ def reference_bands(
             notes.append(f"Measured reference {rid} could not be drawn: {exc}")
             continue
         out.append(
-            (name, tt, y, svc.store.require_scan(sid).wavelength, stable_phase_styles(svc, refs)[rid][0])  # 1123h
+            (name, tt, y, svc.store.require_scan(sid).wavelength, stable_phase_styles(svc, refs)[rid][0], svc.reference_file(rid))  # 1123i
         )
     return out
 
@@ -980,10 +982,10 @@ def _label_traces(traces: list[xp.Trace], kept: list[XrdScan], seq: OrderedScans
 
 def figure_cascade(
     svc: XrdService, scan_ids: list[str], processing: ProcSel, axis: str = "2theta", window: list[float] | None = None,
-    offset: float | None = None, show_grid: bool = False, references: list[str] | None = None, measured_mode: str = "sticks",
+    offset: float | None = None, show_grid: bool = False, references: list[str] | None = None, measured_mode: str = "pattern",
     order: str = "potential", identify: dict[str, Any] | None = None, direction: str = "auto", y_labels: str = "intensity",
     label_text: str = "state_potential", side_names: bool = True, y_scale: float = 1.0, clip_next: bool = False,
-    show_sticks: bool = True, show_scale: bool = False,
+    show_sticks: bool = True, show_scale: bool = False, ref_display: dict[str, Any] | None = None,
 ) -> FigureOut:  # fmt: skip
     """Cascade in ``order`` (2026-11-19: ``potential`` / ``path`` / ``acquisition``).
 
@@ -1039,6 +1041,7 @@ def figure_cascade(
             y_scale=y_scale,
             clip_next=clip_next,
             show_scale=show_scale,
+            ref_display=ref_display,
         )
         if ticks is not None and fig.layout.yaxis.tickvals is not None:  # 2026-11-21: per-sample labels (Style ▸ Titles & labels)
             pos = {sid: k for k, sid in enumerate(seq.ids)}
@@ -1082,10 +1085,10 @@ def profile_curve(
 
 def figure_soc(
     svc: XrdService, scan_ids: list[str], processing: ProcSel, axis: str = "2theta", window: list[float] | None = None,
-    profile: dict[str, Any] | None = None, references: list[str] | None = None, show_grid: bool = False, measured_mode: str = "sticks",
+    profile: dict[str, Any] | None = None, references: list[str] | None = None, show_grid: bool = False, measured_mode: str = "pattern",
     order: str = "potential", identify: dict[str, Any] | None = None, direction: str = "auto", y_labels: str = "intensity",
     label_text: str = "state_potential", side_names: bool = True, y_scale: float = 1.0, clip_next: bool = False,
-    show_sticks: bool = True, show_scale: bool = False,
+    show_sticks: bool = True, show_scale: bool = False, ref_display: dict[str, Any] | None = None,
 ) -> FigureOut:  # fmt: skip
     """Ex-situ XRD at selected states of charge: the voltage profile and the patterns on one shared voltage axis.
 
@@ -1103,7 +1106,7 @@ def figure_soc(
     if order in ("path", "acquisition"):
         return _guard(lambda: _soc_ordered(svc, scan_ids, processing, axis, window, profile, references, show_grid, measured_mode, order,
                                            identify, direction, y_labels, label_text, side_names, y_scale, clip_next, show_sticks,
-                                           show_scale))  # fmt: skip
+                                           show_scale, ref_display))  # fmt: skip
 
     def _do() -> FigureOut:
         traces, use_axis, notes, kept = _compare_traces(svc, scan_ids, processing, axis)
@@ -1163,7 +1166,8 @@ def figure_soc(
         if not show_sticks:  # 1123e: "Reference sticks: Hide"
             sticks, bands = [], []
         fig = xp.build_soc_figure(
-            items, curve, use_axis, window, sticks or None, show_grid, bands=bands or None, potential_label=pot_label
+            items, curve, use_axis, window, sticks or None, show_grid, bands=bands or None, potential_label=pot_label,
+            ref_display=ref_display,
         )
         return FigureOut(norm_revision(fig, processing), _count_noted(svc, processing, scan_ids, notes), use_axis,
                          identifications=idents, phase_styles=styles, semiquant=signals)  # fmt: skip
@@ -1176,6 +1180,7 @@ def _soc_ordered(
     references: list[str] | None, show_grid: bool, measured_mode: str, order: str, identify: dict[str, Any] | None = None,
     direction: str = "auto", y_labels: str = "intensity", label_text: str = "state_potential", side_names: bool = True,
     y_scale: float = 1.0, clip_next: bool = False, show_sticks: bool = True, show_scale: bool = False,
+    ref_display: dict[str, Any] | None = None,
 ) -> FigureOut:  # fmt: skip
     seq = ordered_scans(svc, scan_ids, order, direction)
     texts, tick_amber = seq.ticks(y_labels, label_text)
@@ -1210,7 +1215,7 @@ def _soc_ordered(
     title = "Scan" if y_labels == "name" else title
     fig = xp.build_soc_ordered_figure(items, curve, use_axis, window, sticks or None, show_grid, bands or None, pot_label, title,
                                       side_labels=y_labels == "intensity" or (y_labels == "potential" and side_names),
-                                      y_scale=y_scale, clip_next=clip_next, show_scale=show_scale)  # fmt: skip
+                                      y_scale=y_scale, clip_next=clip_next, show_scale=show_scale, ref_display=ref_display)  # fmt: skip
     return FigureOut(norm_revision(fig, processing), _count_noted(svc, processing, scan_ids, notes), use_axis,
                      identifications=idents, phase_styles=styles, semiquant=signals)  # fmt: skip
 
@@ -2382,7 +2387,7 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
             out = figure_pattern(
                 svc, present[0], prm, d["axis"], win, d["log_y"], d["show_peaks"], d["peak_prominence"], d["peak_min_distance"],
                 [r for r in d["references"] if svc.reference_exists(r)], d["show_raw"], d["show_grid"], d["legend_position"],
-                d.get("peak_poisson_k"), spec.analysis.get("identify"), bool(d.get("show_sticks", True)),
+                d.get("peak_poisson_k"), spec.analysis.get("identify"), bool(d.get("show_sticks", True)), d,
             )  # fmt: skip
         missing_refs = [r for r in d["references"] if not svc.reference_exists(r)]
         if missing_refs:
@@ -2390,7 +2395,7 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
     elif spec.kind == "xrd_compare":
         out = figure_compare(
             svc, present, prm, d["axis"], win, d["log_y"], d["show_grid"], d["legend_position"], d.get("references") or [],
-            d.get("measured_mode", "sticks"), bool(d.get("show_sticks", True)),
+            d.get("measured_mode", "pattern"), bool(d.get("show_sticks", True)), d,
         )  # fmt: skip
     elif spec.kind == "xrd_cascade":
         out = figure_cascade(
@@ -2402,7 +2407,7 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
             d["offset"],
             d["show_grid"],
             d.get("references") or [],
-            d.get("measured_mode", "sticks"),
+            d.get("measured_mode", "pattern"),
             order=d.get("order") or "potential",
             identify=spec.analysis.get("identify"),
             direction=d.get("path_direction") or "auto",
@@ -2413,6 +2418,7 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
             clip_next=bool(d.get("clip_next")),
             show_sticks=bool(d.get("show_sticks", True)),
             show_scale=bool(d.get("show_scale")),
+            ref_display=d,
         )
     elif spec.kind == "xrd_soc":
         out = figure_soc(
@@ -2424,7 +2430,7 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
             spec.analysis.get("profile"),
             d.get("references") or [],
             d["show_grid"],
-            d.get("measured_mode", "sticks"),
+            d.get("measured_mode", "pattern"),
             order=d.get("order") or "potential",
             identify=spec.analysis.get("identify"),
             direction=d.get("path_direction") or "auto",
@@ -2435,6 +2441,7 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
             clip_next=bool(d.get("clip_next")),
             show_sticks=bool(d.get("show_sticks", True)),
             show_scale=bool(d.get("show_scale")),
+            ref_display=d,
         )
     elif spec.kind == "xrd_heatmap":
         out = figure_heatmap(svc, present, prm, win, spec.analysis.get("heatmap"), d["color_scale"], d["show_grid"], d.get("axis", "2theta"),
