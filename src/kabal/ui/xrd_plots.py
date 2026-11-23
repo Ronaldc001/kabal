@@ -50,23 +50,35 @@ class Trace:
 
 @dataclass
 class PeakMark:
-    """An identified peak: one symbol per phase on it, stacked (hollow = ambiguous); no phase = "?"."""
+    """An identified peak: one symbol per phase on it (several = ambiguous: side by side, hollow); no phase = "?"."""
 
     two_theta: float
     phases: list[tuple[str, str, str, bool]]  # (phase name, colour, symbol, hollow)
     hover: str
+    ambiguous: bool = False
+    #: the reference ids of ``phases`` (round 1123d)
+    keys: list[str] = field(default_factory=list)
+
+
+#: the horizontal step (degrees 2θ) between the symbols of an ambiguous peak (round 1123d)
+AMBIGUOUS_DX_DEG = 0.25
+#: the legend name of the "?" marks
+UNIDENTIFIED_NAME = "? unidentified"
 
 
 def draw_peak_marks(
     fig: go.Figure, tr: Trace, axis: str, window: Any, to_plot: Any, gap: float, row: int | None = None, col: int | None = None,
     legend: bool = False,
 ) -> None:  # fmt: skip
-    """Draw ``tr.marks`` above their peaks: ``to_plot(y)`` maps the trace's intensity to the plotted y (offset / scale of the figure);
-    the symbols of one peak are stacked ``gap`` apart. One Plotly trace per phase (and one for the "?" marks)."""
+    """Draw ``tr.marks`` above their peaks: ``to_plot(y)`` maps the trace's intensity to the plotted y (offset / scale of the figure),
+    ``gap`` above the apex. Round 1123d: the symbols of an ambiguous peak sit side by side (``AMBIGUOUS_DX_DEG`` apart, centred on the
+    peak) at one height. One Plotly trace per phase and per call (and one for the "?" marks); with ``legend`` each phase (and "?") is
+    listed ONCE per figure, whatever the number of scans."""
     if not tr.marks:
         return
     tt = np.asarray(tr.two_theta, dtype=float)
     yy = np.asarray(tr.y, dtype=float)
+    listed = {t.legendgroup for t in fig.data if t.showlegend and str(t.legendgroup or "").startswith("identify-")}
     by_phase: dict[tuple[str, str, str], dict[str, list[Any]]] = {}
     unknown: dict[str, list[Any]] = {"x": [], "y": [], "hover": []}
     for mk in tr.marks:
@@ -82,25 +94,43 @@ def draw_peak_marks(
             unknown["y"].append(base + gap)
             unknown["hover"].append(mk.hover)
             continue
+        n = len(mk.phases)
         for j, (name, color, symbol, hollow) in enumerate(mk.phases):
             slot = by_phase.setdefault((name, color, symbol), {"x": [], "y": [], "sym": [], "hover": []})
-            slot["x"].append(x)
-            slot["y"].append(base + gap * (j + 1))
+            off = (j - (n - 1) / 2.0) * AMBIGUOUS_DX_DEG if n > 1 else 0.0  # side by side, centred on the peak
+            slot["x"].append(float(_x(np.array([mk.two_theta + off]), axis, tr.wavelength)[0]) if off else x)
+            slot["y"].append(base + gap)
             slot["sym"].append(f"{symbol}-open" if hollow else symbol)
             slot["hover"].append(mk.hover)
     kw = {"row": row, "col": col} if row is not None else {}
     for (name, color, symbol), s in by_phase.items():
+        group = f"identify-{name}"
         fig.add_trace(go.Scatter(
-            x=s["x"], y=s["y"], mode="markers", name=f"{name}", showlegend=legend, legendgroup=f"identify-{name}",
+            x=s["x"], y=s["y"], mode="markers", name=f"{name}", showlegend=legend and group not in listed, legendgroup=group,
             marker={"symbol": s["sym"], "size": 9, "color": color, "line": {"color": color, "width": 1.6}},
             hovertext=s["hover"], hovertemplate="%{hovertext}<extra>" + html_escape(name) + "</extra>", meta={"kabal_identify": name},
         ), **kw)  # fmt: skip
+        listed.add(group)
     if unknown["x"]:
+        group = "identify-?"
         fig.add_trace(go.Scatter(
-            x=unknown["x"], y=unknown["y"], mode="text", text=["?"] * len(unknown["x"]), name="unidentified", showlegend=legend,
+            x=unknown["x"], y=unknown["y"], mode="text", text=["?"] * len(unknown["x"]), name=UNIDENTIFIED_NAME,
+            showlegend=legend and group not in listed, legendgroup=group,
             textfont={"size": 13, "color": "#6b7280"}, hovertext=unknown["hover"], hovertemplate="%{hovertext}<extra>no phase</extra>",
             meta={"kabal_identify": "?"},
         ), **kw)  # fmt: skip
+
+
+def show_identify_legend(fig: go.Figure) -> go.Figure:
+    """Round 1123d: a stacked figure (cascade, vs state of charge) with identification symbols gets a legend, one entry per phase
+    symbol (and "? unidentified" when shown), in a row above the plot. Nothing changes without symbols."""
+    if any(isinstance(t.meta, dict) and "kabal_identify" in t.meta and t.showlegend for t in fig.data):
+        top = max(int(fig.layout.margin.t or 30), 56)
+        fig.update_layout(
+            showlegend=True, margin={"t": top},
+            legend={"orientation": "h", "x": 0.0, "xanchor": "left", "y": 1.01, "yanchor": "bottom", "font": {"size": 11}},
+        )  # fmt: skip
+    return fig
 
 
 def message_figure(text: str) -> go.Figure:
@@ -502,7 +532,7 @@ def build_cascade_figure(
         base_levels.append(base + shift)
         tops.append((float(dv.max()) if dv.size else base + shift) + (0.3 * step if tr.marks else 0.0))
         lows.append(float(dv.min()) if dv.size else base + shift)
-        draw_peak_marks(fig, tr, axis, window, lambda val, s=shift, b=base: b + k_scale * (val - b) + s, 0.08 * step)
+        draw_peak_marks(fig, tr, axis, window, lambda val, s=shift, b=base: b + k_scale * (val - b) + s, 0.08 * step, legend=True)
         if side_labels:
             fig.add_annotation(
                 xref="paper", yref="y", x=1.005, y=base + shift + 0.15 * step, text=_short(tr.label), showarrow=False,
@@ -553,7 +583,7 @@ def build_cascade_figure(
         uirevision=f"{UIREVISION}-cas-{axis}-{rng}-k{k_scale:g}{'c' if clip_next else ''}", showlegend=False,
         margin={"l": left, "r": 190 if (side_labels or sticks or bands) else 40, "t": 30, "b": 55},
     )  # fmt: skip
-    return fig
+    return show_identify_legend(fig)  # 1123d: one legend entry per phase symbol
 
 
 @dataclass
@@ -1175,7 +1205,7 @@ def build_soc_figure(
         )  # fmt: skip
         fig.add_annotation(xref="paper", yref="y2" if has_profile else "y", x=1.005, y=e + 0.2 * h, text=f"{i + 1} · {_short(tr.label, 20)} · {e:.2f} V",
                            showarrow=False, xanchor="left", yanchor="middle", font={"size": 11, "color": color})  # fmt: skip
-        draw_peak_marks(fig, tr, axis, window, lambda val, e=e, f=floor_level: e + (val - f) * scale, 0.1 * h, row=1, col=pcol)
+        draw_peak_marks(fig, tr, axis, window, lambda val, e=e, f=floor_level: e + (val - f) * scale, 0.1 * h, row=1, col=pcol, legend=True)
         if profile is not None:
             q, v, inside = marker_on_profile(profile, e)
             mx.append(q)
@@ -1226,7 +1256,7 @@ def build_soc_figure(
     fig.update_layout(
         uirevision=f"{UIREVISION}-soc-{axis}-{rng}", showlegend=False, margin={"l": 70, "r": 200, "t": 30, "b": 55}
     )
-    return fig
+    return show_identify_legend(fig)  # 1123d: one legend entry per phase symbol
 
 
 @dataclass
@@ -1311,7 +1341,8 @@ def build_soc_ordered_figure(
             fig.add_annotation(xref="paper", yref="y2" if has_profile else "y", x=1.005, y=k + 0.2, text=_short(it.trace.label, 28),
                                showarrow=False, xanchor="left", yanchor="middle",
                                font={"size": 11, "color": AMBER_TEXT if it.amber else color}, name="kabal-soc-label")  # fmt: skip
-        draw_peak_marks(fig, it.trace, axis, window, lambda val, k=k, f=floor_level: k + k_scale * (val - f) * scale, 0.09, row=1, col=pcol)
+        draw_peak_marks(fig, it.trace, axis, window, lambda val, k=k, f=floor_level: k + k_scale * (val - f) * scale, 0.09, row=1, col=pcol,
+                        legend=True)
     floor = min(-0.3, (min(lows) - 0.12) if lows else -0.3)  # 1123c: the bottom pattern never sits on the axis
     yref = "y2" if has_profile else "y"
     for k, (st, color) in enumerate(sticks or []):
@@ -1363,7 +1394,7 @@ def build_soc_ordered_figure(
     left = 70 if has_profile else int(min(260, max(70, 7 * longest + 40)))
     right = 200 if (side_labels or sticks or bands) else 40
     fig.update_layout(uirevision=f"{UIREVISION}-soc-ord-{axis}-{rng}-k{k_scale:g}{'c' if clip_next else ''}", showlegend=False, margin={"l": left, "r": right, "t": 30, "b": 55})
-    return fig
+    return show_identify_legend(fig)  # 1123d: one legend entry per phase symbol
 
 
 def data_y_range(

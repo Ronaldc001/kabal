@@ -315,6 +315,10 @@ XRD_IDENTIFY_FIELDS: dict[str, Field] = {
     "internal_standard": _f("str", None, nullable=True),
     "semiquant": _f("enum", "share", choices=("share", "standard")),
     "semiquant_x": _f("enum", "bars", choices=("bars", "path", "potential")),
+    # round 1123d: what is drawn. "?" on the peaks no phase explains (null = the place's default: off in Compare and its panels, on in
+    # the workspace's identification step) and the reference ids whose markers are hidden (every phase with a matched peak is drawn)
+    "show_unidentified": _f("bool", None, nullable=True),
+    "hidden": _f("strlist", []),
 }
 #: The reference scan of a difference plot (every other scan is shown minus this one), whether each scan is shifted in 2θ to the
 #: reference first, and the smoothing window (points; 0 = off) of the difference.

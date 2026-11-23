@@ -21,6 +21,12 @@ Phase score (composite samples hold many phases):
 
 ``score = (0.6 · coverage + 0.3 · shift + w_I · intensity) / (0.9 + w_I)`` (``w_I`` = 0.1, 0 when off or not testable). A positional
 match is a hint, not proof: the caller says so wherever scores are shown.
+
+What is DRAWN (round 1123d) does not follow the claiming of rules 3–4: every phase with a reflection within the tolerance of a peak is on
+that peak (:attr:`PeakLabel.phases`, every phase, in rank order), so a second phase is never hidden because a known phase claimed the
+peak first or because shared peaks lowered its score. A peak with several phases is ambiguous; :attr:`PeakLabel.matches` gives each
+candidate's Δ2θ and score (the hover). ``score`` / ``shown`` / :attr:`PhaseScore.matches` (the table, the semi-quantification) keep the
+claiming rules; ``shown`` is "likely present" (score at or above the threshold, known, or chosen by the user).
 """
 
 from __future__ import annotations
@@ -112,6 +118,8 @@ class PhaseScore:
     known: bool
     shown: bool
     matches: list[Match] = field(default_factory=list)
+    #: 1123d: the peaks with a reflection of this phase within the tolerance, whatever the claiming (0 = it draws nothing)
+    peaks_near: int = 0
 
     def summary(self) -> str:
         parts = [f"{self.found} of {self.k} strongest found"]
@@ -123,15 +131,28 @@ class PhaseScore:
         return " · ".join(parts)
 
 
+@dataclass(frozen=True)
+class Candidate:
+    """One phase with a reflection within the tolerance of a peak (round 1123d): Δ2θ = observed − reference (degrees), its score."""
+
+    key: str
+    name: str
+    delta: float
+    score: float
+    hkl: str = ""
+
+
 @dataclass
 class PeakLabel:
-    """What is drawn on one observed peak: the shown phases on it (several = stacked symbols), all candidates for the hover."""
+    """What is drawn on one observed peak (round 1123d): every phase with a reflection within the tolerance (several = ambiguous,
+    their symbols side by side), and each candidate's Δ2θ and score for the hover."""
 
     peak: int
     two_theta: float
-    phases: list[str]  # keys of the shown phases on this peak
-    candidates: list[str]  # names of every phase with a reflection within the tolerance (hover)
+    phases: list[str]  # keys of every phase within the tolerance of this peak, in rank order
+    candidates: list[str]  # their names (the hover)
     ambiguous: bool
+    matches: list[Candidate] = field(default_factory=list)
 
 
 @dataclass
@@ -145,7 +166,11 @@ class Identification:
 
     @property
     def unmatched(self) -> list[int]:
+        """The peaks no phase explains within the tolerance (the "?" peaks)."""
         return [lab.peak for lab in self.labels if not lab.phases]
+
+    def label_of(self, peak: int) -> PeakLabel | None:
+        return next((lab for lab in self.labels if lab.peak == peak), None)
 
 
 def q_of(two_theta: np.ndarray | float, wavelength: float) -> np.ndarray:
@@ -208,10 +233,18 @@ def identify(
     remaining = ~claimed_by_known
     for ph in others:
         assign[ph.key] = _match_phase(ph, q_obs, remaining, st.tolerance_deg)
-    # every phase near each peak, whatever was claimed first (the hover lists all candidates)
+    # every phase near each peak, whatever was claimed first (what is drawn and the hover; 1123d): its closest reflection there
     near: list[list[str]] = [[] for _ in range(n)]
+    free: dict[str, dict[int, tuple[float, str]]] = {}  # phase key -> {peak: (Δ2θ, hkl)}
     for ph in phases:
-        for p in set(_match_phase(ph, q_obs, all_peaks, st.tolerance_deg).values()):
+        tt_ref_all = np.asarray(ph.two_theta, dtype=float)
+        best: dict[int, tuple[float, str]] = {}
+        for r, p in _match_phase(ph, q_obs, all_peaks, st.tolerance_deg).items():
+            delta = float(tt_obs[p] - (tt_ref_all[r] + st.zero_shift_deg))
+            if p not in best or abs(delta) < abs(best[p][0]):
+                best[p] = (delta, ph.hkl[r] if r < len(ph.hkl) else "")
+        free[ph.key] = best
+        for p in best:
             near[p].append(ph.name)
     # 4) exclusivity: how many phases (of the same group) claim each peak
     claims = np.zeros(n, dtype=int)
@@ -274,11 +307,13 @@ def identify(
     for s in scores:
         s.shown = s.known or s.key in st.shown or (s.score >= st.threshold and s.found > 0)
     ranked = sorted(scores, key=lambda s: (not s.known, -s.score, -s.found, s.name))
-    shown = {s.key for s in ranked if s.shown}
-    labels: list[PeakLabel] = []
+    labels: list[PeakLabel] = []  # what is drawn: every phase near the peak, not only the shown ("likely present") ones (1123d)
     for p in range(n):
-        on = [s.key for s in ranked if s.key in shown and any(m.peak == p for m in s.matches)]
-        labels.append(PeakLabel(p, float(tt_obs[p]), on, sorted(set(near[p])), len(on) > 1 or len(set(near[p])) > 1))
+        cands = [Candidate(s.key, s.name, free[s.key][p][0], s.score, free[s.key][p][1]) for s in ranked if p in free.get(s.key, {})]
+        on = [c.key for c in cands]
+        labels.append(PeakLabel(p, float(tt_obs[p]), on, [c.name for c in cands], len(on) > 1, cands))
+    for s in scores:
+        s.peaks_near = sum(1 for p in range(n) if p in free.get(s.key, {}))
     notes = []
     if st.zero_shift_deg:
         notes.append(f"Observed positions corrected by a zero shift of {st.zero_shift_deg:+.3f}° 2θ.")
@@ -300,27 +335,51 @@ def estimate_zero_shift(peaks: list[ObservedPeak], phases: list[PhaseInput], wav
     return float(np.median(deltas)) if deltas else None
 
 
+def candidate_text(c: Candidate) -> str:
+    """``LPSCl (Δ2θ +0.012°, score 0.84)``: one candidate of an ambiguous peak (hover and table, round 1123d)."""
+    return f"{c.name} (Δ2θ {c.delta:+.3f}°, score {c.score:.2f})"
+
+
+def ambiguous_note(label: PeakLabel | None) -> str:
+    """The table's flag of a peak within the tolerance of several phases: "ambiguous: A (Δ2θ …), B (Δ2θ …)"; empty otherwise."""
+    if label is None or len(label.matches) < 2:
+        return ""
+    return "ambiguous: " + "; ".join(candidate_text(c) for c in label.matches)
+
+
+#: the table's note for a phase with no matched peak in the scan (round 1123d)
+NO_MATCH = "no match"
+
+
 def match_rows(ident: Identification) -> list[dict[str, object]]:
-    """The table of matches (one row per phase on a peak, then the unmatched peaks): 2θ obs, 2θ ref, Δ, hkl, phase, score."""
+    """The table of matches (one row per phase on a peak, by the claiming rules; then the unmatched peaks; then one "no match" row
+    per phase without any matched peak): 2θ obs, 2θ ref, Δ, hkl, phase, score and a ``note`` (1123d: the candidates of an ambiguous
+    peak, or "no match")."""
     score = {s.key: s for s in ident.phases}
     rows: list[dict[str, object]] = []
     for s in ident.phases:
         for m in s.matches:
+            note = ambiguous_note(ident.label_of(m.peak))
             rows.append({
                 "two_theta_obs": round(m.two_theta_obs, 4), "two_theta_ref": round(m.two_theta_ref, 4), "delta": round(m.delta, 4),
-                "hkl": m.hkl, "phase": m.phase_name, "score": round(score[m.phase].score, 3), "ambiguous": m.ambiguous,
-                "shown": score[m.phase].shown, "known": score[m.phase].known,
+                "hkl": m.hkl, "phase": m.phase_name, "score": round(score[m.phase].score, 3), "ambiguous": bool(m.ambiguous or note),
+                "shown": score[m.phase].shown, "known": score[m.phase].known, "note": note,
             })  # fmt: skip
     for p in ident.unmatched:
         rows.append({"two_theta_obs": round(ident.peaks[p].two_theta, 4), "two_theta_ref": None, "delta": None, "hkl": "", "phase": "?",
-                     "score": None, "ambiguous": False, "shown": True, "known": False})  # fmt: skip
+                     "score": None, "ambiguous": False, "shown": True, "known": False, "note": ""})  # fmt: skip
     rows.sort(key=lambda r: (float(r["two_theta_obs"]), str(r["phase"])))  # type: ignore[arg-type]
+    for s in ident.phases:
+        if not s.matches:
+            why = NO_MATCH if not s.peaks_near else f"{NO_MATCH} (its peaks near a reflection went to the known phases)"
+            rows.append({"two_theta_obs": None, "two_theta_ref": None, "delta": None, "hkl": "", "phase": s.name, "score": round(s.score, 3),
+                         "ambiguous": False, "shown": s.shown, "known": s.known, "note": why})  # fmt: skip
     return rows
 
 
 def rows_to_csv(rows: list[dict[str, object]], header_lines: list[str] | None = None) -> str:
     """CSV text of :func:`match_rows`, with ``#`` header lines (scan, wavelength, settings, the caveat)."""
-    cols = ["two_theta_obs", "two_theta_ref", "delta", "hkl", "phase", "score", "ambiguous", "shown", "known"]
+    cols = ["two_theta_obs", "two_theta_ref", "delta", "hkl", "phase", "score", "ambiguous", "shown", "known", "note"]
     lines = [f"# {h}" for h in (header_lines or [])]
     lines.append(f"# {CAVEAT}")
     lines.append(",".join(cols))
@@ -335,7 +394,7 @@ def rows_to_csv(rows: list[dict[str, object]], header_lines: list[str] | None = 
 
 
 __all__ = [
-    "CAVEAT", "CU_KA1", "DEFAULT_K", "DEFAULT_THRESHOLD", "DEFAULT_TOLERANCE_DEG", "PHASE_SYMBOLS", "Identification", "IdentifySettings",
-    "Match", "ObservedPeak", "PeakLabel", "PhaseInput", "PhaseScore", "estimate_zero_shift", "identify", "match_rows", "q_of",
-    "q_tolerance", "rows_to_csv",
+    "CAVEAT", "CU_KA1", "DEFAULT_K", "DEFAULT_THRESHOLD", "DEFAULT_TOLERANCE_DEG", "NO_MATCH", "PHASE_SYMBOLS", "Candidate",
+    "Identification", "IdentifySettings", "Match", "ObservedPeak", "PeakLabel", "PhaseInput", "PhaseScore", "ambiguous_note",
+    "candidate_text", "estimate_zero_shift", "identify", "match_rows", "q_of", "q_tolerance", "rows_to_csv",
 ]  # fmt: skip

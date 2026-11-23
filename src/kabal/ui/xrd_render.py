@@ -166,29 +166,56 @@ def estimate_scan_zero_shift(
     return estimate_zero_shift(ident.peaks, phases, float(scan.wavelength.ka1))  # type: ignore[union-attr,arg-type]
 
 
-def identification_marks(ident: Any, styles: dict[str, tuple[str, str]]) -> list[xp.PeakMark]:
-    """The symbols of an identification: each shown phase on its peaks (hollow when ambiguous), "?" on the unmatched peaks."""
-    names = {s.key: s.name for s in ident.phases}
-    scores = {s.key: s.score for s in ident.phases}
+#: the "Show unidentified peaks (?)" default of each place (round 1123d): off in Compare and its ☆ panels, on in the workspace's
+#: identification step (the single-pattern figure, PlotSpec kind ``xrd_pattern``)
+UNIDENTIFIED_DEFAULT = {"xrd_pattern": True}
+
+
+def show_unidentified(settings: dict[str, Any] | None, kind: str = "xrd_cascade") -> bool:
+    """Whether the "?" marks are drawn: the saved choice (``analysis.identify.show_unidentified``), else the default of ``kind``."""
+    value = (settings or {}).get("show_unidentified")
+    return bool(UNIDENTIFIED_DEFAULT.get(kind, False)) if value is None else bool(value)
+
+
+def hidden_phases(settings: dict[str, Any] | None) -> set[str]:
+    """The reference ids whose markers the user hid (``analysis.identify.hidden``; round 1123d)."""
+    return {str(v) for v in (settings or {}).get("hidden") or []}
+
+
+def identification_marks(
+    ident: Any, styles: dict[str, tuple[str, str]], hidden: set[str] | frozenset[str] = frozenset(), show_unknown: bool = True,
+) -> list[xp.PeakMark]:  # fmt: skip
+    """The symbols of an identification (round 1123d): every phase with a reflection within the tolerance of a peak gets its own symbol
+    there, in its colour; a peak of several phases is ambiguous (the symbols side by side, hollow) and its hover lists every candidate
+    with its Δ2θ and score. ``hidden`` phases draw nothing (their candidacy stays in the hover); "?" on the peaks no phase explains
+    only when ``show_unknown``. A phase with no peak draws nothing."""
+    from kabal.core.xrd.identify import candidate_text
+
     out = []
     for lab in ident.labels:
         hover = f"2θ {lab.two_theta:.3f}°"
-        if lab.candidates:
-            hover += "<br>candidates: " + ", ".join(html.escape(c) for c in lab.candidates)
-        if lab.ambiguous:
-            hover += "<br>ambiguous (shared by several phases)"
+        cands = list(getattr(lab, "matches", []) or [])
+        if len(cands) > 1:
+            hover += "<br>ambiguous: within the tolerance of " + str(len(cands)) + " phases"
+        hover += "".join("<br>" + html.escape(candidate_text(c)) for c in cands)
         if not lab.phases:
-            hover += "<br>no shown phase explains this peak"
-        phases = [(names[k], styles.get(k, ("#111827", "circle"))[0], styles.get(k, ("#111827", "circle"))[1], lab.ambiguous) for k in lab.phases]
-        if phases:
-            hover += "<br>" + ", ".join(f"{html.escape(names[k])} (score {scores[k]:.2f})" for k in lab.phases)
-        out.append(xp.PeakMark(lab.two_theta, phases, hover))
+            if not show_unknown:
+                continue
+            out.append(xp.PeakMark(lab.two_theta, [], hover + "<br>no phase explains this peak (unidentified)"))
+            continue
+        keys = [k for k in lab.phases if k not in hidden]
+        if not keys:
+            continue  # every phase on it is hidden: nothing (it is not unidentified)
+        names = {c.key: c.name for c in cands}
+        phases = [(names.get(k, k), styles.get(k, ("#111827", "circle"))[0], styles.get(k, ("#111827", "circle"))[1], lab.ambiguous)
+                  for k in keys]  # fmt: skip
+        out.append(xp.PeakMark(lab.two_theta, phases, hover, ambiguous=lab.ambiguous, keys=keys))
     return out
 
 
 def _identify_traces(
     svc: XrdService, traces: list[xp.Trace], kept: list[XrdScan], processing: ProcSel, refs: list[str], settings: dict[str, Any] | None,
-    notes: list[str], signals: dict[str, Any] | None = None,
+    notes: list[str], signals: dict[str, Any] | None = None, kind: str = "xrd_cascade",
 ) -> tuple[dict[str, tuple[str, Any]], dict[str, tuple[str, str]]]:  # fmt: skip
     """Identify every drawn scan and put its symbols on its trace; returns ``(identifications, phase styles)``. With ``signals`` (a
     dict), each scan's semi-quantification (``core.xrd.semiquant.ScanSignals``) is put in it by scan id."""
@@ -199,11 +226,12 @@ def _identify_traces(
     if not refs:
         notes.append("Identify peaks: tick reference phases (CIF or measured) first.")
         return out, styles
+    hidden, unknown = hidden_phases(settings), show_unidentified(settings, kind)
     for tr, scan in zip(traces, kept, strict=True):
         ident, n, sig = identify_scan_signals(svc, scan, pick(processing, scan.scan_id), refs, settings, processing, signals is not None)
         notes.extend(n)
         if ident is not None:
-            tr.marks = identification_marks(ident, styles)
+            tr.marks = identification_marks(ident, styles, hidden, unknown)
             out[scan.scan_id] = (scan.name, ident)
             if signals is not None and sig is not None:
                 signals[scan.scan_id] = sig
@@ -485,7 +513,7 @@ def _figure_pattern(
                     )
                 except Exception as exc:  # noqa: BLE001 - a broken library entry must not hide the pattern
                     notes.append(f"Reference {rid} could not be drawn: {exc}")
-    idents, styles = _identify_traces(svc, traces[:1], [scan], processing, references, identify, notes)
+    idents, styles = _identify_traces(svc, traces[:1], [scan], processing, references, identify, notes, kind="xrd_pattern")
     fig = xp.build_pattern_figure(
         traces, axis, window, log_y, show_grid, [(f.two_theta, f.height) for f in found] or None, None, sticks or None,
         legend_position, _is_normalised(processing),

@@ -784,7 +784,8 @@ class XrdScanView:
             wd.param.watch(self._display_changed, "value")
         self.ph_info = pn.pane.HTML("", margin=(4, 6), css_classes=["kabal-xrd-ph-info"])
         # Part 4 (2026-11-19): Identify peaks on this scan against the ticked references
-        self.identify = IdentifyControls(lambda: self._identify_changed(), lambda: self._estimate_zero_shift(), css="kabal-xrd-ws-id")
+        self.identify = IdentifyControls(lambda: self._identify_changed(), lambda: self._estimate_zero_shift(), css="kabal-xrd-ws-id",
+                                         unidentified_default=True)  # 1123d: the identification step shows "?" by default
         self.phases_plot = plot_pane(PLOT_HEIGHT - 40, kind="xrd_phases", label="XRD phases")
         self.ph_table = pn.pane.HTML(
             "", margin=(6, 0), sizing_mode="stretch_width", css_classes=["kabal-xrd-candidates"]

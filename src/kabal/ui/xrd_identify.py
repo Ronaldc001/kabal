@@ -33,7 +33,7 @@ class IdentifyControls:
     zero shift estimated from the known phases (or None) for the "Estimate" button."""
 
     def __init__(self, on_change: Callable[[], None], on_estimate: Callable[[], float | None] | None = None, css: str = "kabal-xrd-id",
-                 results_apart: bool = False) -> None:  # fmt: skip
+                 results_apart: bool = False, unidentified_default: bool = False) -> None:  # fmt: skip
         """``results_apart`` (Compare, 2026-11-20): ``box`` holds only the controls; the results (ranked phases, the table of matches, the
         CSV and the caveat) are in ``results_box``, which the host puts full width under the plot. Without it (the XRD workspace's
         Phases tab) everything is in ``box``."""
@@ -66,15 +66,28 @@ class IdentifyControls:
             name="Intensity agreement (low weight)", value=True, margin=0, css_classes=[f"{css}-intensity"],
         )
         self.threshold = pn.widgets.FloatInput(
-            name="Show phases with score ≥", value=0.5, start=0.0, end=1.0, step=0.05, css_classes=[f"{css}-threshold"], **w,
+            name="Likely present at score ≥", value=0.5, start=0.0, end=1.0, step=0.05, css_classes=[f"{css}-threshold"],
+            description="Bold in the ranked list. Every phase with a matched peak is drawn; hide one with its toggle under Show on the plot.",
+            **w,
         )  # fmt: skip
+        # round 1123d: what is drawn: "?" on the peaks no phase explains, and one show / hide toggle per reference phase
+        self.unidentified_default = bool(unidentified_default)
+        self.show_unknown = pn.widgets.Checkbox(
+            name="Show unidentified peaks (?)", value=self.unidentified_default, margin=0, css_classes=[f"{css}-unknown"],
+        )
+        self._hidden: set[str] = set()
+        self._phase_toggles: dict[str, pn.widgets.Checkbox] = {}
+        self.phase_box = pn.Column(margin=0, sizing_mode="stretch_width", css_classes=[f"{css}-phase-toggles"])
+        self.show_head = pn.pane.HTML("<div style='font-size:12px;font-weight:600;color:#475569;'>Show on the plot</div>", margin=0,
+                                      sizing_mode="stretch_width")  # fmt: skip
         self.known = pn.widgets.MultiChoice(
             name="Known present (matched first)", options={}, value=[], css_classes=[f"{css}-known"],
             description="These phases take their peaks first (e.g. the electrolyte); the others are matched only on the remaining peaks.",
             **w,
         )  # fmt: skip
         self.shown = pn.widgets.MultiChoice(
-            name="Always show", options={}, value=[], css_classes=[f"{css}-shown"], description="Draw these phases whatever their score.", **w,
+            name="Always count as likely present", options={}, value=[], css_classes=[f"{css}-shown"],
+            description="Bold in the ranked list whatever their score (every phase with a matched peak is drawn anyway).", **w,
         )  # fmt: skip
         # 2026-11-20: the phase the semi-quantification divides by ("Relative to internal standard"); it is also matched first
         self.standard = pn.widgets.Select(
@@ -101,8 +114,8 @@ class IdentifyControls:
         if results_apart:  # under the plot a full-width button would span the page
             self.download.sizing_mode, self.download.width = "fixed", 220
         self.estimate_msg = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", css_classes=[f"{css}-estimate-msg"])
-        controls = (self.known, self.standard, self.warn, self.tolerance, self.zero_shift, self.estimate, self.estimate_msg, self.k,
-                    self.use_intensity, self.threshold, self.shown)  # fmt: skip
+        controls = (self.show_head, self.show_unknown, self.phase_box, self.known, self.standard, self.warn, self.tolerance,
+                    self.zero_shift, self.estimate, self.estimate_msg, self.k, self.use_intensity, self.threshold, self.shown)  # fmt: skip
         results = (self.scan, self.ranked, self.download, self.caveat)
         self.results_box = pn.Column(
             *(results if results_apart else ()), margin=0, sizing_mode="stretch_width", css_classes=[f"{css}-results-box"],
@@ -119,7 +132,7 @@ class IdentifyControls:
         self._results: dict[str, tuple[str, Identification]] = {}
         self._styles: dict[str, tuple[str, str]] = {}
         for wd in (self.enabled, self.tolerance, self.zero_shift, self.k, self.use_intensity, self.threshold, self.known, self.shown,
-                   self.standard):  # fmt: skip
+                   self.standard, self.show_unknown):  # fmt: skip
             wd.param.watch(self._changed, "value")
         self.scan.param.watch(lambda _e: self._render_results(), "value")
         self.estimate.on_click(lambda _e: self._estimate())
@@ -157,6 +170,41 @@ class IdentifyControls:
             self.standard.options = {NO_STANDARD: "", **self._marked_options(options, [std])}
         finally:
             self._silent = False
+        self._build_phase_toggles(options)
+
+    def _build_phase_toggles(self, options: dict[str, str]) -> None:
+        """One show / hide toggle per checked reference (label -> id, in the order of the figure's styles): its symbol in its colour,
+        then a checkbox named after it (ticked = drawn). Round 1123d."""
+        from kabal.ui.xrd_render import phase_styles
+
+        if list(options.items()) == getattr(self, "_toggle_options", None):
+            return  # the same phases: keep the widgets (every redraw calls set_phases)
+        self._toggle_options = list(options.items())
+        styles = phase_styles(list(options.values()))
+        rows, toggles = [], {}
+        for label, rid in options.items():
+            color, symbol = styles.get(rid, ("#111827", "circle"))
+            glyph = pn.pane.HTML(f"<span style='color:{color};font-size:14px;'>{_SYMBOL_GLYPH.get(symbol, '●')}</span>", margin=(0, 4, 0, 0),
+                                 width=16, css_classes=["kabal-xrd-id-phase-glyph"])  # fmt: skip
+            box = pn.widgets.Checkbox(name=label, value=rid not in self._hidden, margin=0, css_classes=["kabal-xrd-id-phase-toggle"])
+            box.param.watch(lambda e, rid=rid: self._toggle_phase(rid, bool(e.new)), "value")
+            toggles[rid] = box
+            rows.append(pn.Row(glyph, box, margin=0, styles={"align-items": "center"}))
+        self._phase_toggles = toggles
+        self.phase_box.objects = rows
+
+    def _toggle_phase(self, rid: str, drawn: bool) -> None:
+        if drawn:
+            self._hidden.discard(rid)
+        else:
+            self._hidden.add(rid)
+        if not self._silent:
+            self._on_change()
+
+    def hidden(self) -> list[str]:
+        """The reference ids whose markers are hidden (in the order of the toggles, then any not loaded)."""
+        order = [r for r in self._phase_toggles if r in self._hidden]
+        return order + sorted(r for r in self._hidden if r not in self._phase_toggles)
 
     def not_loaded(self, available: set[str]) -> list[tuple[str, str]]:
         """``[(id, name)]`` of the phases marked known present or internal standard that are not in ``available`` (the references that
@@ -181,6 +229,7 @@ class IdentifyControls:
             "zero_shift_deg": float(self.zero_shift.value or 0.0), "k": int(self.k.value or 5), "use_intensity": bool(self.use_intensity.value),
             "threshold": float(self.threshold.value if self.threshold.value is not None else 0.5), "known": list(self.known.value),
             "shown": list(self.shown.value), "internal_standard": self.standard.value or None,
+            "show_unidentified": bool(self.show_unknown.value), "hidden": self.hidden(),
         }  # fmt: skip
 
     def apply(self, d: dict[str, Any] | None) -> None:
@@ -203,6 +252,12 @@ class IdentifyControls:
             std = str(d.get("internal_standard") or "")
             self.standard.options = {**self._marked_options(dict(self.standard.options), [std])}
             self.standard.value = std
+            # 1123d: what is drawn (a panel saved before: "?" as the place's default, every phase drawn)
+            unknown = d.get("show_unidentified")
+            self.show_unknown.value = self.unidentified_default if unknown is None else bool(unknown)
+            self._hidden = {str(v) for v in d.get("hidden") or []}
+            for rid, box in self._phase_toggles.items():
+                box.value = rid not in self._hidden
         finally:
             self._silent = False
         self.settings_box.visible = bool(self.enabled.value)
@@ -287,17 +342,18 @@ def ranked_html(ident: Identification, styles: dict[str, tuple[str, str]]) -> st
             f"<tr class='kabal-xrd-id-phase' style='font-weight:{weight};'><td style='color:{color};padding:2px 4px;'>{glyph}</td>"
             f"<td style='padding:2px 4px;'>{html.escape(s.name)}{tag}</td><td style='padding:2px 4px;text-align:right;'>{s.score:.2f}</td></tr>"
             f"<tr class='kabal-xrd-id-why'><td></td><td colspan='2' style='padding:0 4px 4px 4px;color:#475569;font-size:11px;'>"
-            f"{html.escape(s.summary())}</td></tr>"
+            f"{html.escape(s.summary() if s.peaks_near else 'no match in this scan')}</td></tr>"
         )
     unmatched = len(ident.unmatched)
-    foot = f"<div style='font-size:11px;color:#475569;'>{len(ident.peaks)} peaks; {unmatched} unexplained (“?”). Bold = drawn.</div>"
+    foot = f"<div style='font-size:11px;color:#475569;'>{len(ident.peaks)} peaks; {unmatched} unexplained (“?”). Bold = likely present; every phase with a matched peak is drawn.</div>"
     return ("<table class='kabal-xrd-id-ranked' style='border-collapse:collapse;font-size:12px;width:100%;'><thead><tr>"
             "<th></th><th style='text-align:left;'>Phase</th><th style='text-align:right;'>Score</th></tr></thead><tbody>"
             + "".join(rows) + "</tbody></table>" + foot)  # fmt: skip
 
 
 def table_html(ident: Identification, max_rows: int = 60) -> str:
-    """The table of matches: 2θ obs, 2θ ref, Δ, hkl, phase, score (ambiguous rows in italics)."""
+    """The table of matches: 2θ obs, 2θ ref, Δ, hkl, phase, score and a note (ambiguous rows in italics; round 1123d: the note names
+    every candidate of an ambiguous peak, and a phase without any matched peak has a "no match" row)."""
     rows = match_rows(ident)
     body = []
     for r in rows[:max_rows]:
@@ -307,11 +363,12 @@ def table_html(ident: Identification, max_rows: int = 60) -> str:
         style = "font-style:italic;color:#475569;" if r["ambiguous"] else ""
         body.append(
             f"<tr style='{style}'><td>{cell(r['two_theta_obs'], '.3f')}</td><td>{cell(r['two_theta_ref'], '.3f')}</td>"
-            f"<td>{cell(r['delta'], '+.3f')}</td><td>{cell(r['hkl'])}</td><td>{cell(r['phase'])}</td><td>{cell(r['score'], '.2f')}</td></tr>"
+            f"<td>{cell(r['delta'], '+.3f')}</td><td>{cell(r['hkl'])}</td><td>{cell(r['phase'])}</td><td>{cell(r['score'], '.2f')}</td>"
+            f"<td class='kabal-xrd-id-note' style='font-size:11px;'>{cell(r.get('note') or None)}</td></tr>"
         )
     more = f"<div style='font-size:11px;color:#475569;'>… {len(rows) - max_rows} more rows in the CSV.</div>" if len(rows) > max_rows else ""
     head = "".join(f"<th style='text-align:left;padding:2px 4px;border-bottom:1px solid #cbd5e1;'>{h}</th>"
-                   for h in ("2θ obs", "2θ ref", "Δ", "hkl", "phase", "score"))  # fmt: skip
+                   for h in ("2θ obs", "2θ ref", "Δ", "hkl", "phase", "score", "note"))  # fmt: skip
     return (f"<table class='kabal-xrd-id-table' style='border-collapse:collapse;font-size:11.5px;width:100%;margin-top:6px;'>"
             f"<thead><tr>{head}</tr></thead><tbody>{''.join(body)}</tbody></table>{more}")  # fmt: skip
 

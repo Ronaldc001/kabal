@@ -79,7 +79,8 @@ def test_known_phases_take_their_peaks_first() -> None:
     assert by["LPSCl"].found == 4 and by["LPSCl"].known and ident.phases[0].key == "LPSCl"
     assert by["X"].found == 0  # the shared peak went to the known phase; X sees only the rest
     shared = next(lab for lab in ident.labels if abs(lab.two_theta - float(d_to_two_theta(3.03, CU))) < 1e-6)
-    assert shared.phases == ["LPSCl"] and set(shared.candidates) == {"LPSCl", "X"} and shared.ambiguous  # both on hover
+    # 1123d: the table keeps the claiming (X found nothing) but BOTH are drawn on the shared peak, LPSCl (known) first, ambiguous
+    assert shared.phases == ["LPSCl", "X"] and set(shared.candidates) == {"LPSCl", "X"} and shared.ambiguous
 
 
 def test_a_peak_shared_by_two_phases_counts_half_and_is_ambiguous() -> None:
