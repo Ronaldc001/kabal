@@ -8,6 +8,7 @@ from __future__ import annotations
 import pytest
 from playwright.sync_api import Page
 
+from kabal.core.linking import format_base_experiment_label
 from kabal.ui import app_style
 from tests import visual_wait
 from tests.test_visual_export_f3 import _open_experiment, server  # noqa: F401  (the synthetic project and its server)
@@ -19,6 +20,8 @@ from tests.test_visual_xrd import (  # noqa: F401  (autouse fixtures are re-expo
 
 pytestmark = [pytest.mark.visual]
 CARD = ".kabal-plot-card:has-text('Capacity & efficiency')"
+#: the experiment the test opens (the first Library row of ``test_visual_export_f3._project``), as stored there
+EXP_0001 = {"experiment_id": "EXP-0001", "name": "Cell 1", "batch": "B21", "cell_id": "ZQ6"}
 
 
 def _legend_box(page: Page) -> dict[str, float]:
@@ -88,7 +91,10 @@ def test_visual_drag_the_legend_and_edit_a_name_on_the_plot(page: Page, server: 
     assert abs(again["x"] - after["x"]) < 3 and abs(again["y"] - after["y"]) < 3, (after, again)
 
     # click a legend name: Plotly's editor opens; the typed name is stored as that curve's legend name
-    text = page.locator(f"{CARD} .legend .legendtext", has_text="Cell").first  # the curve's entry (not a Charge / CE key)
+    # the curve's entry (not a Charge / CE key), found by its experiment: the label the app gives EXP-0001 of the fixture (since the
+    # display-name round of 2026-11-19 a name read from a file, "Cell 1", is not a display name: the label is "B21 · ZQ6")
+    label = format_base_experiment_label(EXP_0001)
+    text = page.locator(f"{CARD} .legend .legendtext", has_text=label).first
     old = text.text_content()
     text.click()
     editor = page.locator(".plugin-editable.editable").first

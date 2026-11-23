@@ -21,6 +21,7 @@ from playwright.sync_api import Page, expect
 
 from kabal.storage.catalog import CatalogManager
 from kabal.storage.database import ProjectDatabase
+from kabal.ui import app_style
 from kabal.ui.app import KabalApp
 from tests import visual_wait
 from tests.evolution_fixtures import create_evolution_experiment
@@ -46,6 +47,14 @@ pytestmark = [pytest.mark.visual]
 CARDS_OPEN = True
 
 SIZES = [(1280, 720), (1903, 960)]
+
+
+@pytest.fixture(autouse=True)
+def fresh_view_looks() -> Generator[None, None, None]:
+    """Every test starts from the default plot looks: the per-view looks (legend names, labels, ...) live for the process."""
+    app_style.clear_view_looks()
+    yield
+    app_style.clear_view_looks()
 
 
 def _serve_evo(tmp_path: Path, named: bool) -> Generator[str, None, None]:

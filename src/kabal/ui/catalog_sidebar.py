@@ -1068,6 +1068,12 @@ class CatalogSidebar(param.Parameterized):
         self._update_selected_dataset_ids()
         self._refresh_action_bar()
 
+    def _sync_comparison(self) -> None:
+        """Tell the views the current comparison list (the Library ticks; it reads the list when it runs, so one call covers
+        every tick made meanwhile)."""
+        self._update_selected_dataset_ids()
+        self._refresh_action_bar()
+
     @property
     def selected_comparison_experiment_ids(self) -> list[str]:
         """List of experiment IDs currently selected for comparison."""
@@ -1735,14 +1741,13 @@ class CatalogSidebar(param.Parameterized):
                 return
             lbl = "Adding to comparison…" if val else "Removing from comparison…"
             if self._loading_compare():
-                # a Compare load runs (no overlay): stop it, take the tick into the list now, and queue ONE notification that reads
-                # the list when it runs (the busy queue keeps only the latest task: several quick ticks are never lost)
-                self._abort_compare_load()
-                curr = [i for i in self.compared_experiment_ids if i != eid] + ([eid] if val else [])
-                self.compared_experiment_ids = curr
-                run_busy(lambda: (self._update_selected_dataset_ids(), self._refresh_action_bar()), label=lbl)
-                return
-            run_busy(lambda: self.toggle_comparison(eid, val), label=lbl)
+                self._abort_compare_load()  # a Compare load runs (no overlay): stop it
+            # The tick goes into the list now, and ONE notification that reads the list when it runs waits in the busy controller's
+            # run-when-idle slot (2026-11-23). Before, a tick that arrived while the previous one was still being applied was queued as
+            # a plain busy task, and the Compare load started by the previous tick replaced it ("latest wins"): the box stayed ticked
+            # (or unticked) while Compare showed the other state.
+            self.compared_experiment_ids = [i for i in self.compared_experiment_ids if i != eid] + ([eid] if val else [])
+            get_busy_controller().run_when_idle("library-compare-ticks", self._sync_comparison, lbl)
 
         chk.param.watch(on_chk_change, "value")
 

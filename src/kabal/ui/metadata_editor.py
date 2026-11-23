@@ -614,7 +614,7 @@ class MetadataEditor(param.Parameterized):
         name_file_row: list[Any] = []
         if from_file:
             use_btn = pn.widgets.Button(
-                name="Use as display name", button_type="light", margin=(0, 0, 0, 8), css_classes=["kabal-name-from-file-use"],
+                name="Use as display name", button_type="light", margin=(4, 0, 0, 0), css_classes=["kabal-name-from-file-use"],
                 description="Confirm the name read from the file: it then labels this experiment in legends, titles and lists",
             )  # fmt: skip
 
@@ -626,16 +626,17 @@ class MetadataEditor(param.Parameterized):
                     self.on_change_callback()
 
             use_btn.on_click(on_use)
+            # the button sits under the note (2026-11-23): side by side the row ran past the 420-px drawer (x = 549 at a 420-px window)
             name_file_row = [
-                pn.Row(
+                pn.Column(
                     pn.pane.HTML(
                         f"<div class='kabal-name-from-file' style='font-size:12px;color:#92400e;background:#fef3c7;border-radius:4px;"
-                        f"padding:3px 8px;'>Name read from the file: <b>{html.escape(from_file)}</b> (not used as the display name "
-                        f"until you confirm it; labels show <b>{html.escape(computed_label)}</b>)</div>",
-                        margin=0,
+                        f"padding:3px 8px;overflow-wrap:anywhere;'>Name read from the file: <b>{html.escape(from_file)}</b> (not used as "
+                        f"the display name until you confirm it; labels show <b>{html.escape(computed_label)}</b>)</div>",
+                        margin=0, sizing_mode="stretch_width",
                     ),
                     use_btn,
-                    margin=(0, 0, 8, 0),
+                    margin=(0, 0, 8, 0), sizing_mode="stretch_width", css_classes=["kabal-name-from-file-row"],
                 )
             ]
 
