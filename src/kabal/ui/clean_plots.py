@@ -112,7 +112,6 @@ class CleanPlots:
         self.bridge = CleanPlotsBridge()
         self.toggle = pn.widgets.Toggle(
             name="Clean plots", value=self._on, button_type="light", width=104, margin=0, css_classes=["kabal-clean-toggle"],
-            description=f"Hide the plots' editing chrome (Edit legend buttons, mode bar, placeholder titles) · {SHORTCUT}",
         )  # fmt: skip
         self.toggle.param.watch(lambda e: self._from_toggle(bool(e.new)), "value")
         self.bridge.param.watch(lambda _e: self.set(not self._on), "shortcut")

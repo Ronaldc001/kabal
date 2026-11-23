@@ -89,8 +89,6 @@ class IdentifyControls:
         self.track = pn.widgets.Checkbox(
             name="Track reflections across scans", value=True, margin=0, css_classes=[f"{css}-track"],
         )
-        self.track.description = ("A reflection identified in at least half of the scans is looked for in the others at 2σ: found there, it is "
-                                  "drawn hollow (\u201cweak\u201d).")  # fmt: skip
         self.include_weak = pn.widgets.Checkbox(
             name="Include weak peaks (semi-quantification)", value=False, margin=0, css_classes=[f"{css}-include-weak"],
         )
