@@ -121,6 +121,46 @@ def test_row_trash_removes_one_component_and_undo_restores_the_fit(app: KabalApp
     assert not fs.undo.panel.visible
 
 
+def test_components_table_rows_are_found_by_component_id_so_sorting_is_on(app: KabalApp) -> None:  # noqa: F811
+    """Round 1123a, 4: edits, the selection and the trash icon find a component by the row's id (the DataFrame index), never by its
+    position in the model, so the table can be sorted. The test puts the rows in a different order than the model's."""
+    store, aid, key, sec = _seeded(app)
+    fs = sec.fit_step
+    cfg = getattr(fs.table, "_configuration", None) or {}
+    assert "headerSort" not in str(cfg), cfg  # column sorting is on (no "headerSort: false" in the Tabulator configuration)
+    model_states = [c.state for c in store.fit_model(aid, key).components]
+    assert list(fs.table.value.index) == [c.cid for c in store.fit_model(aid, key).components]
+    fs._loading = True
+    try:
+        fs.table.value = fs.table.value.iloc[::-1]  # as a different order than the model's (sorted by a column)
+    finally:
+        fs._loading = False
+    shown = list(fs.table.value["State"])
+    assert shown == model_states[::-1]
+    # select the row that shows OH: the details follow OH
+    fs.table.selection = [shown.index("OH")]
+    assert store.fit_model(aid, key).by_id(fs.selected).state == "OH"
+    # edit the row that shows V5+: V5+ gets the new FWHM min, nothing else changes
+    v5 = shown.index("V5+")
+    v5_cid = str(fs.table.value.index[v5])
+    others = {c.cid: c.fwhm_min for c in store.fit_model(aid, key).components if c.cid != v5_cid}
+    fs.on_table_edit("FWHM min", v5, 0.7)
+    model = store.fit_model(aid, key)
+    assert model.by_id(v5_cid).fwhm_min == pytest.approx(0.7)
+    assert {c.cid: c.fwhm_min for c in model.components if c.cid != v5_cid} == others
+    # the trash icon of the row that shows Lattice O removes Lattice O
+    fs._loading = True
+    try:
+        fs.table.value = fs.table.value.iloc[::-1] if list(fs.table.value["State"]) == model_states else fs.table.value
+    finally:
+        fs._loading = False
+    shown = list(fs.table.value["State"])
+    fs.remove_row(shown.index("Lattice O"))
+    assert sorted(c.state for c in store.fit_model(aid, key).components) == ["OH", "V5+"]
+    fs.remove_row(99)  # no such row: nothing happens
+    assert len(store.fit_model(aid, key).components) == 2
+
+
 def test_state_picker_chips_grouped_by_line_all_none(app: KabalApp) -> None:  # noqa: F811
     *_rest, sec = _seeded(app)
     p = sec.fit_step.seed_choose

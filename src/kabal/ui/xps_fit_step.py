@@ -423,7 +423,8 @@ class FitStep:
             pd.DataFrame(columns=TABLE_COLUMNS), show_index=False, selectable=1, sizing_mode="stretch_width", theme="simple",
             editors=self._table_editors([]), layout="fit_columns", margin=(16, 0, 0, 0), hidden_columns=[*CONSTRAINT_COLUMNS, "Line"],
             widths={**TABLE_WIDTHS, TRASH_COLUMN: 36}, stylesheets=[TABLE_CSS], buttons={TRASH_COLUMN: TRASH_CELL}, titles={TRASH_COLUMN: ""},
-            configuration={"columnDefaults": {"headerSort": False}},
+            # column sorting is on: rows carry their component id as the DataFrame index (2026-11-23), so a sorted table edits, selects
+            # and removes the right component (see cid_at)
             css_classes=["kabal-xps-fit-table"], header_tooltips={
                 "State": "Chemical state: the species this component stands for (your project's list: Chemical states…)",
                 "Centre (eV)": "Binding energy of the peak (the 2p3/2 of a doublet)", "FWHM (eV)": "Full width at half maximum",
@@ -974,11 +975,27 @@ class FitStep:
         if before is not None and n:
             self.undo.show(f"Removed all {n} component{'s' if n != 1 else ''}.", lambda: self._undo_to(aid, key, before))
 
+    def cid_at(self, row: int) -> str | None:
+        """The component id of row ``row`` of the table's value (Panel gives events and the selection as positions in ``table.value``,
+        whatever the order the user sorted the table in); ``None`` when there is no such row or component."""
+        index = self.table.value.index
+        if not (0 <= row < len(index)):
+            return None
+        cid = str(index[row])
+        return cid if self.model.by_id(cid) is not None else None
+
+    def row_of(self, cid: str | None) -> int | None:
+        """The position of component ``cid`` in the table's value, or ``None``."""
+        if cid is None:
+            return None
+        index = list(self.table.value.index)
+        return index.index(cid) if cid in index else None
+
     def remove_row(self, row: int) -> None:
-        """The trash icon of a table row (round 1122g)."""
-        if not (0 <= row < len(self.model.components)):
-            return
-        self.remove_component(self.model.components[row].cid)
+        """The trash icon of a table row (round 1122g; found by the row's component id since 2026-11-23)."""
+        cid = self.cid_at(row)
+        if cid is not None:
+            self.remove_component(cid)
 
     def remove_selected(self) -> None:
         if self.selected is not None:
@@ -1006,14 +1023,15 @@ class FitStep:
         self.s._safe(go)
 
     def on_table_edit(self, column: str, row: int, value: Any) -> None:
-        """A cell edited in the table (row = position in the table, which follows the model order)."""
+        """A cell edited in the table (row = position in the table's value; the component is found by the row's id, 2026-11-23)."""
         if column not in EDITABLE or self._loading:
             return
         store, aid, key = self._ctx
         model = store.fit_model(aid, key)
-        if not (0 <= row < len(model.components)):
+        cid = self.cid_at(row)
+        comp = model.by_id(cid) if cid is not None else None
+        if comp is None:
             return
-        comp = model.components[row]
         field_name = EDITABLE[column]
         if field_name in ("line", "peak_kind"):  # round 1122f
             text = str(value or "").strip()
@@ -1136,8 +1154,9 @@ class FitStep:
         if self._loading:
             return
         rows = list(event.new or [])
-        if rows and 0 <= rows[0] < len(self.model.components):
-            self.selected = self.model.components[rows[0]].cid
+        cid = self.cid_at(rows[0]) if rows else None
+        if cid is not None:
+            self.selected = cid
             self._fill_details()
 
     def _on_center_mode(self) -> None:
@@ -1678,10 +1697,10 @@ class FitStep:
             ])  # fmt: skip
         self._loading = True
         try:
-            self.table.value = pd.DataFrame(rows, columns=TABLE_COLUMNS)
-            idx = next((i for i, c in enumerate(self.model.components) if c.cid == self.selected), None)
-            if idx is None and self.model.components:
-                idx, self.selected = 0, self.model.components[0].cid
+            self.table.value = pd.DataFrame(rows, columns=TABLE_COLUMNS, index=pd.Index([c.cid for c in self.model.components], name="cid"))
+            if self.selected is None or self.model.by_id(self.selected) is None:
+                self.selected = self.model.components[0].cid if self.model.components else None
+            idx = self.row_of(self.selected)
             self.table.selection = [] if idx is None else [idx]
         finally:
             self._loading = False

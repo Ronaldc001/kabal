@@ -279,7 +279,7 @@ Colour, line and marker of each series.                 ← one 12 px muted help
 CHEMICAL STATES TO SEED   O 1s (Lattice O ✕) (OH ✕)  V 2p (V5+ ✕)                                                  Choose ▾
 ± WINDOW (EV) [0.3]
 LINES IN THIS REGION  (O 1s) (V 2p ✕)  [+ Add line ▾]  automatic
-components table (no column sorting: rows are the model's order) … 🗑 per row
+components table (columns sortable: each row carries its component id, 2026-11-23) … 🗑 per row
 ┌ details card: name · line · details                                                                             🗑
 │ CHEMICAL STATE [▾] (suggestion)          LINE SHAPE [GL | Pseudo-Voigt | LA]  ☑ fix % Lorentzian
 │ CENTRE [free | locked | linked] (+ follows, offset)   FWHM Min · Max · ☐ locked · Equals
