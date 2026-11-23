@@ -3,8 +3,8 @@
 Saved images (``test-artifacts/``):
 
 * ``f2_experiment_default.png`` / ``f2_experiment_bypassed.png``: the Experiment view with the restyle on (``Kabal (screen)``) and with the
-  restyle bypassed (each StyledPlotly pane draws its figure exactly as a plain Plotly pane, i.e. as before F2). The two must be the
-  same bytes: the default template changes nothing on screen.
+  template's own restyle bypassed (``_restyle_template``; the app-wide rules of the styled pane, automatic ticks, typesetting and
+  margins, apply in both since 2026-11-19/21). The two must be the same bytes: the default template changes nothing on screen.
 * ``f2_tab_closed.png``: the page with the drawer closed (the STYLE tab on the right edge).
 * ``f2_style_panel.png``: the Style drawer open over the Experiment view; ``f2_curve_colours.png``: its curve-colour editor;
   ``f2_cycle1_recoloured.png``: Cycle 1 of the voltage profile set to magenta from the editor.
@@ -19,12 +19,11 @@ from __future__ import annotations
 from collections.abc import Generator
 from pathlib import Path
 
-import panel as pn
 import pytest
 from playwright.sync_api import Page
 
 from kabal.ui import app_style
-from kabal.ui.app_style import AppStyle, StyledPlotly
+from kabal.ui.app_style import AppStyle
 from tests import visual_wait
 from tests.test_visual_xrd import (  # noqa: F401  (autouse fixtures are re-exported so they apply here)
     ARTIFACTS,
@@ -107,8 +106,11 @@ def test_visual_default_template_reproduces_todays_look_and_the_style_panel(page
     default_info = _profile_info(page)
     lines.append(f"default template, profile plot: {default_info}")
 
-    with monkeypatch.context() as m:  # a new session draws every pane as a plain Plotly pane (the look before F2)
-        m.setattr(StyledPlotly, "_to_figure", pn.pane.Plotly._to_figure)
+    # A new session draws every pane without the template's own restyle. Since 2026-11-19/21 the styled pane also applies app-wide
+    # rules that are not the template (automatic ticks from the measured size, typesetting, the top margin); before, this bypass
+    # replaced the whole pane by a plain Plotly pane, which then differed by those rules, not by the template.
+    with monkeypatch.context() as m:
+        m.setattr(app_style, "_restyle_template", lambda *_a, **_k: None)
         _open_experiment(page, server)
         page.locator(CANVAS).first.screenshot(path=str(ARTIFACTS / "f2_experiment_bypassed.png"))
         bypassed_plots = _plot_shots(page)

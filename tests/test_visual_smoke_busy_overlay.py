@@ -6,6 +6,7 @@ Split from ``test_visual_smoke.py`` (2026-11-15); fixtures and helpers live in
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Generator
 from pathlib import Path
 from typing import Any
@@ -233,7 +234,11 @@ def test_visual_smoke_busy_sequence_select_units_compare(page: Page, app_server:
             "body:not(.kabal-rendering)", timeout=25000
         )  # the render guard holds it until the plots drew
 
-        # Assert busy flag is False
+        # Assert the busy flag ends False. Since 2026-11-19 (b700a56) a Compare load runs as a busy task WITHOUT the overlay after the
+        # overlay of the tick is gone, so the flag is polled (bounded) instead of read the moment the overlay hides.
+        deadline = time.monotonic() + 25.0
+        while busy.is_busy and time.monotonic() < deadline:
+            page.wait_for_timeout(100)
         assert busy.is_busy is False, f"Busy controller remained busy after step: {step_name}"
         is_hidden = page.evaluate(
             "() => window.getComputedStyle(document.getElementById('kabal-busy')).display === 'none'"

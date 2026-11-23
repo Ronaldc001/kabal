@@ -264,3 +264,17 @@ def test_the_pane_renders_a_bokeh_model_with_its_custom_params_set() -> None:
     assert type(root).__name__ == "PlotlyPlot"
     for name in ("curve_colors", "style_group", "style_kind", "style_label"):
         assert name not in root.properties()
+
+
+def test_the_size_panel_measured_is_never_written_into_the_figure() -> None:
+    """2026-11-23: Panel wrote the measured width / height into the server's figure and every later redraw sent the old size back
+    (a 999-px figure in a 503-px box; a Compare plot whose height swung between two old values for ever). Zoom ranges still apply."""
+    import plotly.graph_objects as go
+
+    from kabal.ui.app_style import StyledPlotly
+
+    fig = go.Figure(go.Scatter(x=[0, 1], y=[0, 1]))
+    pane = StyledPlotly(fig, sizing_mode="stretch_both")
+    pane.relayout_data = {"width": 999, "height": 630, "autosize": True, "xaxis.range[0]": 0.2, "xaxis.range[1]": 0.8}
+    assert fig.layout.width is None and fig.layout.height is None
+    assert list(fig.layout.xaxis.range) == [0.2, 0.8]

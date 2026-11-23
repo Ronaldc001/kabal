@@ -121,19 +121,26 @@ def _layout(page: Page) -> dict:
         }
         const main = document.getElementById('kabal-main');
         const drawers = [...document.querySelectorAll('.kabal-drawer')].map((el) => ({in_main: !!(main && main.contains(el)),
-            display: getComputedStyle(el).display, position: getComputedStyle(el).position}));
+            display: getComputedStyle(el).display, position: getComputedStyle(el).position,
+            key: [...el.classList].find((c) => c.startsWith('kabal-drawer-') && !['kabal-drawer-modal', 'kabal-drawer-nonmodal'].includes(c))}));
         return {win: window.innerWidth, canvas: canvas ? box(canvas) : null, h1: h1 ? {text: h1.innerText, ...box(h1)} : null, clipped, cards,
                 main_children: main ? main.children.length : 0, drawers};
     }"""
     )
 
 
+#: every drawer the page mounts at start-up (each must be closed, fixed and outside <main> in the checks below)
+DRAWER_KEYS = ("edit-experiment", "library-action", "style", "templates", "series", "edit-xps")
+
+
 def _check(page: Page, stage: str, width: int) -> dict:
     lay = _layout(page)
     page.screenshot(path=str(ARTIFACTS / f"exp_layout_{width}_{stage}.png"))
     # the drawers are outside <main>, position: fixed, and not displayed while closed; <main> holds only the main row
-    # Edit Experiment Info, the Library bulk actions, Style (Phase 8d F2), the style-template editor overlay (review 2026-11-10)
-    assert len(lay["drawers"]) == 4, lay["drawers"]
+    # Edit Experiment Info, the Library bulk actions, Style (Phase 8d F2), the style-template editor overlay (review 2026-11-10),
+    # the Compare series editor (review 2026-11-14) and Edit XPS sample info (mounted at start-up, 2026-11-16)
+    keys = sorted(str(d["key"]) for d in lay["drawers"])
+    assert keys == sorted(f"kabal-drawer-{k}" for k in DRAWER_KEYS), lay["drawers"]
     for d in lay["drawers"]:
         assert not d["in_main"] and d["position"] == "fixed" and d["display"] == "none", f"{stage}: {d}"
     assert lay["main_children"] == 1, f"{stage}: <main> has {lay['main_children']} children"

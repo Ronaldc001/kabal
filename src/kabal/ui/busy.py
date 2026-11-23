@@ -47,6 +47,9 @@ WATCHDOG_S = 60.0
 #: A deferred follow-up shows the overlay only if it runs longer than this (it is meant to run in the background).
 DEFERRED_OVERLAY_DELAY_MS = 8000
 
+#: A task whose overlay waits at least this long runs "in the background": it sets ``body.kabal-working`` while it runs.
+BACKGROUND_DELAY_MS = 1000
+
 
 def _safe_execute(
     callback: Callable[[], None],
@@ -562,6 +565,11 @@ class BusyController:
 
         with self._lock:
             self._async_running = True
+        if delay_ms >= BACKGROUND_DELAY_MS:
+            # a task that runs without the overlay (a Compare load, a deferred follow-up) still marks the page as working, so a script or
+            # test that waits for the complete result (``body:not(.kabal-working)``) does not read the page while it runs (2026-11-23:
+            # a plot chosen during a Compare load was queued behind it while the page looked idle); cleared when nothing more runs
+            _safe_execute(lambda: setattr(self.bridge, "working", True), doc=doc, loop=loop)
 
         def _delayed_show() -> None:
             with self._lock:

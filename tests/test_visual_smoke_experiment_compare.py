@@ -1317,8 +1317,9 @@ def test_visual_smoke_eis_nyquist_and_compare(page: Page, tmp_path: Path) -> Non
         page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
 
         visual_wait.compare_plot(page, "Nyquist")
-        page.wait_for_timeout(300)
-        page.wait_for_selector("body:not(.kabal-busy)", timeout=10000)
+        # the Compare load of the ticks runs without the overlay (b700a56): the Nyquist render waits behind it, so wait for the
+        # complete result (body:not(.kabal-working)), not only for the overlay
+        visual_wait.idle(page)
 
         # In One plot mode, Nyquist plot is displayed with multiple traces
         comp_plot_loc = page.locator(".kabal-compare-main-container .js-plotly-plot").first

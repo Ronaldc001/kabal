@@ -441,6 +441,9 @@ def test_visual_compare_cascade_sticks_state_of_charge_and_heatmap(page: Page, s
     page.wait_for_selector(".kabal-xrd-compare-controls", timeout=10000)
     _wait_count(page, ".kabal-compare-main-container .js-plotly-plot", 1)
     visual_wait.idle(page)
+    # the default order is Reaction path since 2026-11-19 (a126a9f); this test checks the shared voltage axis, i.e. order = Potential
+    page.locator(".kabal-xrd-scan-order select").first.select_option(label="Potential")
+    visual_wait.idle(page)
     # the picker is never restricted: every experiment keeps its check box
     rows = page.locator(".kabal-exp-row:not(.kabal-xrd-row)").count()
     visible_checks = page.locator(".kabal-exp-row:not(.kabal-xrd-row) .kabal-exp-checkbox input:visible").count()
@@ -459,8 +462,12 @@ def test_visual_compare_cascade_sticks_state_of_charge_and_heatmap(page: Page, s
     _no_page_scroll(page)
     visual_wait.compare_plot(page, "XRD cascade")
     visual_wait.idle(page)
-    labels = page.locator(".kabal-compare-main-container .js-plotly-plot .annotation-text").evaluate_all(
-        "els => els.map(e => e.textContent)"
+    # since 2026-11-20 the cascade names its scans in the y ticks (default "Potential labels", no names on the right): show the
+    # sample names as ticks and check the order (potential order, first scan at the bottom)
+    page.locator(".kabal-xrd-y-labels select").first.select_option(label="Sample name")
+    visual_wait.idle(page)
+    labels = page.locator(".kabal-compare-main-container .js-plotly-plot").first.evaluate(
+        "gd => ((gd._fullLayout.yaxis || {}).ticktext || []).map(t => String(t).replace(/<[^>]*>/g, ''))"
     )
     assert [t for t in labels if t.startswith("state")] == ["state1", "state2", "state3", "state4"], labels
     page.screenshot(path=str(ARTIFACTS / "xrd_cascade.png"), full_page=True)

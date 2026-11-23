@@ -94,6 +94,8 @@ def _wait_idle(page: Page) -> None:
     """Idle again (no busy indicator); generous limit because the cold DRT compute of 19 spectra takes a while."""
     page.wait_for_timeout(300)
     page.wait_for_selector("body:not(.kabal-busy)", timeout=240_000)
+    # a Compare load runs without the overlay (b700a56) and marks the page as working: a plot chosen meanwhile is drawn after it
+    page.wait_for_selector("body:not(.kabal-working)", timeout=240_000)
 
 
 def _round(page: Page, url: str, marks: _Marks, tag: str) -> None:

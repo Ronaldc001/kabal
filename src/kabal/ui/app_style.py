@@ -1273,6 +1273,11 @@ def _without_zero_size(fig: Any) -> Any:
     return fig
 
 
+#: keys of the browser's relayout data that are only the size Panel measured (never written into the server's figure; see
+#: ``StyledPlotly._clean_relayout_data``)
+_MEASURED_SIZE_KEYS = ("width", "height", "autosize")
+
+
 class StyledPlotly(pn.pane.Plotly):
     """The Plotly pane of the app: shows a restyled copy of its figure (see the module docstring)."""
 
@@ -1534,6 +1539,17 @@ class StyledPlotly(pn.pane.Plotly):
         except Exception:
             logger.exception("Restyling a plot failed; showing it as built")
             return fig
+
+    @staticmethod
+    def _clean_relayout_data(relayout_data: dict[str, Any]) -> dict[str, Any]:
+        """The browser's relayout data that Panel writes into the server's figure, without the size Panel measured (2026-11-23).
+
+        Panel stored the measured width and height in the figure; every later redraw of that figure (a size probe, a style change)
+        sent the old size back: a plot kept its old width in a box that had changed (the Library dragged wider: a 999-px figure in a
+        503-px box), and with the Compare size probe the height swung between two old values for ever (630 / 675 px, one "Fitting
+        plot…" task each time). The pane is sized from its element; zoom ranges and the other keys are kept."""
+        cleaned = pn.pane.Plotly._clean_relayout_data(relayout_data)
+        return {k: v for k, v in cleaned.items() if k not in _MEASURED_SIZE_KEYS}
 
     def _plotly_json_wrapper(self, fig: Any) -> dict[str, Any]:  # type: ignore[override]
         """What Panel sends to the browser. In "Edit legend" mode the legend's click toggles are off (:func:`_legend_click_edits`);

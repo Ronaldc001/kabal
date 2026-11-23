@@ -81,7 +81,8 @@ def _upload_cif(page: Page, cif: Path, name: str) -> None:
     while deadline > 0 and "Added" not in _deep_text(page, ".kabal-xrd-cmp-ref-msg"):
         page.wait_for_timeout(200)
         deadline -= 0.2
-    assert f"Added '{name}'" in _deep_text(page, ".kabal-xrd-cmp-ref-msg")
+    # one file added: "Added 1 reference to the library: 'name'." (wording of 9dda96d, several files at once)
+    assert f"Added 1 reference to the library: '{name}'." in _deep_text(page, ".kabal-xrd-cmp-ref-msg")
     visual_wait.idle(page)
 
 

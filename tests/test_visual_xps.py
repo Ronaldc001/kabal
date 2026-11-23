@@ -132,18 +132,24 @@ def test_visual_xps_card_calibration(page: Page, xps_server: str, size: tuple[in
     line_box = page.locator(".kabal-xps-cal-line").first.bounding_box()
     box = card.bounding_box()
     assert line_box is not None and box is not None and (box["y"] + box["height"]) - (line_box["y"] + line_box["height"]) <= 24
-    plot_before = page.locator(".kabal-xps-card .js-plotly-plot").first.bounding_box()
-    if size[0] == 1280:
+    if size[0] == 1280:  # first: an element screenshot scrolls the card into view, which moves every viewport y measured below
         card.screenshot(path=str(ARTIFACTS / "xps_card_after_1280.png"))
+
+    def _plot_y_in_card() -> float | None:
+        """The plot's top relative to the card's (independent of how far the page is scrolled)."""
+        plot_box, card_box = page.locator(".kabal-xps-card .js-plotly-plot").first.bounding_box(), card.bounding_box()
+        return None if plot_box is None or card_box is None else plot_box["y"] - card_box["y"]
+
+    plot_before = _plot_y_in_card()
     # the calibration chip opens a small popover over the plot (the plot does not move)
     page.locator(".kabal-xps-cal-chip button").first.click()
     page.wait_for_selector(".kabal-xps-cal-popover", state="visible", timeout=10000)
     pop = page.locator(".kabal-xps-cal-popover").first.bounding_box()
-    plot_open = page.locator(".kabal-xps-card .js-plotly-plot").first.bounding_box()
+    plot_open = _plot_y_in_card()
     assert pop is not None and plot_before is not None and plot_open is not None
     # it floats over what is under the Sample / This region box (2026-11-21, third round: the "Acquisition details" row comes first)
     under = page.locator(".kabal-xps-details-btn").first.bounding_box()
-    assert under is not None and plot_open["y"] == pytest.approx(plot_before["y"], abs=1) and pop["y"] + pop["height"] > under["y"]
+    assert under is not None and plot_open == pytest.approx(plot_before, abs=1) and pop["y"] + pop["height"] > under["y"]
     done = page.locator(".kabal-xps-cal-done").first.bounding_box()
     assert done is not None and done["y"] + done["height"] <= pop["y"] + pop["height"]  # the box holds its fields (no overflow)
     page.locator(".kabal-xps-ref select").first.select_option(label="C 1s (adventitious carbon)")
