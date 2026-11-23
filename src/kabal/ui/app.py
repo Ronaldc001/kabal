@@ -1439,6 +1439,12 @@ class KabalApp:
                     "pick_cycle_spec": getattr(self.experiment_view, "pick_cycle_spec", ""),
                     "direction_mode": getattr(self.experiment_view, "direction_mode", "Both"),
                     "capacity_mode": getattr(self.experiment_view, "capacity_mode", "nominal"),
+                    # round 1123c: "Same for both" | "Separate" and the Charge / Discharge picks of the profile and dQ/dV
+                    "branches": {
+                        "mode": getattr(self.experiment_view, "branch_mode", "same"),
+                        "charge": getattr(self.experiment_view, "branch_charge", ""),
+                        "discharge": getattr(self.experiment_view, "branch_discharge", ""),
+                    },
                 },
             }
             save_session_state(state)

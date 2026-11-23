@@ -157,6 +157,8 @@ def _apply_branches(view: Any, spec: PlotSpec) -> None:
     cyc = getattr(view, "_cycling", None)
     if cyc is not None and hasattr(cyc, "sync_branches"):
         cyc.sync_branches()
+    if hasattr(view, "_sync_branch_chip"):  # 1123c: the Experiment view's top-bar chip
+        view._sync_branch_chip()
 
 
 def _apply_window(view: Any, spec: PlotSpec) -> None:

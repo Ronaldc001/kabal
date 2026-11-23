@@ -167,6 +167,9 @@ class CyclingData:
     matched_note: str = ""
     #: round 1123b, Separate branches: "Cycle 51 has no discharge branch" for every picked cycle without that branch (profile / dQ/dV)
     branch_notes: list[str] = field(default_factory=list)
+    #: round 1123c: per plot kind ("profile" / "dqdv"), the branches asked for that exist but draw nothing ("Cycle 3 · charge: no
+    #: points inside the potential window 1.50–2.80 V"); Same for both too, when a potential window is set
+    empty_notes: dict[str, list[str]] = field(default_factory=dict)
 
 
 FILE_CYCLE_MARK = "File cycle = cycle + "
@@ -363,6 +366,29 @@ def current_note_lines(data: CyclingData) -> list[str]:
     return [f"{data.label_map.get(eid, eid)} — {text}" for eid, text in pairs]
 
 
+def empty_branch_note_map(
+    df: pd.DataFrame, data_key: Any, cycles: list[int] | None, step_types: tuple[str, ...], by_branch: dict[str, list[int]] | None,
+    window: Any, window_text: str, parts: tuple[str, ...], dq_traces: list[Any], name: str = "",
+) -> dict[str, list[str]]:
+    """``{"profile": [...], "dqdv": [...]}``: the notes of the branches asked for (Separate: the picks; Same for both: ``cycles`` ×
+    ``step_types``) that exist in ``df`` but draw nothing: no point inside the potential window (``window``, in the frame's scale;
+    ``window_text`` as shown), or, on dQ/dV, too few points for a curve (round 1123c, ``branch_cycles.empty_branch_notes``). The point
+    counts are cached per frame (``data_key``) and window."""
+    active = bool(getattr(window, "active", False))
+    low, high = (window.low, window.high) if active else (None, None)
+    counts = figure_cache.cached("branch-points", (data_key, low, high), lambda: bc.branch_points(df, low, high))
+    presence = bc.branch_presence(df)
+    expected = bc.expected_branches(cycles, step_types, presence, by_branch)
+    text = window_text if active else ""
+    out: dict[str, list[str]] = {}
+    if "profile" in parts:
+        out["profile"] = bc.empty_branch_notes(expected, counts, text, None, name)
+    if "dqdv" in parts:
+        drawn = [(int(t.cycle), str(t.direction)) for t in dq_traces if len(getattr(t, "voltage_V", ())) > 0]
+        out["dqdv"] = bc.empty_branch_notes(expected, counts, text, drawn, name)
+    return out
+
+
 def plot_note_lines(data: CyclingData, kind: str) -> list[str]:
     """Every muted line under a cycling plot of ``kind`` (2026-11-19: notes never go in the legend): the currents
     (:func:`current_note_lines`), how the steps were matched across cells, and the potential window with, for Capacity & CE, the note
@@ -373,6 +399,7 @@ def plot_note_lines(data: CyclingData, kind: str) -> list[str]:
     lines += window_note_lines(data.window_text, kind)
     if kind in ("profile", "dqdv"):
         lines += data.branch_notes
+        lines += data.empty_notes.get(kind, [])
     return lines
 
 
@@ -679,6 +706,12 @@ def prepare_cycling_data(
         p_traces, dq_traces = bundle["p"], bundle["dq"]
         if by_branch is not None:  # new lists: the cached bundle is never changed
             p_traces, dq_traces = bc.select_traces(p_traces, by_branch), bc.select_traces(dq_traces, by_branch)
+        if by_branch is not None or exp_window.active:  # 1123c: a branch asked for that draws nothing gets a note
+            for kind, notes in empty_branch_note_map(
+                df, bundle_key[0], exp_cycles, step_types, by_branch, exp_window, out.window_text, inputs.parts, dq_traces,
+                exp_name if len(experiment_ids) > 1 else "",
+            ).items():  # fmt: skip
+                out.empty_notes.setdefault(kind, []).extend(notes)
         out.profile_traces.extend(p_traces)
         out.dqdv_traces.extend(dq_traces)
         if bundle["summary"] is not None:

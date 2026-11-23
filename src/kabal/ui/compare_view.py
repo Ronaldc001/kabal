@@ -1860,6 +1860,7 @@ class CompareView:
         self._matched_note = data.matched_note
         self._window_text = data.window_text
         self._branch_notes = list(data.branch_notes)  # "Cycle 51 has no discharge branch" (Separate branches)
+        self._empty_notes = {k: list(v) for k, v in data.empty_notes.items()}  # 1123c: branches that draw nothing
         self._retention_refs = list(data.retention_refs)
         self._last_cycle_summaries = data.cycle_summaries
         self._bundle_keys = data.bundle_keys
@@ -2009,6 +2010,7 @@ class CompareView:
             lines += ([self._matched_note] if getattr(self, "_matched_note", "") else []) + window_note_lines(getattr(self, "_window_text", ""), kind)
             if kind in ("profile", "dqdv"):
                 lines += list(getattr(self, "_branch_notes", []))
+                lines += list(getattr(self, "_empty_notes", {}).get(kind, []))
         refs = self._retention_refs if self.active_one_plot_type == "Retention" else []
         from kabal.ui.retention_reference import notes_html
 

@@ -500,8 +500,8 @@ def _render_cycling(
         result.message = "No data to plot for this selection."
         if spec.kind in ("capacity_ce", "retention"):
             result.message = "No complete cycles to summarise for this selection."
-        elif spec.kind in ("profile", "dqdv") and data.branch_notes:  # Separate branches: why nothing is drawn
-            result.message += " " + "; ".join(data.branch_notes) + "."
+        elif spec.kind in ("profile", "dqdv") and (data.branch_notes or data.empty_notes.get(spec.kind)):  # why nothing is drawn
+            result.message += " " + "; ".join([*data.branch_notes, *data.empty_notes.get(spec.kind, [])]) + "."
         return
     result.footnotes = plot_note_lines(data, spec.kind)  # currents, matched steps, potential window: under the plot, never in the legend
     if spec.kind == "retention":  # the reference cycle of each experiment; amber ones (suggested / > 110 %) also as notes

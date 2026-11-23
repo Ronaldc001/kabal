@@ -517,6 +517,7 @@ class ExperimentView:
         self.pick_cycle_spec: str = ""
         init_host_branches(self)  # round 1123b: "Same for both" | "Separate" (Charge / Discharge picks) of the profile and dQ/dV cards
         self._branch_notes: list[str] = []
+        self._empty_notes: dict[str, list[str]] = {}  # 1123c: per kind, the branches asked for that draw nothing
         self.max_available_cycle: int = 1
         self.available_cycles: list[int] = []
         self.expanded_plot_key: str | None = None  # None = 3-plot grid, "profiles", "dqdv", "efficiency", "eis"
@@ -2076,11 +2077,18 @@ class ExperimentView:
 
         self._direction_mode_btn.param.watch(on_direction_change, "value")
 
+        # round 1123c: Separate branches (profile / dQ/dV) shown in the bar; a click opens the Cycles card of the expanded plot
+        self._branch_chip = pn.widgets.Button(
+            name="", button_type="light", visible=False, margin=0, css_classes=["kabal-branch-chip"],
+            description="The voltage profile and dQ/dV draw the charge and discharge cycles picked apart. Click to open the Cycles card.",
+        )  # fmt: skip
+        self._branch_chip.on_click(lambda _e: self._open_branch_cycles())
         cycles_group = pn.Row(
             group_label("Cycles"),
             self._cycle_mode_btn,
             self._stepper_box,
             self._pick_input,
+            self._branch_chip,
             styles={"align-items": "center", "gap": "8px", "flex-wrap": "nowrap"},
             margin=0,
         )
@@ -2106,6 +2114,26 @@ class ExperimentView:
                 self._current_bar.box,
             ]
         )
+
+    def _sync_branch_chip(self) -> None:
+        """Show the Separate state in the top bar (round 1123c): the chip "Cycles: separate (C 2 · D 1)", hidden for Same for both."""
+        from kabal.core.analysis.branch_cycles import chip_text
+
+        chip = getattr(self, "_branch_chip", None)
+        if chip is None:
+            return
+        text = chip_text(host_branches(self))
+        chip.name = text
+        chip.visible = bool(text)
+
+    def _open_branch_cycles(self) -> None:
+        """The chip's click: the expanded dQ/dV (or the expanded profile / dQ/dV already open) with its Cycles card open."""
+        c = getattr(self, "_cycling", None)
+        if c is not None:
+            c.cycles_section.toggle(True)
+        if self.expanded_plot_key in ("profiles", "dqdv"):
+            return
+        self._expand_plot("dqdv", _CARD_TITLES.get("dqdv", "dQ/dV"))
 
     def _on_current_bar_change(self) -> None:
         """A Current control of the bar changed (the host state is set): mirror it in the side panel and redraw."""
@@ -2392,6 +2420,27 @@ class ExperimentView:
         if "pick_cycle_spec" in settings:
             self.pick_cycle_spec = str(settings["pick_cycle_spec"])
             self._pick_input.value = self.pick_cycle_spec
+
+        if "branches" in settings:  # round 1123c: "Same for both" | "Separate" with its Charge / Discharge picks
+            self.restore_branches(settings["branches"])
+
+    def restore_branches(self, raw: Any) -> None:
+        """Set the branch selection saved with the session (missing / invalid = "Same for both"), show it in the bar and the side panel,
+        and redraw when it changed."""
+        from kabal.core.analysis.branch_cycles import from_settings
+
+        sel = from_settings(raw)
+        before = host_branches(self)
+        self.branch_mode, self.branch_charge, self.branch_discharge = sel.mode, sel.charge, sel.discharge
+        if hasattr(self, "_cycling"):
+            self._cycling.sync_branches()
+            self._cycling.sync_cycle_visibility()
+        self._sync_branch_chip()
+        if sel != before and self.active_experiment_id:
+            try:
+                self._rerender_active_plots()
+            except Exception:
+                logger.exception("Could not redraw after restoring the branch selection")
 
     def _init_actions_bar(self) -> None:
         """Initialize experiment-level action buttons."""
@@ -2764,6 +2813,8 @@ class ExperimentView:
             self._mirror("_unit_mode_btn", units_of(self.capacity_mode))
         elif key == "rate":
             self._current_bar.sync_from_host()
+        elif key == "branches":
+            self._sync_branch_chip()
         elif key in ("peaks_toggle", "prominence", "max_peaks"):
             self._mirror("_card_dqdv_peaks_toggle", self.show_dqdv_peaks)
             self._mirror("_card_dqdv_prom_slider", self.dqdv_peak_prominence)
@@ -2772,12 +2823,13 @@ class ExperimentView:
                 widget = getattr(self, name, None)
                 if widget is not None:
                     widget.visible = self.show_dqdv_peaks
-        if key in ("cycle_mode", "cycle_step", "pick", "direction", "units") and self.on_view_settings_changed:
-            self.on_view_settings_changed()
+        if key in ("cycle_mode", "cycle_step", "pick", "direction", "units", "branches") and self.on_view_settings_changed:
+            self.on_view_settings_changed()  # 1123c: the branches are saved with the session too
         labels = {
             "cycle_mode": "Updating cycles…", "cycle_step": "Updating cycle…", "pick": "Updating cycles…", "direction": "Updating direction…",
             "grid": "Updating grid…", "peaks_toggle": "Updating peaks…", "prominence": "Updating prominence…", "max_peaks": "Updating max peaks…",
             "ce": "Updating Capacity & CE…", "retention": "Updating retention…", "rate": "Updating currents…",
+            "branches": "Updating branches…",
         }  # fmt: skip
         if key == "units":
             run_busy(lambda: self.refresh(), label="Computing capacity…")
@@ -3768,6 +3820,7 @@ class ExperimentView:
         lines += window_note_lines(getattr(self, "_window_text", ""), kind)
         if kind in ("profile", "dqdv"):
             lines += list(getattr(self, "_branch_notes", []))  # "Cycle 51 has no discharge branch" (Separate branches)
+            lines += list(getattr(self, "_empty_notes", {}).get(kind, []))  # 1123c: "Cycle 3 · charge: no points inside …"
         return lines
 
     def _plot_note_html(self, key: str) -> str:
@@ -4021,6 +4074,20 @@ class ExperimentView:
                 )
             except ValueError:
                 fig_dq = None
+
+        # 1123c: the branches asked for that exist but draw nothing (outside the potential window; dQ/dV: too few points)
+        self._empty_notes = {}
+        if (by_branch is not None or exp_window.active) and df is not None and not df.empty:
+            from kabal.ui.cycling_render import empty_branch_note_map
+
+            parts = ("profile", "dqdv") if fig_dq is not None else ("profile",)
+            try:
+                self._empty_notes = empty_branch_note_map(
+                    df, data_fp, None if by_branch is not None else curve_cycles, step_types, by_branch, exp_window,
+                    getattr(self, "_window_text", ""), parts, dq_traces,
+                )  # fmt: skip
+            except Exception:
+                logger.exception("Could not check the branches against the potential window")
 
         # 3. Efficiency & Retention plots
         eff_req_mode = "nominal_efficiency"

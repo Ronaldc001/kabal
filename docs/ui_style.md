@@ -29,6 +29,8 @@ Short and concrete. The tokens and stylesheets live in `src/kabal/ui/style.py`; 
 * Profile and dQ/dV only (2026-11-23): under the Cycles segments, a two-segment group `Same for both | Separate` (default Same for both).
   Separate replaces the Cycles segments and the Direction card by two text fields side by side, **Charge** and **Discharge** (each one
   or more cycles and ranges, displayed numbers), with a one-line rule under them; the card summary reads "Charge 2 · Discharge 1".
+  In Separate mode the Experiment view's top bar shows a light chip after the Cycles group, "Cycles: separate (C 2 · D 1)" (each pick
+  cut to 12 characters with "…"), that opens the expanded dQ/dV with its Cycles card open (2026-11-23, round 1123c).
 * In a control bar every group is `label + control` on one line: the label is 14 px / 600 with a 31 px line box (`rate_controls.group_label`),
   so the labels of all groups (Cycles, Direction, Units, Current, Colour by) sit on one baseline.
 
