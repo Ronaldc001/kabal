@@ -90,7 +90,7 @@ def test_visual_xps_fit_step_on_real_s2p_and_ti2p(page: Page, real_xps_server: s
     assert "Ti 2p #1" in _deep_text(page, ".kabal-xps-fit-table") and "FWHM ×" in _deep_text(page, ".kabal-xps-fit-table")
     models = _deep_text(page, ".kabal-xps-fit-models-box")
     assert "1 doublet · BIC" in models and "2 doublets · BIC" in models and "ΔBIC" in models  # the user's 1-or-2 question
-    assert "not calibrated" in _deep_text(page, ".kabal-xps-fit-metrics")  # this test sample has no calibration
+    assert "not calibrated" in _deep_text(page, ".kabal-xps-fit-warnings")  # no calibration; round 1122g: amber line under Fit quality
     page.mouse.move(1275, 2095)
     page.locator(".kabal-xps-card").first.screenshot(path=str(ARTIFACTS / "xps_fit_1280_ti2p.png"))
 

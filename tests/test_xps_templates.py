@@ -285,12 +285,18 @@ def test_step3_constraint_columns_and_templates_box(app: KabalApp) -> None:  # n
     assert "Saved “S 2p, 2 states”" in box.message.object and box.select.value == "S 2p, 2 states"
     assert "Li2S" in box.summary.object and "FWHM shared" in box.summary.object and "kabal-xps-templates-contents" in box.summary.object
     assert box.prune.value  # on by default
-    box.target.value = "Choose samples…"  # round 1122e: the in-card checklist, pre-ticked from the Library ticks
-    assert sorted(box.checklist.value) == sorted(ids)
-    box.preview_btn.clicks += 1
-    assert box.apply_btn.name == "Apply to 3 samples" and "replaces its components" in box.table.object
-    box.apply_btn.clicks += 1
-    assert "applied and fitted in 3 samples" in box.table.object and "PS4 3- n.d. (area ≤" in box.table.object
+    # round 1122g: step ③ applies to the sample shown only; several samples go through Compare's card (the samples in Compare)
+    from kabal.ui.xps_fit_templates import FitTemplateBox
+
+    cmp = FitTemplateBox(lambda: (store, None, None, "S 2p", list(ids)), can_save=False)
+    cmp.refresh()
+    cmp.select.value = "S 2p, 2 states"
+    cmp.fill_checklist()
+    assert sorted(cmp.checklist.value) == sorted(ids)
+    cmp.preview_btn.clicks += 1
+    assert cmp.apply_btn.name == "Apply to 3 samples" and "replaces its components" in cmp.table.object
+    cmp.apply_btn.clicks += 1
+    assert "applied and fitted in 3 samples" in cmp.table.object and "PS4 3- n.d. (area ≤" in cmp.table.object
     assert set(store.not_detected(ids[2], _key(store, ids[2]))) == {"PS4 3-"}
     xc = app.compare_view._xps  # Compare lists the templates of its region
     xc.samples.options = {"a (x)": ids[0], "b (y)": ids[1]}

@@ -9,7 +9,8 @@ Usage (from the repository root, Kabal closed):
 
 * A file named ``test_visual_*.py`` runs with ``-m visual`` (Playwright); every other file runs with the default markers.
 * Each file gets its own ``uv run pytest <file>`` process; a file that is still running after ``--deadline`` seconds (default 1800 =
-  30 min) is stopped with its whole process tree and counted as "deadline".
+  30 min) is stopped with its whole process tree (browsers and servers it started included) and counted as "deadline"; the loop
+  then stops (round 1122g; ``--continue-after-deadline`` keeps going) and the files not run go to ``<tag>_remaining.txt``.
 * Logs: ``test-artifacts/logs/<date>/<tag>_<file>.log``; the summary (markdown table: passed / failed / skipped / errors / time /
   peak memory / status) is printed and written to ``<tag>_summary.md``; files not yet run (Ctrl+C, or a stop) are written to
   ``<tag>_remaining.txt``, which ``--from-file`` reads back.
@@ -124,6 +125,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--deadline", type=float, default=1800.0, help="seconds per file (default 1800 = 30 min)")
     ap.add_argument("--tag", default="run", help="prefix of the log, summary and remaining files")
     ap.add_argument("--log-dir", help="default: test-artifacts/logs/<today>")
+    ap.add_argument("--continue-after-deadline", action="store_true", help="do not stop the loop when a file hits its deadline")
     a = ap.parse_args(argv)
     files = list(a.files)
     if a.from_file:
@@ -147,6 +149,9 @@ def main(argv: list[str] | None = None) -> int:
             done += 1
             print(f"    {row['passed']} passed, {row['failed']} failed, {row['skipped']} skipped, {row['errors']} errors, "
                   f"{float(row['time']):.1f} s, {row['status']}", flush=True)  # type: ignore[arg-type]  # fmt: skip
+            if row["status"] == "deadline" and not a.continue_after_deadline:
+                print(f"{f} hit its deadline ({a.deadline:.0f} s): its process tree was stopped; the loop stops here.", flush=True)
+                break
     except KeyboardInterrupt:
         print("Stopped by hand; the file running was not counted.", flush=True)
     rest = files[done:]

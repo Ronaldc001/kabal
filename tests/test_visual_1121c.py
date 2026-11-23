@@ -170,8 +170,9 @@ def test_visual_seed_from_chemical_states_and_far_warning(page: Page, xps_server
     _region(page, "S 2p")
     _step(page, "③ Fit").click()
     visual_wait.idle(page)
-    _until(page, lambda: "named P-S-P" in _deep_text(page, ".kabal-xps-fit-metrics"))
-    far = " ".join(_deep_text(page, ".kabal-xps-fit-metrics").split())
+    # round 1122g: the warnings are amber lines under the Fit quality card
+    _until(page, lambda: "named P-S-P" in _deep_text(page, ".kabal-xps-fit-warnings"))
+    far = " ".join(_deep_text(page, ".kabal-xps-fit-warnings").split())
     _log(f"Fit metrics before seeding: {far}")
     assert "S 2p #2: named P-S-P but centred 1.5 eV away from its library energy (166.8 eV)" in far
     _shot(page, ".kabal-xps-step-fit", "x1121c_p5_far_warning.png")
@@ -253,22 +254,16 @@ def test_visual_lines_chart_and_apply_model_in_compare(page: Page, xps_server: s
     _shot(page, ".kabal-xps-cmp-transfer", "x1121c_p6_apply_model_compare.png")
 
 
-def test_visual_apply_model_in_the_experiment_view(page: Page, ticked_server: str) -> None:
+def test_visual_no_apply_model_in_the_experiment_view(page: Page, ticked_server: str) -> None:
+    """Round 1122g: "Apply this fit model to ticked samples" left the Experiment view (Compare keeps it, see the test above)."""
     _open(page, ticked_server)  # the three samples are ticked in the Library (the project's stored Compare selection)
     page.set_viewport_size({"width": 1280, "height": 1800})
     _region(page, "S 2p")
     _step(page, "③ Fit").click()
     visual_wait.idle(page)
-    page.locator(".kabal-xps-fit-transfer-preview .bk-btn").first.click()
-    visual_wait.idle(page)
-    _until(page, lambda: page.locator(".kabal-xps-fit-transfer-apply .bk-btn").first.is_visible())
-    page.locator(".kabal-xps-fit-transfer-apply .bk-btn").first.click()
-    visual_wait.idle(page)
-    _until(page, lambda: "Model applied" in _deep_text(page, ".kabal-xps-fit-transfer-table"), tries=150)
-    done = " ".join(_deep_text(page, ".kabal-xps-fit-transfer-table").split())
-    _log(f"Experiment, Apply fit model result: {done}")
-    assert "Model applied and refitted in 2 samples" in done
-    _shot(page, ".kabal-xps-fit-transfer", "x1121c_p6_apply_model_experiment.png")
+    _until(page, lambda: page.locator(".kabal-xps-templates").count() > 0, tries=100)
+    assert page.locator(".kabal-xps-fit-transfer").count() == 0
+    assert "Apply this fit model" not in _deep_text(page, ".kabal-xps-step-fit")
 
 
 # ---------------------------------------------------------------------------------------------------------------- XRD labels

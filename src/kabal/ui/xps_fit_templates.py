@@ -87,7 +87,8 @@ def template_table_html(t: Any) -> str:
             fwhm += " · locked"
         links = []
         if s.center_link:
-            links.append(f"→ {s.center_link} {s.center_offset:+.2f} eV".replace("-", "−"))
+            offset = f"{s.center_offset:+.2f}".replace("-", "−")  # a true minus in the number only, never in the state's name
+            links.append(f"→ {s.center_link} {offset} eV")
         if s.fwhm_link:
             links.append("FWHM shared" if s.fwhm_link == "__shared__" else f"FWHM = {s.fwhm_link}")
         if s.area_link:
