@@ -517,3 +517,21 @@ class DashboardStore:
 
     def set_last_dashboard_id(self, dashboard_id: str | None) -> None:
         self.catalog.set_meta(LAST_DASHBOARD_KEY, dashboard_id or "")
+
+
+def reset_profile_default(store: DashboardStore, day: str = "2026-11-23") -> int:
+    """Round 1123j (one-time): the measured-reference "Draw as profile" default of 1123i was a mistake: XRD panels created or updated
+    on ``day`` that carry ``measured_mode = "pattern"`` go back to ``"sticks"``. Returns the number of panels reset. Panels of other
+    days keep what the user chose."""
+    done = 0
+    for info in store.list_dashboards():
+        for rec in store.list_panels(info.dashboard_id):
+            if not rec.kind.startswith("xrd_") or not (str(rec.created_at).startswith(day) or str(rec.updated_at).startswith(day)):
+                continue
+            result = rec.load_spec()
+            spec = result.spec
+            if spec is None or spec.display.get("measured_mode") != "pattern":
+                continue
+            store.update_panel(rec.panel_id, spec=replace(spec, display={**spec.display, "measured_mode": "sticks"}))
+            done += 1
+    return done

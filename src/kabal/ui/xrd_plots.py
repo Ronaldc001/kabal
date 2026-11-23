@@ -824,6 +824,9 @@ def _short(label: str, n: int = 26) -> str:
 #: row of sticks, at about 0.8 × the tick labels' size (10 px in the publication theme), on a translucent white so the sticks show
 REF_LABEL = "kabal-phase-label"
 REF_LABEL_SIZE = 8
+#: round 1123j: the name sits inside the frame with a small left padding (px) so it never touches the axis or the y tick labels
+REF_LABEL_X = 0.0
+REF_LABEL_PAD_PX = 6
 
 
 def phase_key(name: str) -> str:
@@ -835,8 +838,8 @@ def ref_label(fig: go.Figure, name: str, color: str, y: float, xaxis: str = "x",
     """The name of a reference lane inside the frame of ``xaxis`` / ``yaxis``: left-aligned, its bottom at ``y`` (the top of the row of
     sticks). The annotation's ``name`` carries the phase key so a legend name typed in "Edit legend" reaches it."""
     fig.add_annotation(
-        xref=f"{xaxis} domain", yref=yaxis, x=0.005, y=y, text=_short(name), showarrow=False, xanchor="left", yanchor="bottom",
-        font={"size": REF_LABEL_SIZE, "color": color}, bgcolor="rgba(255,255,255,0.7)", borderpad=1,
+        xref=f"{xaxis} domain", yref=yaxis, x=REF_LABEL_X, y=y, text=_short(name), showarrow=False, xanchor="left", yanchor="bottom",
+        font={"size": REF_LABEL_SIZE, "color": color}, bgcolor="rgba(255,255,255,0.7)", borderpad=2, xshift=REF_LABEL_PAD_PX,
         name=f"{REF_LABEL}|{phase_key(name)}",
     )  # fmt: skip
 

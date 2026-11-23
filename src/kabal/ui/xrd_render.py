@@ -840,7 +840,7 @@ def _compare_traces(
 def figure_compare(
     svc: XrdService, scan_ids: list[str], processing: ProcSel, axis: str = "2theta", window: list[float] | None = None,
     log_y: bool = False, show_grid: bool = False, legend_position: str = "auto", references: list[str] | None = None,
-    measured_mode: str = "pattern", show_sticks: bool = True, ref_display: dict[str, Any] | None = None,
+    measured_mode: str = "sticks", show_sticks: bool = True, ref_display: dict[str, Any] | None = None,
 ) -> FigureOut:  # fmt: skip
     """Overlay: every pattern on one shared baseline; the reference phases (``references``) in lanes under the patterns (``show_sticks``
     False, round 1123e: no lanes; the patterns take their height)."""
@@ -982,7 +982,7 @@ def _label_traces(traces: list[xp.Trace], kept: list[XrdScan], seq: OrderedScans
 
 def figure_cascade(
     svc: XrdService, scan_ids: list[str], processing: ProcSel, axis: str = "2theta", window: list[float] | None = None,
-    offset: float | None = None, show_grid: bool = False, references: list[str] | None = None, measured_mode: str = "pattern",
+    offset: float | None = None, show_grid: bool = False, references: list[str] | None = None, measured_mode: str = "sticks",
     order: str = "potential", identify: dict[str, Any] | None = None, direction: str = "auto", y_labels: str = "intensity",
     label_text: str = "state_potential", side_names: bool = True, y_scale: float = 1.0, clip_next: bool = False,
     show_sticks: bool = True, show_scale: bool = False, ref_display: dict[str, Any] | None = None,
@@ -1085,7 +1085,7 @@ def profile_curve(
 
 def figure_soc(
     svc: XrdService, scan_ids: list[str], processing: ProcSel, axis: str = "2theta", window: list[float] | None = None,
-    profile: dict[str, Any] | None = None, references: list[str] | None = None, show_grid: bool = False, measured_mode: str = "pattern",
+    profile: dict[str, Any] | None = None, references: list[str] | None = None, show_grid: bool = False, measured_mode: str = "sticks",
     order: str = "potential", identify: dict[str, Any] | None = None, direction: str = "auto", y_labels: str = "intensity",
     label_text: str = "state_potential", side_names: bool = True, y_scale: float = 1.0, clip_next: bool = False,
     show_sticks: bool = True, show_scale: bool = False, ref_display: dict[str, Any] | None = None,
@@ -2395,7 +2395,7 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
     elif spec.kind == "xrd_compare":
         out = figure_compare(
             svc, present, prm, d["axis"], win, d["log_y"], d["show_grid"], d["legend_position"], d.get("references") or [],
-            d.get("measured_mode", "pattern"), bool(d.get("show_sticks", True)), d,
+            d.get("measured_mode", "sticks"), bool(d.get("show_sticks", True)), d,
         )  # fmt: skip
     elif spec.kind == "xrd_cascade":
         out = figure_cascade(
@@ -2407,7 +2407,7 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
             d["offset"],
             d["show_grid"],
             d.get("references") or [],
-            d.get("measured_mode", "pattern"),
+            d.get("measured_mode", "sticks"),
             order=d.get("order") or "potential",
             identify=spec.analysis.get("identify"),
             direction=d.get("path_direction") or "auto",
@@ -2430,7 +2430,7 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
             spec.analysis.get("profile"),
             d.get("references") or [],
             d["show_grid"],
-            d.get("measured_mode", "pattern"),
+            d.get("measured_mode", "sticks"),
             order=d.get("order") or "potential",
             identify=spec.analysis.get("identify"),
             direction=d.get("path_direction") or "auto",

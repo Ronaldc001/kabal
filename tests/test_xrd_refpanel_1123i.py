@@ -1,5 +1,5 @@
 """Round 1123i: the reference phases for visual identification: stick height × / scale / minimum height / panel height, guide lines
-through the whole plot, measured references drawn as their profile by default, the compact hover, and "Show vertical scale factor".
+through the whole plot, measured references as sticks by default (1123j: the profile is an opt-in), the compact hover, and "Show vertical scale factor".
 
 Written in round 1123i, NOT run in that round (run tonight from ``test-artifacts/logs/2026-11-23/1123hi_tonight.txt``)."""
 
@@ -166,15 +166,15 @@ def test_the_profile_uses_the_height_and_scale_without_a_minimum() -> None:
 # ------------------------------------------------------------------------------------------------------- the views' figures
 
 
-def test_measured_references_are_drawn_as_their_profile_by_default(project) -> None:  # noqa: F811
+def test_measured_references_are_sticks_by_default_and_a_profile_only_when_chosen(project) -> None:  # noqa: F811
     _db, _cat, svc, ids, _ref = project
     measured = "scan:" + ids[0]
     prm = ProcessingParams(normalise="max")
     default = xr.figure_cascade(svc, ids, prm, references=[measured]).figure
-    sticks = xr.figure_cascade(svc, ids, prm, references=[measured], measured_mode="sticks").figure
+    sticks = xr.figure_cascade(svc, ids, prm, references=[measured], measured_mode="pattern").figure
     ref = lambda f: next(t for t in f.data if isinstance(t.meta, dict) and t.meta.get("kabal_ref"))
-    assert len(ref(default).x) > 10 * len(ref(sticks).x)  # a profile, not a handful of sticks
-    assert ps.default_spec("xrd_cascade", [ps.ExperimentRef("S1", "s")]).display["measured_mode"] == "pattern"
+    assert len(ref(sticks).x) > 10 * len(ref(default).x)  # opted in: a profile; by default a handful of sticks
+    assert ps.default_spec("xrd_cascade", [ps.ExperimentRef("S1", "s")]).display["measured_mode"] == "sticks"
 
 
 def test_views_and_panels_draw_the_reference_panel_alike(project) -> None:  # noqa: F811
@@ -193,7 +193,7 @@ def test_views_and_panels_draw_the_reference_panel_alike(project) -> None:  # no
     spec = xr.make_spec(svc, "xrd_cascade", ids, prm, {"normalise": "max", "references": [ref], **disp}, {})
     res = RenderResult("xrd_cascade")
     xr.render_xrd_spec(spec, cat, res)
-    assert [list(t) for t in _stick_tops(res.figure)] == pytest.approx([list(t) for t in _stick_tops(direct)])
+    assert np.concatenate(_stick_tops(res.figure)) == pytest.approx(np.concatenate(_stick_tops(direct)))
     assert len(_guides(res.figure)) == len(_guides(direct))
     soc = xr.figure_soc(svc, ids, prm, profile=PROFILE, references=[ref], ref_display=disp).figure
     assert _guides(soc) and all(s.yref.endswith("domain") for s in _guides(soc))
@@ -232,7 +232,7 @@ def test_the_compare_controls_travel_in_the_spec(app: KabalApp) -> None:  # noqa
     rd = x.refdisp
     assert rd.box.visible and rd.scale.value == "linear" and rd.min_height.value == 10.0 and rd.panel.value == "medium"
     assert list(rd.guides.options.values()) == [ref] and rd.guides.value == []
-    assert x.meas_mode.value == "pattern" and not x.show_scale.value  # profile and no scale note by default
+    assert x.meas_mode.value == "sticks" and not x.show_scale.value  # sticks and no scale note by default
     rd.scale.value, rd.height.value, rd.guides.value = "sqrt", 3.0, [ref]
     fig = cv._one_plot_pane.object
     assert _guides(fig)
@@ -267,3 +267,43 @@ def test_stick_pattern_carries_key_and_file_name_only(project) -> None:  # noqa:
     st2 = replace(st, file="")
     fig = xp.build_cascade_figure([_trace()], sticks=[(st2, "#000")])
     assert not next(t for t in fig.data if t.meta and t.meta.get("kabal_ref")).hovertext[0].endswith("<br>")
+
+
+# ------------------------------------------------------------------------------------------------------------- round 1123j
+
+
+def test_lane_names_have_a_left_padding_inside_the_frame() -> None:
+    for fig in (
+        xp.build_pattern_figure([_trace()], sticks=[(_stick(), "#1f77b4")]),
+        xp.build_cascade_figure([_trace()], sticks=[(_stick(), "#1f77b4")]),
+    ):
+        lane = [a for a in fig.layout.annotations if str(a.name or "").startswith(xp.REF_LABEL)]
+        assert lane and all(
+            a.x == xp.REF_LABEL_X and a.xshift == xp.REF_LABEL_PAD_PX > 0 and a.xanchor == "left" for a in lane
+        )
+        assert all(
+            a.xref.endswith("domain") for a in lane
+        )  # inside the frame, never over the axis line or the tick labels
+
+
+def test_todays_saved_panels_with_the_profile_default_are_reset_to_sticks(project) -> None:  # noqa: F811
+    from dataclasses import replace
+
+    from kabal.storage.dashboards import DashboardStore, reset_profile_default
+
+    _db, cat, svc, ids, ref = project
+    store = DashboardStore(cat)
+    d = store.create_dashboard("XRD")
+    prm = ProcessingParams(normalise="max")
+    base = {"normalise": "max", "references": [ref]}
+    profile = xr.make_spec(svc, "xrd_cascade", ids, prm, {**base, "measured_mode": "pattern"}, {})
+    keep = xr.make_spec(svc, "xrd_cascade", ids, prm, {**base, "measured_mode": "sticks"}, {})
+    p_profile = store.add_panel(d.dashboard_id, profile, w=1, h=1)
+    p_keep = store.add_panel(d.dashboard_id, keep, w=1, h=1)
+    assert reset_profile_default(store, day="1999-01-01") == 0  # another day: left as the user chose
+    assert store.get_panel(p_profile.panel_id).load_spec().spec.display["measured_mode"] == "pattern"
+    day = str(p_profile.created_at)[:10]
+    assert reset_profile_default(store, day=day) == 1
+    assert store.get_panel(p_profile.panel_id).load_spec().spec.display["measured_mode"] == "sticks"
+    assert store.get_panel(p_keep.panel_id).load_spec().spec.display["measured_mode"] == "sticks"
+    assert replace(profile, title=None).display["measured_mode"] == "pattern"  # the original spec object is untouched

@@ -219,7 +219,7 @@ class XrdCompare:
         )
         self.meas_combo.param.watch(self._measured_chosen, "committed")
         self.meas_mode = pn.widgets.RadioButtonGroup(
-            name="Draw as", options={"Draw as profile": "pattern", "Sticks": "sticks"}, value="pattern", button_type="default",
+            name="Draw as", options={"Sticks": "sticks", "Draw as profile": "pattern"}, value="sticks", button_type="default",
             stylesheets=[TOGGLE_BUTTON_GROUP_CSS], css_classes=["kabal-xrd-meas-mode"], margin=0, sizing_mode="stretch_width",
         )  # fmt: skip
         # 1123e: "Reference sticks: Show | Hide": the reference lanes under the patterns (the identification symbols stay)
@@ -1693,7 +1693,7 @@ class XrdCompare:
             self._apply_references(d.get("references", []))
             self._sync_identify_phases()
             self.identify.apply(a.get("identify"))
-            self.meas_mode.value = d.get("measured_mode", "pattern")
+            self.meas_mode.value = d.get("measured_mode", "sticks")
             if spec.kind == "xrd_soc":
                 p = a.get("profile") or {}
                 if p.get("experiment_id") in self.prof_exp.options.values():

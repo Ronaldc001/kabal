@@ -587,7 +587,7 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
         "references": _f("strlist", []),
         "show_sticks": _f("bool", True),  # 1123e: "Reference sticks: Show | Hide" (the reference lanes under the patterns)
         **_XRD_REF_DISPLAY,
-        "measured_mode": _f("enum", "pattern", choices=("sticks", "pattern")),
+        "measured_mode": _f("enum", "sticks", choices=("sticks", "pattern")),  # 1123j: sticks; the profile is an opt-in
         **_GRID,
         **_LEGEND,
     },
@@ -599,7 +599,7 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
         "references": _f("strlist", []),
         "show_sticks": _f("bool", True),  # 1123e: "Reference sticks: Show | Hide" (the reference lanes under the patterns)
         **_XRD_REF_DISPLAY,
-        "measured_mode": _f("enum", "pattern", choices=("sticks", "pattern")),
+        "measured_mode": _f("enum", "sticks", choices=("sticks", "pattern")),  # 1123j: sticks; the profile is an opt-in
         "order": _f("enum", "potential", choices=XRD_SCAN_ORDERS),
         "path_direction": _f("enum", "auto", choices=XRD_PATH_DIRECTIONS),
         "y_labels": _f("enum", "intensity", choices=XRD_Y_LABELS),
@@ -615,7 +615,7 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
         "references": _f("strlist", []),
         "show_sticks": _f("bool", True),  # 1123e: "Reference sticks: Show | Hide" (the reference lanes under the patterns)
         **_XRD_REF_DISPLAY,
-        "measured_mode": _f("enum", "pattern", choices=("sticks", "pattern")),
+        "measured_mode": _f("enum", "sticks", choices=("sticks", "pattern")),  # 1123j: sticks; the profile is an opt-in
         "order": _f("enum", "potential", choices=XRD_SCAN_ORDERS),
         "path_direction": _f("enum", "auto", choices=XRD_PATH_DIRECTIONS),
         "y_labels": _f("enum", "intensity", choices=XRD_Y_LABELS),

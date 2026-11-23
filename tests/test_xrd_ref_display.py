@@ -175,8 +175,10 @@ def test_no_measured_suffix_in_any_label(project) -> None:  # noqa: F811
         texts += [str(t.hovertemplate or "").split("<extra>")[-1] for t in fig.data]  # the hover titles
         assert not [t for t in texts if "(measured)" in t or "(CIF)" in t], texts
     scan_name = svc.store.require_scan(ids[0]).name
-    # 1123i: a measured reference is drawn as its profile by default; its compact hover names the file it was read from
-    assert any(t.name == scan_name and svc.reference_file(measured) in t.hovertemplate for t in _refs(figs[0]))
+    # 1123j: sticks by default; the profile (opted in above, figs[1]) and the sticks both name the file in their compact hover
+    file = svc.reference_file(measured)
+    assert any(t.name == scan_name and file in t.hovertext[0] for t in _refs(figs[0]))  # sticks (the default)
+    assert any(t.name == scan_name and file in t.hovertemplate for t in _refs(figs[1]))  # the opted-in profile
     assert svc.reference_name(measured) == scan_name and svc.reference_source(measured).startswith("measured pattern")
     assert svc.reference_source(ref).startswith("peak list")
 

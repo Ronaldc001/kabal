@@ -656,6 +656,21 @@ class KabalApp:
             logger.exception("Error opening log directory")
             self._show_headless_log_dialog()
 
+    def _reset_profile_default_once(self) -> None:
+        """1123j: the profile default of 1123i is withdrawn: today's saved XRD panels go back to sticks (once per project)."""
+        from kabal.storage.dashboards import reset_profile_default
+
+        flag = "xrd_profile_default_reset_1123j"
+        try:
+            if self.catalog is None or self.catalog.get_meta(flag):
+                return
+            n = reset_profile_default(DashboardStore(self.catalog))
+            self.catalog.set_meta(flag, "1")
+            if n:
+                logger.info("Reset %d XRD panel(s) to sticks (measured references)", n)
+        except Exception:  # a one-time tidy-up never stops a project from opening; logged
+            logger.exception("Could not reset the measured-reference default of saved panels")
+
     def _init_project_state(self, path: Path) -> None:
         """Initialize state after opening/creating a project database."""
         self.active_project_path = Path(path).resolve()
@@ -665,6 +680,7 @@ class KabalApp:
         pscale.set_default(stored_scale if stored_scale in (SCALE_REFERENCE, SCALE_LI) else SCALE_REFERENCE)
         if hasattr(self, "_project_menu"):
             self._project_menu.items = self._project_menu_items()
+        self._reset_profile_default_once()
         self.import_service = ImportService(self.db, self.catalog)
         self.dqdv_settings.attach(self.catalog)
 
