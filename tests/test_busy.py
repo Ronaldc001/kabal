@@ -369,3 +369,47 @@ def test_run_after_busy_outside_a_task_runs_inline() -> None:
     ran: list[int] = []
     assert controller.run_after_busy(lambda: ran.append(1), "x") is False
     assert ran == [1]
+
+
+def test_run_when_idle_is_never_replaced_by_a_later_busy_task() -> None:
+    """2026-11-23: a request that waits in the run-when-idle slot survives "latest wins" (a second quick Library tick was replaced by
+    the Compare load of the first); it runs once nothing else is queued, after the queued task; one request per key (the latest)."""
+    controller = BusyController(force_async=True)
+    release = False
+    started = False
+    order: list[str] = []
+
+    def first() -> None:
+        nonlocal started
+        started = True
+        while not release:
+            time.sleep(0.01)
+        order.append("first")
+
+    assert controller.run_busy(first, label="first", delay_ms=10) is True
+    while not started:
+        time.sleep(0.01)
+    assert controller.run_when_idle("ticks", lambda: order.append("tick A"), "tick") is False
+    assert controller.run_when_idle("ticks", lambda: order.append("tick B"), "tick") is False  # same key: replaces A
+    assert controller.run_busy(lambda: order.append("load"), label="load", delay_ms=10) is False  # queued busy task
+    release = True
+    t0 = time.time()
+    while controller.is_busy or "tick B" not in order:
+        if time.time() - t0 > 3.0:
+            raise TimeoutError(f"the run-when-idle task did not run: {order}")
+        time.sleep(0.02)
+    assert order == ["first", "load", "tick B"]
+    # not busy: it runs at once
+    assert controller.run_when_idle("ticks", lambda: order.append("now"), "tick") is True
+    t0 = time.time()
+    while controller.is_busy or "now" not in order:
+        if time.time() - t0 > 3.0:
+            raise TimeoutError(f"the run-when-idle task did not run: {order}")
+        time.sleep(0.02)
+
+
+def test_run_when_idle_runs_inline_without_a_session() -> None:
+    controller = BusyController()
+    ran: list[int] = []
+    controller.run_when_idle("k", lambda: ran.append(1), "x")
+    assert ran == [1]

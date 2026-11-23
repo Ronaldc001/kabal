@@ -12,6 +12,7 @@ Per PRD Section 11.1 and Phase 4 specifications:
 
 from __future__ import annotations
 
+import contextlib
 import html
 import json
 import logging
@@ -43,6 +44,7 @@ from kabal.storage.database import ProjectDatabase, StorageError
 from kabal.storage.service import ImportResult, ImportService
 from kabal.storage.session import load_session_state, save_session_state
 from kabal.ui import app_style, delete_dialog, panel_render, spec_capture
+from kabal.ui import busy as busy_module
 from kabal.ui import potential_scale as pscale
 from kabal.ui.add_to_dashboard import AddToDashboardDialog, DashboardHooks, EditHooks
 from kabal.ui.banners import RequirementsBanner
@@ -3387,6 +3389,77 @@ class KabalApp:
             modal=[self._modal_container],
             sidebar=[self.busy.bridge, self.legend_mode],
         )
+
+    def dispose(self) -> None:
+        """Release everything this app holds or is held by outside itself (2026-11-23): its page (or test) is gone.
+
+        Stops the status timer and the busy controller (its timers, queued tasks and the error callback; the module-level controller is
+        cleared when it is this app's), closes the project database and empties the plot panes, so nothing global keeps the app and its
+        figures alive. Safe to call twice; the app is not usable afterwards."""
+        if getattr(self, "_disposed", False):
+            return
+        self._disposed = True
+        timer = getattr(self, "_status_timer", None)
+        if timer is not None:
+            with contextlib.suppress(Exception):
+                timer.cancel()
+        self._status_timer = None
+        busy = getattr(self, "busy", None)
+        if busy is not None:
+            busy.dispose()
+            if busy_module._GLOBAL_CONTROLLER is busy:
+                set_busy_controller(None)
+        owned = self._viewables()
+        for obj in owned:
+            if isinstance(obj, pn.pane.Plotly):
+                with contextlib.suppress(Exception):
+                    obj.object = None
+        # Panel's link registry (``js_on_click``, ``jslink``) is a WeakKeyDictionary whose values point back at their key (the
+        # callback's ``_source``): an entry never dies by itself, and its args reached this app (found by a referrer probe, 2026-11-23)
+        from panel.links import Callback
+
+        ids = {id(o) for o in owned}
+        for key in [k for k in list(Callback.registry.keys()) if id(k) in ids]:
+            Callback.registry.pop(key, None)
+        if self.db is not None:
+            with contextlib.suppress(Exception):
+                self.db.close()
+        logger.info("KabalApp disposed")
+
+    def _viewables(self) -> list[Any]:
+        """Every Panel object of this app: those under the page's roots (template areas, mounted drawers) and those held by its Kabal
+        components but not shown yet (a dialog's widgets before it opens), found by walking the components' attributes."""
+        from panel.viewable import Viewable
+
+        found: dict[int, Any] = {}
+
+        def add(obj: Any) -> None:
+            with contextlib.suppress(Exception):
+                for v in obj.select():
+                    found.setdefault(id(v), v)
+
+        template = getattr(self, "template", None)
+        if template is not None:
+            for root in (*template.main, *template.header, *template.modal, *template.sidebar):
+                add(root)
+        seen: set[int] = {id(self)}
+        frontier: list[Any] = [self]
+        for _depth in range(6):  # components hold components (view → section → step → dialog)
+            nxt: list[Any] = []
+            for comp in frontier:
+                for value in list(getattr(comp, "__dict__", {}).values()):
+                    items = list(value.values()) if isinstance(value, dict) else list(value) if isinstance(value, (list, tuple)) else [value]
+                    for item in items:
+                        if id(item) in seen:
+                            continue
+                        seen.add(id(item))
+                        if isinstance(item, Viewable):
+                            if id(item) not in found:
+                                add(item)
+                        elif type(item).__module__.startswith("kabal.ui"):
+                            nxt.append(item)
+            frontier = nxt
+        return list(found.values())
 
 
 def create_app(initial_db_path: str | Path | None = None) -> KabalTemplate:

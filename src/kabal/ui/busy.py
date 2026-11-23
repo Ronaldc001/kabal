@@ -18,6 +18,9 @@ Per specifications:
 - Cancellable tasks (``run_busy(..., cancellable=True)``): the overlay shows a Cancel button; the task polls
   ``cancel_requested`` between its units of work and stops after the current one.
 - Latest wins: if a trigger arrives while busy, the latest request is queued and executed once the current task ends.
+- Run when idle (``run_when_idle(key, ...)``, 2026-11-23): work that must not be lost to "latest wins" (the Library ticks of Compare:
+  a second quick tick, queued, was replaced by the Compare load of the first) waits in its own slot per ``key`` (a later request with
+  the same key replaces it: the task reads the current state when it runs) and runs once nothing else is queued.
 - Detailed logging of start, end, and rejections/queueing with elapsed durations.
 """
 
@@ -27,6 +30,7 @@ import contextvars
 import logging
 import threading
 import time
+import weakref
 from collections.abc import Callable
 from typing import Any, ClassVar
 
@@ -218,12 +222,13 @@ class BusyController:
         self._cancellable: bool = False
         self._async_running: bool = False
         self._after_busy: list[tuple[Callable[[], Any], str]] = []
+        self._when_idle: dict[str, tuple[Callable[[], Any], str]] = {}  # run_when_idle: one slot per key, never dropped
         self._pending_cancellable: bool = False
         self._progress: float = -1.0  # last reported fraction of the running task; negative = none
         self._cancel_event = threading.Event()
         self.bridge = BusyBridge()
         self.bridge.param.watch(lambda _e: self.request_cancel(), "cancel_clicks")
-        self.on_error_notification: Callable[[str], None] | None = None
+        self._on_error_ref: Callable[[], Callable[[str], None] | None] = lambda: None
         self.active_doc: Any = getattr(pn.state, "curdoc", None)
         self.active_loop: Any = None
         try:
@@ -232,6 +237,32 @@ class BusyController:
             self.active_loop = tornado.ioloop.IOLoop.current()
         except (ImportError, RuntimeError, AttributeError):
             self.active_loop = None
+
+    @property
+    def on_error_notification(self) -> Callable[[str], None] | None:
+        """Called with a message when a task is aborted by the watchdog (the app's ``notify_error``)."""
+        return self._on_error_ref()
+
+    @on_error_notification.setter
+    def on_error_notification(self, fn: Callable[[str], None] | None) -> None:
+        # A bound method is held weakly (2026-11-23): the module-level controller (``get_busy_controller``) otherwise kept the last
+        # app alive through its ``notify_error``, and with it every plot of that app.
+        if fn is not None and hasattr(fn, "__self__") and hasattr(fn, "__func__"):
+            self._on_error_ref = weakref.WeakMethod(fn)  # type: ignore[assignment]
+        else:
+            self._on_error_ref = lambda fn=fn: fn
+
+    def dispose(self) -> None:
+        """Stop the timers and drop every queued task and callback (the app that owns this controller is closing)."""
+        with self._lock:
+            if self._timer is not None:
+                self._timer.cancel()
+                self._timer = None
+            self._cancel_watchdog()
+            self._pending_task = None
+            self._after_busy = []
+            self._when_idle = {}
+        self.on_error_notification = None
 
     @property
     def overlay_pane(self) -> BusyBridge:
@@ -353,12 +384,41 @@ class BusyController:
         def _clear_ui() -> None:
             self.bridge.working = False
             self.hide_overlay()
-            if self.on_error_notification:
-                self.on_error_notification(
+            notify = self.on_error_notification
+            if notify:
+                notify(
                     f"Task '{label}' made no progress for {WATCHDOG_S:g} seconds and was cancelled."
                 )
 
         _safe_execute(_clear_ui)
+
+    def run_when_idle(self, key: str, task: Callable[[], Any], label: str) -> bool:
+        """Run ``task`` as a busy task now (returns True), or, while busy, once nothing else is queued (returns False).
+
+        Unlike a queued ``run_busy`` the request is never replaced by a different task ("latest wins"); a later request with the same
+        ``key`` replaces this one, so ``task`` should read the current state when it runs (it then covers every request it replaced)."""
+        with self._lock:
+            if self._is_busy:
+                self._when_idle[key] = (task, label)
+                logger.info("run_when_idle QUEUED: '%s' (key %s) while busy with '%s'", label, key, self._current_label)
+                return False
+        return self.run_busy(task, label=label)
+
+    def _take_when_idle(self) -> list[tuple[Callable[[], Any], str]]:
+        """The run-when-idle tasks, emptied (call under the lock once nothing else is queued)."""
+        items = list(self._when_idle.values())
+        self._when_idle = {}
+        return items
+
+    def _start_when_idle(self, items: list[tuple[Callable[[], Any], str]]) -> None:
+        def _runner() -> None:
+            for fn, name in items:
+                try:
+                    fn()
+                except Exception:
+                    logger.exception("Error in run-when-idle task '%s'", name)
+
+        self.run_busy(_runner, label=items[-1][1])
 
     def run_after_busy(self, task: Callable[[], Any], label: str, on_defer: Callable[[], None] | None = None) -> bool:
         """Run ``task`` once the current busy task has ended (returns True), or right now when there is none (False).
@@ -479,6 +539,7 @@ class BusyController:
                     next_cancellable = self._pending_cancellable
                     self._pending_task = None
                     self._pending_cancellable = False
+                    idle = self._take_when_idle() if next_task is None else []
                 duration = time.time() - task_start
                 logger.info("run_busy END (sync): '%s' (duration=%.3fs)", label, duration)
 
@@ -495,6 +556,8 @@ class BusyController:
                     self.run_busy(
                         p_task, on_done=p_on_done, label=p_label, delay_ms=p_delay, cancellable=next_cancellable
                     )
+                if idle:
+                    self._start_when_idle(idle)
             return True
 
         with self._lock:
@@ -554,8 +617,9 @@ class BusyController:
                             self._pending_cancellable = False
                             deferred = self._after_busy
                             self._after_busy = []
+                            idle = self._take_when_idle() if next_task is None and not deferred else []
                         logger.info("run_busy END: '%s' (duration=%.3fs)", label, duration)
-                        if next_task is None and not deferred:
+                        if next_task is None and not deferred and not idle:
                             self.bridge.working = False  # nothing more is going to run
 
                         if next_task is not None:
@@ -566,6 +630,8 @@ class BusyController:
                             )
                         if deferred:
                             self._start_deferred(deferred)
+                        if idle:
+                            self._start_when_idle(idle)
 
                 _safe_execute(_finalize, doc=doc, loop=loop)
 
@@ -583,8 +649,8 @@ def get_busy_controller() -> BusyController:
     return _GLOBAL_CONTROLLER
 
 
-def set_busy_controller(controller: BusyController) -> None:
-    """Set the active global BusyController instance."""
+def set_busy_controller(controller: BusyController | None) -> None:
+    """Set the active global BusyController instance (``None``: none; the next ``get_busy_controller`` makes a fresh one)."""
     global _GLOBAL_CONTROLLER
     _GLOBAL_CONTROLLER = controller
 

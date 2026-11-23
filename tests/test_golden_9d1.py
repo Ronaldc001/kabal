@@ -63,8 +63,7 @@ def project(tmp_path_factory: pytest.TempPathFactory) -> Generator[dict[str, Any
 
 
 def _close(app: Any) -> None:
-    if app.db:
-        app.db.close()
+    app.dispose()  # closes the database too (round 1123a)
 
 
 # ------------------------------------------------------------------------------------------------ core results

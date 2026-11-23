@@ -73,6 +73,52 @@ def fresh_section_cards(request: pytest.FixtureRequest, monkeypatch: pytest.Monk
         monkeypatch.delenv(section_card.FORCE_OPEN_ENV, raising=False)
 
 
+#: the scopes of the fixtures being set up right now (``pytest_fixture_setup``): an app built inside a module / session fixture is
+#: that fixture's to release, not the test's (``dispose_apps``)
+_FIXTURE_SCOPES: list[str] = []
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_fixture_setup(fixturedef: pytest.FixtureDef, request: pytest.FixtureRequest) -> Generator[None, None, None]:
+    _FIXTURE_SCOPES.append(fixturedef.scope)
+    try:
+        yield
+    finally:
+        _FIXTURE_SCOPES.pop()
+
+
+@pytest.fixture(autouse=True)
+def dispose_apps(monkeypatch: pytest.MonkeyPatch) -> Generator[list, None, None]:
+    """Every KabalApp a test creates (in its own fixture, in the test, or in a Panel server it starts) is disposed after the test
+    (round 1123a): ``KabalApp.dispose`` stops its timers and busy controller, closes its database and empties its plot panes. Before,
+    no app was ever released (47 apps alive after 139 tests, about 50 MB each). Autouse fixtures of this file are torn down after a
+    test module's own fixtures, so the app fixtures' teardown (closing the database, ...) has run when this one disposes the app.
+
+    ``KABAL_NO_LEAK_FIX=1`` turns it off (to measure the "before")."""
+    import contextlib
+    import os
+
+    created: list = []
+    if os.environ.get("KABAL_NO_LEAK_FIX") == "1":
+        yield created
+        return
+    from kabal.ui import app as app_mod
+
+    original = app_mod.KabalApp.__init__
+
+    def tracking_init(self, *args, **kwargs):
+        if all(scope == "function" for scope in _FIXTURE_SCOPES):  # not built by a module / session fixture (it releases its own)
+            created.append(self)
+        original(self, *args, **kwargs)
+
+    monkeypatch.setattr(app_mod.KabalApp, "__init__", tracking_init)
+    yield created
+    for app in created:
+        with contextlib.suppress(Exception):
+            app.dispose()
+    created.clear()
+
+
 @pytest.fixture(autouse=True)
 def visual_isolation(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Generator[None, None, None]:
     """Visual tests leave nothing behind (review round 3, step 4): after each test the Panel servers it started are stopped, the project database of
@@ -90,20 +136,10 @@ def visual_isolation(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyP
 
     import panel as pn
 
-    from kabal.ui import app as app_mod
     from kabal.ui import figure_cache
     from tests import visual_memory
 
     fix = os.environ.get("KABAL_NO_LEAK_FIX") != "1"
-    created: list = []
-    if fix:
-        original = app_mod.KabalApp.__init__
-
-        def tracking_init(self, *args, **kwargs):
-            created.append(self)
-            original(self, *args, **kwargs)
-
-        monkeypatch.setattr(app_mod.KabalApp, "__init__", tracking_init)
     before = set(getattr(pn.state, "_servers", {}) or {})
     visual_memory.record(request.node.nodeid, "start")
     yield
@@ -117,12 +153,7 @@ def visual_isolation(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyP
                 if hasattr(server, "join"):
                     server.join(timeout=2.0)
             servers.pop(key, None)
-        for app in created:
-            db = getattr(app, "db", None)
-            if db is not None:
-                with contextlib.suppress(Exception):
-                    db.close()
-        created.clear()
+        # the apps the test created are disposed by ``dispose_apps`` (torn down after this fixture)
         with contextlib.suppress(Exception):
             figure_cache.clear()
         with contextlib.suppress(Exception):
