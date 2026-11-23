@@ -407,6 +407,20 @@ def build_baseline_figure(
     return fig
 
 
+#: the name of the "×k" corner note of a stacked figure whose y axis has labels only (round 1123c)
+SCALE_NOTE = "kabal-yscale-note"
+
+
+def add_scale_note(fig: go.Figure, y_scale: float) -> None:
+    """In place: a small "×k" in the top-right corner of the plot area when the vertical scale is not ×1 (nothing for ×1)."""
+    from kabal.core.xrd.stack_scale import scale_tag
+
+    tag = scale_tag(y_scale)
+    if tag:
+        fig.add_annotation(xref="paper", yref="paper", x=1.0, y=1.0, xanchor="right", yanchor="top", text=tag, showarrow=False,
+                           font={"size": 11, "color": "#475569"}, name=SCALE_NOTE)  # fmt: skip
+
+
 def auto_offset(traces: list[Trace], window: tuple[float, float] | list[float] | None) -> float:
     """Default cascade spacing: 0.6 x the median visible height (99.5th percentile - minimum) of the traces."""
     heights = []
@@ -436,8 +450,15 @@ def build_cascade_figure(
     bands: list[tuple[str, np.ndarray, np.ndarray, Any, str]] | None = None,
     y_ticks: list[tuple[str, bool]] | None = None,
     side_labels: bool = True,
+    y_scale: float = 1.0,
+    clip_next: bool = False,
 ) -> go.Figure:
     """Scans stacked with a vertical ``offset`` per scan (first scan at the bottom); labels sit outside the plot area on the right.
+
+    ``y_scale`` (round 1123c, ``core.xrd.stack_scale``): one factor for every trace, about each trace's baseline, after the
+    normalisation and before the offsets (the spacing stays); ``clip_next`` cuts each trace at the next trace's baseline. With k ≠ 1
+    the intensity title says "×k"; with label ticks a small "×k" note sits in the top-right corner. The axis always leaves room under
+    the lowest point of the bottom trace (it never sits on the axis).
 
     ``y_title`` replaces the default intensity title (a difference plot says "Difference"); ``zero_lines`` draws a dotted zero level
     under each trace.
@@ -450,17 +471,26 @@ def build_cascade_figure(
     vertical lines BELOW the patterns, as in papers, in the phase colour with the phase name outside the plot area.
     ``bands`` = ``(name, 2θ, intensity 0-1, wavelength, colour)``: a measured reference drawn as its (scaled) pattern in such a band.
     """
+    from kabal.core.xrd import stack_scale as ss
+
     fig = go.Figure()
-    step = offset if offset is not None and offset > 0 else auto_offset(traces, window)
+    k_scale = ss.clean_scale(y_scale)
+    step = offset if offset is not None and offset > 0 else auto_offset(traces, window)  # from the unscaled traces: the spacing stays
     wl0 = traces[0].wavelength if traces else None
     rng = axis_range(window, axis, wl0)
     tops: list[float] = []
     base_levels: list[float] = []
+    lows: list[float] = []
     for i, tr in enumerate(traces):
         tt, y = _visible_slice(np.asarray(tr.two_theta), np.asarray(tr.y), window)
         shift = i * step
         x = _x(tt, axis, tr.wavelength)
-        xd, yd = decimate(x, y + shift, max_points)
+        vis = window_mask(tt, window) if window is not None else np.ones(tt.shape, dtype=bool)
+        v = y[vis] if vis.any() else y
+        base = float(np.percentile(v, 5)) if v.size else 0.0
+        ceiling = base + shift + step if (clip_next and i < len(traces) - 1) else None
+        drawn = ss.stacked(y, base, k_scale, shift, ceiling)
+        xd, yd = decimate(x, drawn, max_points)
         color = tr.color or get_dataset_color(i)
         if zero_lines:
             fig.add_hline(y=shift, line={"color": "#cbd5e1", "width": 1, "dash": "dot"})
@@ -468,18 +498,19 @@ def build_cascade_figure(
         extra = f"{html_escape(y_ticks[i][0])} · {tr.label}" if y_ticks is not None and i < len(y_ticks) else tr.label
         fig.add_trace(go.Scatter(x=xd, y=yd, mode="lines", name=tr.label, showlegend=False, line={"color": color, "width": 1.3},
                                  hovertemplate="%{x:.4f}<br>%{customdata:.4g}<extra>" + extra + "</extra>", customdata=decimate(x, y, max_points)[1]))  # fmt: skip
-        vis = window_mask(tt, window) if window is not None else np.ones(tt.shape, dtype=bool)
-        v = y[vis] if vis.any() else y
-        base_levels.append(float(np.percentile(v, 5)) + shift)
-        tops.append(float(v.max()) + shift + (0.3 * step if tr.marks else 0.0))
-        draw_peak_marks(fig, tr, axis, window, lambda val, s=shift: val + s, 0.08 * step)
+        dv = drawn[vis] if vis.any() else drawn
+        base_levels.append(base + shift)
+        tops.append((float(dv.max()) if dv.size else base + shift) + (0.3 * step if tr.marks else 0.0))
+        lows.append(float(dv.min()) if dv.size else base + shift)
+        draw_peak_marks(fig, tr, axis, window, lambda val, s=shift, b=base: b + k_scale * (val - b) + s, 0.08 * step)
         if side_labels:
             fig.add_annotation(
-                xref="paper", yref="y", x=1.005, y=float(np.percentile(v, 5)) + shift + 0.15 * step, text=_short(tr.label), showarrow=False,
+                xref="paper", yref="y", x=1.005, y=base + shift + 0.15 * step, text=_short(tr.label), showarrow=False,
                 xanchor="left", yanchor="middle", font={"size": 11, "color": tr.label_color or color}, name="kabal-cascade-label",
             )  # fmt: skip
     apply_plotly_publication_theme(fig, show_grid)
-    floor = (min(base_levels) - 0.05 * step) if base_levels else 0.0
+    # 1123c: room under the LOWEST drawn point (not only under the bottom baseline): the bottom trace and its tick stay off the axis
+    floor = (min(min(lows), min(base_levels) - 0.15 * step) - 0.12 * step) if base_levels else 0.0
     if sticks:
         band = 0.5 * step
         for k, (st, color) in enumerate(sticks):
@@ -509,15 +540,17 @@ def build_cascade_figure(
         fig.update_yaxes(title_text=y_title or "", tickmode="array", tickvals=base_levels, ticktext=ticktext, showticklabels=True,
                          ticks="outside", zeroline=False)  # fmt: skip
         left = tick_margin([t for t, _a in y_ticks], bool(y_title))
+        add_scale_note(fig, k_scale)  # label-only axis: the factor in the corner
     else:
-        fig.update_yaxes(title_text=(y_title or _y_title(normalised)) + " + offset", showticklabels=normalised)
+        title = ss.axis_title_with_scale(y_title or _y_title(normalised), k_scale)
+        fig.update_yaxes(title_text=title + " + offset", showticklabels=normalised)
     fig.update_xaxes(title_text=AXIS_LABELS[axis])
     if rng is not None:
         fig.update_xaxes(range=rng)
     elif axis == "d":
         fig.update_xaxes(autorange="reversed")
     fig.update_layout(
-        uirevision=f"{UIREVISION}-cas-{axis}-{rng}", showlegend=False,
+        uirevision=f"{UIREVISION}-cas-{axis}-{rng}-k{k_scale:g}{'c' if clip_next else ''}", showlegend=False,
         margin={"l": left, "r": 190 if (side_labels or sticks or bands) else 40, "t": 30, "b": 55},
     )  # fmt: skip
     return fig
@@ -1220,16 +1253,23 @@ def build_soc_ordered_figure(
     order_title: str = "Reaction path",
     max_points: int = DEFAULT_MAX_POINTS,
     side_labels: bool = True,
+    y_scale: float = 1.0,
+    clip_next: bool = False,
 ) -> go.Figure:
     """Ex-situ XRD at states of charge in reaction-path or acquisition order (2026-11-19).
+
+    ``y_scale`` / ``clip_next`` (round 1123c): as in :func:`build_cascade_figure` (one factor about each pattern's baseline, the rows
+    stay one apart; a "×k" note in the corner, the ticks being labels); the axis leaves room under the lowest drawn point.
 
     The patterns are stacked in the given order (first at the bottom; the caller reverses the list to read from the top), one row
     each, with the item's ``tick`` (else its order label) as the y tick (amber when the scan's state is missing). One potential can
     occur twice on a path (D 0.50 and C 0.50), so the patterns cannot share the voltage axis: the voltage profile (left) keeps its own,
     with a marker per scan named by the order label. ``side_labels = False``: no scan names on the right (the ticks are the names)."""
     has_profile = profile is not None
+    from kabal.core.xrd import stack_scale as ss
     from kabal.core.xrd.path import LABEL_MAX_CHARS
 
+    k_scale = ss.clean_scale(y_scale)
     # room for the ticks (cut to LABEL_MAX_CHARS) between the panels / on the left
     longest = max((min(len(it.tick or it.label or ""), LABEL_MAX_CHARS) for it in items), default=0)
     fig = make_subplots(rows=1, cols=2 if has_profile else 1, column_widths=[0.3, 0.7] if has_profile else [1.0],
@@ -1251,9 +1291,16 @@ def build_soc_ordered_figure(
     tallest = max((s for s in spans if s > 0), default=1.0)
     scale = 0.85 / tallest
     ticktext: list[str] = []
+    lows: list[float] = []
+    highs: list[float] = []
     for k, (it, (tt, y, floor_level)) in enumerate(zip(items, rows, strict=True)):
         color = it.trace.color or get_dataset_color(k)
-        xd, yd = decimate(_x(tt, axis, it.trace.wavelength), k + (y - floor_level) * scale, max_points)
+        ceiling = k + 1.0 if (clip_next and k < len(items) - 1) else None
+        drawn = ss.stacked((y - floor_level) * scale, 0.0, k_scale, float(k), ceiling)
+        if drawn.size:
+            lows.append(float(drawn.min()))
+            highs.append(float(drawn.max()))
+        xd, yd = decimate(_x(tt, axis, it.trace.wavelength), drawn, max_points)
         pot = f" · E = {it.potential:.3f} V" if it.potential is not None else " · no potential"
         full = it.tick or it.label or str(k + 1)
         head = f"{html_escape(full)} · " if it.tick else ""  # the full tick text (the tick may be cut with "…")
@@ -1264,8 +1311,8 @@ def build_soc_ordered_figure(
             fig.add_annotation(xref="paper", yref="y2" if has_profile else "y", x=1.005, y=k + 0.2, text=_short(it.trace.label, 28),
                                showarrow=False, xanchor="left", yanchor="middle",
                                font={"size": 11, "color": AMBER_TEXT if it.amber else color}, name="kabal-soc-label")  # fmt: skip
-        draw_peak_marks(fig, it.trace, axis, window, lambda val, k=k, f=floor_level: k + (val - f) * scale, 0.09, row=1, col=pcol)
-    floor = -0.3
+        draw_peak_marks(fig, it.trace, axis, window, lambda val, k=k, f=floor_level: k + k_scale * (val - f) * scale, 0.09, row=1, col=pcol)
+    floor = min(-0.3, (min(lows) - 0.12) if lows else -0.3)  # 1123c: the bottom pattern never sits on the axis
     yref = "y2" if has_profile else "y"
     for k, (st, color) in enumerate(sticks or []):
         base = floor - (k + 1) * 0.55
@@ -1304,8 +1351,10 @@ def build_soc_ordered_figure(
         fig.update_xaxes(title_text=profile.x_title, row=1, col=1)
         fig.update_yaxes(title_text=axis_title("Voltage (V)", potential_label), row=1, col=1)
     apply_plotly_publication_theme(fig, show_grid)
-    fig.update_yaxes(tickmode="array", tickvals=list(range(len(items))), ticktext=ticktext, range=[floor - 0.1, len(items) - 0.05],
+    top = max(len(items) - 0.05, (max(highs) + 0.05) if highs else 0.0)
+    fig.update_yaxes(tickmode="array", tickvals=list(range(len(items))), ticktext=ticktext, range=[floor - 0.1, top],
                      title_text=order_title, row=1, col=pcol)  # fmt: skip
+    add_scale_note(fig, k_scale)
     fig.update_xaxes(title_text=AXIS_LABELS[axis], row=1, col=pcol)
     if rng is not None:
         fig.update_xaxes(range=rng, row=1, col=pcol)
@@ -1313,7 +1362,7 @@ def build_soc_ordered_figure(
         fig.update_xaxes(autorange="reversed", row=1, col=pcol)
     left = 70 if has_profile else int(min(260, max(70, 7 * longest + 40)))
     right = 200 if (side_labels or sticks or bands) else 40
-    fig.update_layout(uirevision=f"{UIREVISION}-soc-ord-{axis}-{rng}", showlegend=False, margin={"l": left, "r": right, "t": 30, "b": 55})
+    fig.update_layout(uirevision=f"{UIREVISION}-soc-ord-{axis}-{rng}-k{k_scale:g}{'c' if clip_next else ''}", showlegend=False, margin={"l": left, "r": right, "t": 30, "b": 55})
     return fig
 
 

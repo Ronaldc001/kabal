@@ -86,7 +86,7 @@ def _choose(page: Page, css: str, label: str) -> None:
     visual_wait.idle(page)
 
 
-EXPECTED = ["Pristine", "D 0.50 V", "C 1.65 V", "?"]
+EXPECTED = ["Pristine", "D 0.50 V", "C 1.65 V", "? V2S3 reagent"]  # 1123c: no state, no potential: "?" and the name
 TYPED = "States and potentials typed by the test (not read from the files): " + json.dumps({k: [s, e] for k, (_f, s, e) in SERIES.items()})
 
 

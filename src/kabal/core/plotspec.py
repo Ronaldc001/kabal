@@ -217,6 +217,13 @@ def _f(type_: str, default: Any = None, **kw: Any) -> Field:
     return Field(type_, default, **kw)
 
 
+#: 1123c: the "Vertical scale ×" factor of the stacked XRD figures (core.xrd.stack_scale; ×1 = before 1123c) and "Clip at the next trace"
+_XRD_STACK_SCALE: dict[str, Field] = {
+    "y_scale": _f("float", 1.0, lo=1.0, hi=20.0),
+    "clip_next": _f("bool", False),
+}
+
+
 KK_FIELDS: dict[str, Field] = {
     "threshold_pct": _f("float", DEFAULT_KK_THRESHOLD_PCT, lo=0.0, hi=100.0),
     "exclude_flagged": _f("bool", False),
@@ -560,6 +567,7 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
         **_XRD_VIEW,
         "normalise": _f("enum", "scan", choices=XRD_COMPARE_NORMS),
         "offset": _f("float", None, lo=0.0, nullable=True),
+        **_XRD_STACK_SCALE,
         "references": _f("strlist", []),
         "measured_mode": _f("enum", "sticks", choices=("sticks", "pattern")),
         "order": _f("enum", "potential", choices=XRD_SCAN_ORDERS),
@@ -581,6 +589,7 @@ DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
         "y_labels": _f("enum", "intensity", choices=XRD_Y_LABELS),
         "label_text": _f("enum", "state_potential", choices=XRD_LABEL_TEXTS),
         "side_names": _f("bool", False),
+        **_XRD_STACK_SCALE,
         **_GRID,
     },
     "xrd_heatmap": {

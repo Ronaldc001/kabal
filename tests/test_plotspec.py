@@ -313,6 +313,8 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "log_y": False,
             "normalise": "scan",
             "offset": 0.5,
+            "y_scale": 5.0,  # 1123c: "Vertical scale ×"
+            "clip_next": True,
             "references": ["REF-ab12cd34", "scan:XRD-0002"],
             "measured_mode": "pattern",
             "order": "path",
@@ -361,6 +363,8 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "y_labels": "name",
             "label_text": "full_name",
             "side_names": False,
+            "y_scale": 1.0,  # 1123c: the default ×1
+            "clip_next": False,
             "show_grid": False,
         },
     },

@@ -169,6 +169,11 @@ class XrdCompare:
             css_classes=["kabal-xrd-offset"],
             **w,
         )
+        # 1123c: one vertical scale for every trace of the stack (after normalisation, before the offsets: the spacing stays)
+        self.y_scale = pn.widgets.FloatInput(
+            name="Vertical scale ×", value=1.0, start=1.0, end=20.0, step=0.5, css_classes=["kabal-xrd-yscale"], **w
+        )
+        self.clip_next = pn.widgets.Checkbox(name="Clip at the next trace", value=False, margin=0, css_classes=["kabal-xrd-clip-next"])
         self.log_y = pn.widgets.Checkbox(name="log y", value=False, margin=0, css_classes=["kabal-xrd-logy"])
         self.grid = pn.widgets.Checkbox(name="grid", value=False, margin=0, css_classes=["kabal-xrd-grid"])
         self.ref_picker = RefPicker(title="Reference phases (CIF)")
@@ -420,7 +425,7 @@ class XrdCompare:
         )
         self.notes = pn.pane.HTML("", margin=0, css_classes=["kabal-xrd-notes"], sizing_mode="stretch_width")
 
-        for wd in (self.view, self.scans, self.axis, self.norm, self.offset, self.log_y, self.grid, self.refs, self.meas_mode, self.prof_exp, self.prof_cycle, self.prof_dir,
+        for wd in (self.view, self.scans, self.axis, self.norm, self.offset, self.y_scale, self.clip_next, self.log_y, self.grid, self.refs, self.meas_mode, self.prof_exp, self.prof_cycle, self.prof_dir,
                    self.scan_order, self.path_dir, self.y_labels, self.label_text, self.side_names,
                    self.hm_mode, self.hm_ref, self.hm_clip, self.hm_noise_k, self.hm_column, self.hm_saturate, self.hm_colour_mode,
                    self.hm_split, self.ref_axis, self.ref_lo, self.ref_hi, self.win_text,
@@ -438,7 +443,8 @@ class XrdCompare:
         self.ranges = AxisRangeControls(lambda: getattr(self.host, "_one_plot_pane", None))
         self._sec_axis = section_card("Axis & window", self.axis, self.navigator.row, self.grid, self.ranges.box, css="kabal-xrd-cmp-sec-axis",
                                       note="The window applies to all patterns at once.")  # fmt: skip
-        self._sec_display = section_card("Display", self.norm, self.log_y, self.offset, css="kabal-xrd-cmp-sec-display")
+        self._sec_display = section_card("Display", self.norm, self.log_y, self.offset, self.y_scale, self.clip_next,
+                                         css="kabal-xrd-cmp-sec-display")  # fmt: skip
         self._sec_refs = section_card(
             "Reference phases",
             self.ref_picker.box,
@@ -595,6 +601,8 @@ class XrdCompare:
         self.norm.visible = patterns
         self.log_y.visible = k == "xrd_compare"
         self.offset.visible = k == "xrd_cascade"
+        # 1123c: the stacks only (the cascade; "vs state of charge" in path / acquisition order)
+        self.y_scale.visible = self.clip_next.visible = k == "xrd_cascade" or (k == "xrd_soc" and self.scan_order.value != "potential")
         self._sec_soc.visible = k == "xrd_soc"
         self._sec_heatmap.visible = k == "xrd_heatmap"
         self._sec_diff.visible = k == "xrd_diff"
@@ -1381,6 +1389,12 @@ class XrdCompare:
         return {"center": float(self.trk_center.value or 28.0), "window_deg": float(self.trk_window.value or 1.0),
                 "gate_deg": float(self.trk_gate.value if self.trk_gate.value is not None else 0.3), "max_gap": int(self.trk_gap.value or 0)}  # fmt: skip
 
+    def vertical_scale(self) -> float:
+        """The "Vertical scale ×" factor in [1, 20] (a blank field = ×1)."""
+        from kabal.core.xrd.stack_scale import clean_scale
+
+        return clean_scale(self.y_scale.value)
+
     def figure(self) -> xr.FigureOut:
         """The figure of the active XRD type from the controls (never raises: problems come back as a message figure and notes)."""
         from kabal.ui import xrd_plots as xp
@@ -1406,12 +1420,14 @@ class XrdCompare:
             out = xr.figure_cascade(
                 svc, ids, sel, axis, win, self.offset.value, grid, self.all_refs(), self.meas_mode.value, order=self.scan_order.value,
                 identify=self.identify.settings(), direction=self.path_dir.value, y_labels=self.y_labels.value,
-                label_text=self.label_text.value, side_names=bool(self.side_names.value),
+                label_text=self.label_text.value, side_names=bool(self.side_names.value), y_scale=self.vertical_scale(),
+                clip_next=bool(self.clip_next.value),
             )
         elif k == "xrd_soc":
             out = xr.figure_soc(svc, ids, sel, axis, win, self.profile(), self.all_refs(), grid, self.meas_mode.value, order=self.scan_order.value,
                                 identify=self.identify.settings(), direction=self.path_dir.value, y_labels=self.y_labels.value,
-                                label_text=self.label_text.value, side_names=bool(self.side_names.value))
+                                label_text=self.label_text.value, side_names=bool(self.side_names.value), y_scale=self.vertical_scale(),
+                                clip_next=bool(self.clip_next.value))
         elif k == "xrd_heatmap":
             out = xr.figure_heatmap(svc, ids, sel, win, self.heatmap_norm(), self.hm_scale.value, grid, axis, order=self.scan_order.value,
                                     direction=self.path_dir.value, y_labels=self.y_labels.value, label_text=self.label_text.value)
@@ -1547,12 +1563,12 @@ class XrdCompare:
         elif k == "xrd_cascade":
             display.update(offset=self.offset.value, references=self.all_refs(), measured_mode=self.meas_mode.value, order=self.scan_order.value,
                            path_direction=self.path_dir.value, y_labels=self.y_labels.value, label_text=self.label_text.value,
-                           side_names=bool(self.side_names.value))
+                           side_names=bool(self.side_names.value), y_scale=self.vertical_scale(), clip_next=bool(self.clip_next.value))
             extra["identify"] = {**self.identify.settings(), **self.sq.settings()}
         elif k == "xrd_soc":
             display.update(references=self.all_refs(), measured_mode=self.meas_mode.value, order=self.scan_order.value,
                            path_direction=self.path_dir.value, y_labels=self.y_labels.value, label_text=self.label_text.value,
-                           side_names=bool(self.side_names.value))
+                           side_names=bool(self.side_names.value), y_scale=self.vertical_scale(), clip_next=bool(self.clip_next.value))
             extra["profile"] = self.profile()
             extra["identify"] = {**self.identify.settings(), **self.sq.settings()}
         elif k == "xrd_diff":
@@ -1641,6 +1657,8 @@ class XrdCompare:
             self.grid.value = bool(d.get("show_grid"))
             self.log_y.value = bool(d.get("log_y"))
             self.offset.value = d.get("offset")
+            self.y_scale.value = float(d.get("y_scale") or 1.0)  # 1123c; older panels: ×1
+            self.clip_next.value = bool(d.get("clip_next"))
             self.scan_order.value = d.get("order") or "potential"
             self.path_dir.value = d.get("path_direction") or "auto"
             self.y_labels.value = d.get("y_labels") or "intensity"  # a panel saved before 2026-11-20: the look it was saved with

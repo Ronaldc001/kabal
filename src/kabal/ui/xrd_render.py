@@ -744,9 +744,11 @@ def figure_cascade(
     svc: XrdService, scan_ids: list[str], processing: ProcSel, axis: str = "2theta", window: list[float] | None = None,
     offset: float | None = None, show_grid: bool = False, references: list[str] | None = None, measured_mode: str = "sticks",
     order: str = "potential", identify: dict[str, Any] | None = None, direction: str = "auto", y_labels: str = "intensity",
-    label_text: str = "state_potential", side_names: bool = True,
+    label_text: str = "state_potential", side_names: bool = True, y_scale: float = 1.0, clip_next: bool = False,
 ) -> FigureOut:  # fmt: skip
     """Cascade in ``order`` (2026-11-19: ``potential`` / ``path`` / ``acquisition``).
+
+    ``y_scale`` / ``clip_next`` (round 1123c): the "Vertical scale ×" factor and "Clip at the next trace" (``core.xrd.stack_scale``).
 
     ``label_text`` (2026-11-20, second round) = what the ticks say (``core.xrd.path.LABEL_TEXTS``); long ones are cut with "…" (full
     text on hover). ``side_names``: with ``y_labels = "potential"`` also the names right of the plot (off in new panels).
@@ -793,6 +795,8 @@ def figure_cascade(
             y_title=y_title,
             y_ticks=ticks,
             side_labels=y_labels == "intensity" or (y_labels == "potential" and side_names),
+            y_scale=y_scale,
+            clip_next=clip_next,
         )
         if ticks is not None and fig.layout.yaxis.tickvals is not None:  # 2026-11-21: per-sample labels (Style ▸ Titles & labels)
             pos = {sid: k for k, sid in enumerate(seq.ids)}
@@ -838,9 +842,11 @@ def figure_soc(
     svc: XrdService, scan_ids: list[str], processing: ProcSel, axis: str = "2theta", window: list[float] | None = None,
     profile: dict[str, Any] | None = None, references: list[str] | None = None, show_grid: bool = False, measured_mode: str = "sticks",
     order: str = "potential", identify: dict[str, Any] | None = None, direction: str = "auto", y_labels: str = "intensity",
-    label_text: str = "state_potential", side_names: bool = True,
+    label_text: str = "state_potential", side_names: bool = True, y_scale: float = 1.0, clip_next: bool = False,
 ) -> FigureOut:  # fmt: skip
     """Ex-situ XRD at selected states of charge: the voltage profile and the patterns on one shared voltage axis.
+
+    ``y_scale`` / ``clip_next`` (round 1123c): only for the stacked orders (path / acquisition); the shared voltage axis has none.
 
     ``y_labels`` (2026-11-20; ``path`` / ``acquisition`` only, read from the top down): ``potential`` = "Pristine", "D 0.50 V", ...;
     ``name`` = the scan names (no names on the right); ``intensity`` = the short order labels ("P 1.65", "D 0.50") as before.
@@ -853,7 +859,7 @@ def figure_soc(
     """
     if order in ("path", "acquisition"):
         return _guard(lambda: _soc_ordered(svc, scan_ids, processing, axis, window, profile, references, show_grid, measured_mode, order,
-                                           identify, direction, y_labels, label_text, side_names))  # fmt: skip
+                                           identify, direction, y_labels, label_text, side_names, y_scale, clip_next))  # fmt: skip
 
     def _do() -> FigureOut:
         traces, use_axis, notes, kept = _compare_traces(svc, scan_ids, processing, axis)
@@ -923,6 +929,7 @@ def _soc_ordered(
     svc: XrdService, scan_ids: list[str], processing: ProcSel, axis: str, window: list[float] | None, profile: dict[str, Any] | None,
     references: list[str] | None, show_grid: bool, measured_mode: str, order: str, identify: dict[str, Any] | None = None,
     direction: str = "auto", y_labels: str = "intensity", label_text: str = "state_potential", side_names: bool = True,
+    y_scale: float = 1.0, clip_next: bool = False,
 ) -> FigureOut:  # fmt: skip
     seq = ordered_scans(svc, scan_ids, order, direction)
     texts, tick_amber = seq.ticks(y_labels, label_text)
@@ -954,7 +961,8 @@ def _soc_ordered(
     bands = reference_bands(svc, references or [], notes, measured_mode, processing)
     title = "Scan" if y_labels == "name" else title
     fig = xp.build_soc_ordered_figure(items, curve, use_axis, window, sticks or None, show_grid, bands or None, pot_label, title,
-                                      side_labels=y_labels == "intensity" or (y_labels == "potential" and side_names))  # fmt: skip
+                                      side_labels=y_labels == "intensity" or (y_labels == "potential" and side_names),
+                                      y_scale=y_scale, clip_next=clip_next)  # fmt: skip
     return FigureOut(norm_revision(fig, processing), _count_noted(svc, processing, scan_ids, notes), use_axis,
                      identifications=idents, phase_styles=styles, semiquant=signals)  # fmt: skip
 
@@ -1500,8 +1508,23 @@ def ordered_scans(svc: XrdService, scan_ids: list[str], mode: str = "potential",
     names = [scans[i].name for i in order]
     pot_only = potential_only_labels([states[i] for i in order], [pots[i] for i in order])
     full = [_full_name(scans[i]) for i in order]
+    # 1123c: a scan with neither a state nor a potential would be labelled by a lone "?" (or nothing): it gets its name after the "?"
+    pot_labels = [named_label(t, n, j) for j, (t, n) in enumerate(zip(pot_labels, names, strict=True))]
+    pot_only = [named_label(t, n, j) for j, (t, n) in enumerate(zip(pot_only, names, strict=True))]
     return OrderedScans([scan_ids[i] for i in order], labels, amber, notes, way, fallback, way_note, pot_labels, state_amber, names,
                         pot_only, full)  # fmt: skip
+
+
+def named_label(text: str, name: str, index: int) -> str:
+    """An ordered-figure label that says something (1123c): ``?`` alone (no state, no potential) -> ``? name``; empty -> the name (else
+    ``#n``). Every other label is returned as it is."""
+    text = (text or "").strip()
+    name = (name or "").strip()
+    if text == "?":
+        return f"? {name}" if name else f"? #{index + 1}"
+    if not text:
+        return name or f"#{index + 1}"
+    return text
 
 
 def _full_name(scan: XrdScan) -> str:
@@ -2041,6 +2064,8 @@ def recipe_html(spec: PlotSpec, svc: XrdService) -> str:
     ):
         if k in d and d[k] not in (None, False):
             shown.append(f"{k}: {d[k]}")
+    if d.get("y_scale") not in (None, 1, 1.0):  # 1123c
+        shown.append(f"vertical scale: ×{float(d['y_scale']):g}" + (" (clipped at the next trace)" if d.get("clip_next") else ""))
     refnames = [svc.reference_name(r) for r in d.get("references") or []]
     if refnames:
         shown.append("reference phases: " + ", ".join(refnames))
@@ -2134,6 +2159,8 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
             y_labels=d.get("y_labels") or "intensity",
             label_text=d.get("label_text") or "state_potential",
             side_names=bool(d.get("side_names")),
+            y_scale=d.get("y_scale") or 1.0,
+            clip_next=bool(d.get("clip_next")),
         )
     elif spec.kind == "xrd_soc":
         out = figure_soc(
@@ -2152,6 +2179,8 @@ def render_xrd_spec(spec: PlotSpec, catalog: CatalogManager, result: RenderResul
             y_labels=d.get("y_labels") or "intensity",
             label_text=d.get("label_text") or "state_potential",
             side_names=bool(d.get("side_names")),
+            y_scale=d.get("y_scale") or 1.0,
+            clip_next=bool(d.get("clip_next")),
         )
     elif spec.kind == "xrd_heatmap":
         out = figure_heatmap(svc, present, prm, win, spec.analysis.get("heatmap"), d["color_scale"], d["show_grid"], d.get("axis", "2theta"),
