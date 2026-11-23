@@ -1082,6 +1082,10 @@ def restyle(
     return fig
 
 
+#: the camera button's PNG scale (pixels per on-screen pixel; round 1123k)
+CAMERA_SCALE = 4
+
+
 def figure_description(fig: Any) -> str:
     """The plot's description: its title as built, as plain text ("" when it has none). Plots are drawn without it (2026-11-21); it names
     the downloaded files instead (``core.plot_text.file_stem``)."""
@@ -1374,7 +1378,9 @@ class StyledPlotly(pn.pane.Plotly):
         try:
             fallback = re.sub(r"[^A-Za-z0-9_.-]+", "_", self.style_label or self.style_kind or "kabal_plot").strip("_") or "kabal_plot"
             name = ptx.file_stem(getattr(self, "_description", ""), fallback)  # 2026-11-21: the description names the file
-            options = ft.camera_options(_active.template, name)
+            # 1123k: the camera saves the plot EXACTLY as shown on screen (width / height null = the on-screen size: layout, legend, zoom,
+            # colours) as a PNG at 4x the pixels; the template-sized export is the export dialog's job (``ft.camera_options`` is unchanged)
+            options = {"format": "png", "scale": CAMERA_SCALE, "width": None, "height": None, "filename": name}
             config = dict(self.config or {})
             # the legend is editable on the plot only in "✎ Edit legend" mode (2026-11-19): drag the box, click a name to edit it
             # (stored in the look); in normal mode a click toggles a curve and a double click isolates it (Plotly's standard)

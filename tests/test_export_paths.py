@@ -33,13 +33,14 @@ def test_the_camera_button_saves_at_the_template_size_and_dpi_png_or_svg() -> No
     assert opts["scale"] == pytest.approx(2008 / 321, abs=1e-3)
     svg = ft.camera_options(replace(tpl, export=replace(tpl.export, camera_format="svg")))
     assert svg["format"] == "svg" and svg["scale"] == 1.0
-    # every pane carries it, and follows the active template
+    # every pane carries the camera options of 1123k: the plot as on screen, PNG, 4x, named after the plot (whatever the template)
     app_style.set_active_style(AppStyle(template=tpl), refresh=False)
     try:
         pane = StyledPlotly(None, style_label="Voltage profile")
-        assert pane.config["toImageButtonOptions"]["width"] == 321 and pane.config["toImageButtonOptions"]["filename"] == "Voltage_profile"
+        assert pane.config["toImageButtonOptions"] == {"format": "png", "scale": 4, "width": None, "height": None, "filename": "Voltage_profile"}
         app_style.set_active_style(AppStyle(template=replace(tpl, export=replace(tpl.export, camera_format="svg"))), refresh=False)
-        assert pane.config["toImageButtonOptions"]["format"] == "svg"
+        pane.apply_camera_options()
+        assert pane.config["toImageButtonOptions"]["format"] == "png" and pane.config["toImageButtonOptions"]["width"] is None
     finally:
         app_style.set_active_style(AppStyle(), refresh=False)
     # stored with the template; a template saved before (no camera_format) reads as PNG
