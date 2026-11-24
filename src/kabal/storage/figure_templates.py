@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from kabal.core import figure_template as ft
@@ -30,8 +30,18 @@ class ImportResult:
     warnings: tuple[str, ...]
 
 
+_last_now: datetime | None = None
+
+
 def _now() -> str:
-    return datetime.now(UTC).isoformat()
+    """Now (UTC, ISO), strictly later than the previous call (round 1124 night): two templates created within the clock's resolution
+    (Windows) got the same ``created_at`` and the list fell back to the random id, so "in creation order" was not."""
+    global _last_now
+    now = datetime.now(UTC)
+    if _last_now is not None and now <= _last_now:
+        now = _last_now + timedelta(microseconds=1)
+    _last_now = now
+    return now.isoformat()
 
 
 class FigureTemplateStore:
