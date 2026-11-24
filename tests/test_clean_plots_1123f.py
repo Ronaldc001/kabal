@@ -134,7 +134,7 @@ def test_the_legend_shows_exactly_the_plotted_marker() -> None:
     for t in _identify(fig):  # every marker trace draws ONE symbol (the legend copies a trace's symbol)
         assert isinstance(t.marker.symbol, str)
     plotted = {(t.meta["kabal_identify"], t.marker.symbol) for t in _identify(fig)}
-    assert {(n, e.marker.symbol) for n, e in entries.items()} <= plotted
+    assert {(n.removesuffix(" (weak)"), e.marker.symbol) for n, e in entries.items()} <= plotted  # a "(weak)" entry is its phase's hollow marker
 
 
 def test_only_hollow_markers_give_a_hollow_legend_entry() -> None:
@@ -174,7 +174,7 @@ def test_no_trace_point_above_the_frame_at_x20() -> None:
         one = xp.build_cascade_figure(traces, normalised=True)
         assert hi == pytest.approx(one.layout.yaxis.range[1])  # the frame of ×1
         for t in fig.data:
-            ys = [y for y in (t.y or []) if y is not None]
+            ys = [y for y in (t.y if t.y is not None else []) if y is not None]  # t.y may be a numpy array
             assert not ys or max(ys) <= hi + 1e-9, t.name  # traces and markers
         marks = _identify(fig)
         assert marks and max(marks[0].y) == pytest.approx(hi)  # 1123h: the cut peak's marker ON the frame's top edge
@@ -187,7 +187,7 @@ def test_no_pattern_point_above_the_frame_in_the_ordered_stack_at_x20() -> None:
     fig = xp.build_soc_ordered_figure(items, None, y_scale=20, side_labels=False)
     _lo, hi = fig.layout.yaxis.range
     for t in fig.data:
-        ys = [y for y in (t.y or []) if y is not None]
+        ys = [y for y in (t.y if t.y is not None else []) if y is not None]  # t.y may be a numpy array
         assert not ys or max(ys) <= hi + 1e-9, t.name
 
 
