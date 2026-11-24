@@ -123,10 +123,13 @@ def _sep_split(label: str, sep: str) -> tuple[str, str]:
 class StatePicker(param.Parameterized):
     """Which library states "Seed from chemical states" uses (round 1122g): the chosen states as chips grouped by line, a "Choose ▾"
     toggle opening a popover with All / None and one checklist per line. ``options`` = ``{label: value}`` (a label ``"V 2p · V5+"``
-    names its line; a plain label belongs to ``own_line``); ``value`` = the chosen values."""
+    names its line; a plain label belongs to ``own_line``); ``value`` = the chosen values. Round 1124: ``group_of`` = ``{value: group}``
+    (an element or a phase the library entry belongs to); inside a line the states are listed by group, each group with its own
+    "All" / "None" so one group can be ticked alone."""
 
     options = param.Dict(default={})
     value = param.List(default=[])
+    group_of = param.Dict(default={})
 
     def __init__(self, css: str, sep: str = " · ", **params: Any) -> None:
         super().__init__(**params)
@@ -152,7 +155,7 @@ class StatePicker(param.Parameterized):
         self.done_btn.on_click(lambda _e: setattr(self.toggle, "value", False))
         self.all_btn.on_click(lambda _e: setattr(self, "value", list(self.options.values())))
         self.none_btn.on_click(lambda _e: setattr(self, "value", []))
-        self.param.watch(lambda _e: self._rebuild(), "options")
+        self.param.watch(lambda _e: self._rebuild(), "options")  # set group_of first
         self.param.watch(lambda _e: self._sync(), "value")
 
     def grouped(self) -> list[tuple[str, list[tuple[str, str]]]]:
@@ -168,15 +171,32 @@ class StatePicker(param.Parameterized):
         objs: list[Any] = []
         several = len(self.grouped()) > 1
         for line, items in self.grouped():
-            box = pn.widgets.CheckBoxGroup(options={n: v for n, v in items}, value=[v for _n, v in items if v in self.value],
-                                           inline=True, margin=(2, 0, 8, 0))  # fmt: skip
-            box.param.watch(lambda _e: self._from_checks(), "value")
-            self._checks.append(box)
             if several or line:
                 objs.append(pn.pane.HTML(LINE_LABEL.format(html.escape(line or "This line")), margin=0))
-            objs.append(box)
+            by_group: dict[str, list[tuple[str, str]]] = {}
+            for n, v in items:
+                by_group.setdefault(self.group_of.get(v, ""), []).append((n, v))
+            named = len([g for g in by_group if g]) > 0
+            for grp, sub in by_group.items():
+                box = pn.widgets.CheckBoxGroup(options={n: v for n, v in sub}, value=[v for _n, v in sub if v in self.value],
+                                               inline=True, margin=(2, 0, 8, 0))  # fmt: skip
+                box.param.watch(lambda _e: self._from_checks(), "value")
+                self._checks.append(box)
+                if named:
+                    objs.append(self._group_head(grp or "No group", [v for _n, v in sub]))
+                objs.append(box)
         self.groups.objects = objs
         self._draw_chips()
+
+    def _group_head(self, title: str, values: list[str]) -> pn.Row:
+        """A group's name with its own All / None (only those states change)."""
+        sm = {"margin": (0, 4, 0, 0), "stylesheets": [QUIET_CSS]}
+        all_b = pn.widgets.Button(name="All", css_classes=["kabal-xps-fit-group-all"], **sm)
+        none_b = pn.widgets.Button(name="None", css_classes=["kabal-xps-fit-group-none"], **sm)
+        all_b.on_click(lambda _e: setattr(self, "value", [v for v in self.options.values() if v in self.value or v in values]))
+        none_b.on_click(lambda _e: setattr(self, "value", [v for v in self.value if v not in values]))
+        return pn.Row(pn.pane.HTML(LINE_LABEL.format("· " + html.escape(title)), margin=(0, 8, 0, 8)), all_b, none_b, margin=0,
+                      css_classes=["kabal-xps-fit-group-head"], styles={"align-items": "center"})  # fmt: skip
 
     def _from_checks(self) -> None:
         if self._busy:

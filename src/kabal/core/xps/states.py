@@ -6,12 +6,15 @@ in: the app never types one. A fit component (a single peak or a doublet) can ca
 Dashboard (14f) follow a species across samples by it. A row with a line and an energy is used only to SUGGEST a name for a fitted
 component whose centre (calibrated axis) is close to it; the user decides.
 
-The same name may appear on several rows (one per line, e.g. ``Li2S`` for S 2p and for Li 1s); a (name, line) pair is unique.
+The same name may appear on several rows (one per line, e.g. ``Li2S`` for S 2p and for Li 1s); a (name, line) pair is unique and
+nothing else is: two entries of one line may share an energy (O 1s 530 eV for a V-O lattice and for a TiO2 lattice O). Round 1124: an
+optional ``group`` (an element or a phase: V, Ti, CEI, electrolyte ...) sorts the entries in the editor and the seed checklist.
 """
 
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import asdict, dataclass
 
 STATE_NAME_MAX_LEN = 60
@@ -29,6 +32,7 @@ class StateName:
     line: str = ""
     be_eV: float | None = None
     source: str = ""
+    group: str = ""
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -44,12 +48,34 @@ class StateName:
             be_f = None if be in (None, "") else float(be)
         except (TypeError, ValueError):
             be_f = None
-        return cls(d["name"], str(d.get("note") or ""), str(d.get("line") or ""), be_f, str(d.get("source") or ""))
+        return cls(d["name"], str(d.get("note") or ""), str(d.get("line") or ""), be_f, str(d.get("source") or ""),
+                   str(d.get("group") or ""))  # fmt: skip
+
+
+_LATEX_WRAP = re.compile(r"\\(?:text|mathrm|mathit|textrm|rm|ce)\s*\{([^{}]*)\}")
+_LATEX_SUB = re.compile(r"_\{([^{}]*)\}|_([0-9A-Za-z+-])")
+_LATEX_SUP = re.compile(r"\^\{([^{}]*)\}")
+
+
+def strip_latex(text: object) -> tuple[str, bool]:
+    r"""A name pasted as LaTeX (``$\text{TiO}_2$``, ``$\mathrm{PS_4^{3-}}$``) as plain text the app typesets itself (``TiO2``,
+    ``PS4^3-``), and whether anything was changed. Text without ``$`` or a backslash is returned as it is."""
+    s = str(text or "")
+    if "$" not in s and "\\" not in s:
+        return s, False
+    out = s.replace("$", "")
+    out = _LATEX_SUP.sub(lambda m: "^" + m.group(1), out)
+    out = _LATEX_SUB.sub(lambda m: m.group(1) if m.group(1) is not None else m.group(2), out)
+    for _ in range(3):  # nested wrappers
+        out = _LATEX_WRAP.sub(r"\1", out)
+    out = out.replace("{", "").replace("}", "").replace("\\", "")
+    return out, out != s
 
 
 def clean_state_name(text: object) -> str:
-    """The name as stored: surrounding spaces removed and inner runs of spaces made one (the characters are kept as typed)."""
-    return " ".join(str(text or "").split())
+    """The name as stored: LaTeX pasted into it removed (``strip_latex``), surrounding spaces removed and inner runs of spaces made
+    one (the other characters are kept as typed)."""
+    return " ".join(strip_latex(text)[0].split())
 
 
 def validate_state_names(rows: list[StateName]) -> str | None:
@@ -70,7 +96,7 @@ def validate_state_names(rows: list[StateName]) -> str | None:
             if not (math.isfinite(r.be_eV) and r.be_eV > 0):
                 return f"{name}: the binding energy must be a positive number of eV."
             if not clean_state_name(r.line):
-                return f"{name}: say which line the {r.be_eV:g} eV belongs to (e.g. S 2p)."
+                return f"{name}: fill in the Line column: say which line the {r.be_eV:g} eV belongs to (e.g. O 1s). Two entries of one line may share an energy."
             if not clean_state_name(r.source):
                 return f"{name}: say where the {r.be_eV:g} eV comes from (Source: a paper, a reference sample, NIST SRD 20 …)."
     return None
@@ -115,6 +141,7 @@ __all__ = [
     "StateName",
     "StateSuggestion",
     "clean_state_name",
+    "strip_latex",
     "suggest_states",
     "unique_names",
     "validate_state_names",

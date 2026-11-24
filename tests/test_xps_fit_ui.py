@@ -262,9 +262,10 @@ def test_chemical_state_names_are_a_project_list_given_to_components(app: KabalA
     assert fs.state_popover.visible and fs.state_table.value.empty
     fs.state_add.clicks += 1
     fs.state_add.clicks += 1
-    cols = ["Name", "Line", "BE (eV)", "Source", "Note"]
+    cols = ["Name", "Line", "Group", "BE (eV)", "Source", "Note"]
     fs.state_table.value = pd.DataFrame(
-        [["PS4^3-", "", "", "", "my reference"], ["  Li2S ", None, None, None, None], ["", "", "", "", ""]], columns=cols, dtype=object
+        [["PS4^3-", "", "", "", "", "my reference"], ["  Li2S ", None, None, None, None, None], ["", "", "", "", "", ""]],
+        columns=cols, dtype=object,
     )
     fs.state_save.clicks += 1
     assert store.list_state_names() == [StateName("PS4^3-", "my reference"), StateName("Li2S", "")]
@@ -384,7 +385,7 @@ def test_survey_peaks_are_labelled_and_the_library_suggests_names(app: KabalApp)
     fs.suggest_use.clicks += 1
     assert store.fit_model(aid, sec.current_region).components[0].state == "Li2S-test" and not fs.suggest_use.visible
     fs.states_btn.clicks += 1
-    assert list(fs.state_table.value.columns) == ["Name", "Line", "BE (eV)", "Source", "Note"]
+    assert list(fs.state_table.value.columns) == ["Name", "Line", "Group", "BE (eV)", "Source", "Note"]
     assert "srdata.nist.gov/xps" in fs.nist_link.object
 
 

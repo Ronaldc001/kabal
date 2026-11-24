@@ -40,7 +40,8 @@ from kabal.core.xps.identify import NIST_XPS_LABEL, NIST_XPS_URL
 from kabal.core.xps.line_match import line_base
 from kabal.core.xps.lineshapes import LA_EXP_BOUNDS, LA_M_BOUNDS, SHAPE_LABELS
 from kabal.core.xps.state_seed import SEED_WINDOW_EV, SEED_WINDOW_MAX_EV
-from kabal.core.xps.states import StateName, unique_names
+from kabal.core.xps.states import StateName, strip_latex, unique_names
+from kabal.core.xps.warning_summary import dedupe, is_note, summarize
 from kabal.storage.xps import SEED_SEP, XpsStoreError
 from kabal.ui.style import SEGMENTED_CSS
 from kabal.ui.xps_fit_templates import FitTemplateBox
@@ -109,6 +110,8 @@ CONTROL_HELP = {
     "m (eV). α and β must exceed 0.5. The area is integrated over the centre ± 20 × FWHM. Tick Fix to keep a value during the fit.",
     "center_link": "Free: fitted (within ± the window when seeded). Locked: kept at its value. Linked: kept at a fixed offset from "
     "another component (a known chemical shift).",
+    "center_range": "Range: the lowest and highest centre a free peak may take (calibrated axis), or ± a half-width around the library "
+    "energy: the same as \"± eV\" in the table. Empty = anywhere in the fit range.",
     "fwhm_link": "Min / Max: this component's own FWHM bounds (empty = the project's limits). Equals: the same width as another "
     "component.",
     "area_link": "Follows: keeps a fixed ratio to another component's area.",
@@ -167,7 +170,7 @@ CENTER_LOCKED = "locked"
 CENTER_LINKED = "linked"
 CENTER_MODES = (CENTER_FREE, CENTER_LOCKED, CENTER_LINKED)
 LINK_ARROW = "→ "
-STATE_COLUMNS = ["Name", "Line", "BE (eV)", "Source", "Note"]
+STATE_COLUMNS = ["Name", "Line", "Group", "BE (eV)", "Source", "Note"]
 DOUBLET_COLUMNS = ["Line", "Splitting", "Min (eV)", "Max (eV)", "Area ratio", "FWHM", "Max ×", "Source"]
 
 
@@ -344,6 +347,7 @@ class FitStep:
         self.stale_why: str | None = None
         self.selected: str | None = None
         self._state_names: list[str] = []
+        self.latex_names: list[str] = []
         self._library: list[StateName] = []
         self._loading = False
         self.last_seed_note = ""
@@ -404,6 +408,14 @@ class FitStep:
         self._seed_choice: dict[tuple[str, str], list[str]] = {}
         self._seed_note_ctx: tuple[str, str] | None = None
         self.seed_note = pn.pane.HTML("", margin=(4, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-fit-seed-note"])
+        # round 1124: cosmetic notes (how the library was read, a spelling that differs) are folded here, closed by default
+        self._seed_items: list[tuple[str, str]] = []  # (kind "note" | "warn", text) of the last seed / this region's library match
+        self._fit_notes: list[str] = []  # cosmetic messages of the fit checks
+        self.notes_card = pn.Card(
+            self.seed_note, title="Notes (0)", collapsed=True, visible=False, sizing_mode="stretch_width", margin=(8, 0, 0, 0),
+            css_classes=["kabal-xps-fit-notes"], header_background="#ffffff", active_header_background="#ffffff",
+            styles={"border": "1px solid #e3e1dc", "border-radius": "8px", "box-shadow": "none"}, button_css_classes=["kabal-xps-fit-notes-toggle"],
+        )  # fmt: skip
         self.seed_fallback_text = pn.pane.HTML("", margin=(4, 8, 0, 0), sizing_mode="stretch_width")
         self.seed_fallback_use = pn.widgets.Button(name="Use", button_type="primary", margin=(4, 8, 0, 0),
                                                    css_classes=["kabal-xps-fit-seed-fallback-use"])  # fmt: skip
@@ -491,6 +503,15 @@ class FitStep:
         self.center_ref = pn.widgets.Select(name="Follows", options=[OWN], css_classes=["kabal-xps-fit-center-ref"], **sel)
         self.center_offset = pn.widgets.FloatInput(name="Offset (eV)", value=0.0, step=0.1, width=100, margin=0)
         self.center_link_row = pn.Row(self.center_ref, self.center_offset, margin=(8, 0, 0, 0), visible=False)
+        # round 1124: the range a free centre may take (the same bound as the table's "± eV"), here as Min / Max or ± a half-width
+        rng = {"width": 90, "margin": (0, 8, 0, 0)}
+        self.center_lo = pn.widgets.TextInput(name="Min (eV)", css_classes=["kabal-xps-fit-center-min"], placeholder="any", **rng)
+        self.center_hi = pn.widgets.TextInput(name="Max (eV)", css_classes=["kabal-xps-fit-center-max"], placeholder="any", **rng)
+        self.center_win = pn.widgets.TextInput(name="or ± (eV)", css_classes=["kabal-xps-fit-center-window"], placeholder="any", **rng)
+        self.center_range_row = pn.Column(
+            pn.Row(self.center_lo, self.center_hi, self.center_win, margin=0), _help("center_range"), margin=(8, 0, 0, 0),
+            css_classes=["kabal-xps-fit-center-range"],
+        )  # fmt: skip
         self.comp_fwhm_lo = pn.widgets.TextInput(name="Min (eV)", width=90, margin=(0, 8, 0, 0), css_classes=["kabal-xps-fit-comp-fwhm-min"])
         self.comp_fwhm_hi = pn.widgets.TextInput(name="Max (eV)", width=90, margin=(0, 8, 0, 0), css_classes=["kabal-xps-fit-comp-fwhm-max"])
         self.fix_fwhm = pn.widgets.Checkbox(name="locked", margin=(24, 0, 0, 0), css_classes=["kabal-xps-fit-fix-fwhm"])
@@ -520,12 +541,19 @@ class FitStep:
 
         grid = {"margin": (16, 0, 0, 0), "flex_wrap": "wrap", "sizing_mode": "stretch_width", "gap": "16px 24px"}
         self.advanced = pn.FlexBox(
-            cell("Centre", self.center_mode, self.center_link_row, _help("center_link"), css="centre"),
+            cell("Centre", self.center_mode, self.center_link_row, self.center_range_row, _help("center_link"), css="centre"),
             cell("FWHM", pn.Row(self.comp_fwhm_lo, self.comp_fwhm_hi, self.fix_fwhm, margin=0), pn.Row(self.fwhm_ref, margin=(8, 0, 0, 0)),
                  _help("fwhm_link"), css="fwhm"),
             cell("Area", pn.Row(self.area_ref, self.area_ratio, margin=0), self.fix_area, _help("area_link"), css="area"),
             cell("Doublet", self.doublet, self.doublet_info, _help("doublet"), self.split_row, css="doublet"),
             css_classes=["kabal-xps-fit-advanced"], **grid,
+        )  # fmt: skip
+        # round 1124: the constraints (centre range and links, FWHM, area, doublet) are advanced: collapsed until asked for
+        self.advanced_card = pn.Card(
+            self.advanced, _help("fixed"), title="Advanced constraints", collapsed=True, sizing_mode="stretch_width", margin=(16, 0, 0, 0),
+            css_classes=["kabal-xps-fit-advanced-card"], header_background="#ffffff", active_header_background="#ffffff",
+            styles={"border": "1px solid #e3e1dc", "border-radius": "8px", "box-shadow": "none"},
+            button_css_classes=["kabal-xps-fit-advanced-toggle"],
         )  # fmt: skip
         self.details = pn.Column(
             pn.Row(self.detail_title, pn.layout.HSpacer(), self.remove_btn, margin=0, sizing_mode="stretch_width",
@@ -537,7 +565,7 @@ class FitStep:
                      _help("shape"), css="shape"),
                 **grid,
             ),
-            self.la_row, self.advanced, _help("fixed"),
+            self.la_row, self.advanced_card,
             margin=(16, 0, 0, 0), sizing_mode="stretch_width", visible=False, css_classes=["kabal-xps-fit-details"], styles=CARD,
         )  # fmt: skip
         self.metrics = pn.pane.HTML("", margin=0, sizing_mode="stretch_width", css_classes=["kabal-xps-fit-metrics"])
@@ -591,10 +619,22 @@ class FitStep:
         self.doublet_save = pn.widgets.Button(name="Save", button_type="primary", margin=(6, 8, 0, 0), css_classes=["kabal-xps-doublet-save"])
         self.doublet_reset = pn.widgets.Button(name="Factory values", button_type="light", margin=(6, 8, 0, 0))
         self.doublet_close = pn.widgets.Button(name="Close", button_type="light", margin=(6, 0, 0, 0))
+        self._doublet_plan: list[dict[str, Any]] = []
+        self.doublet_ask_text = pn.pane.HTML("", margin=(0, 0, 4, 0), sizing_mode="stretch_width")
+        self.doublet_scope = pn.widgets.RadioBoxGroup(name="Apply to", options={}, inline=True, margin=(0, 0, 4, 0),
+                                                      css_classes=["kabal-xps-doublet-scope"])  # fmt: skip
+        self.doublet_apply = pn.widgets.Button(name="Apply", margin=(0, 8, 0, 0), stylesheets=[OUTLINE_CSS], css_classes=["kabal-xps-doublet-apply"])
+        self.doublet_keep = pn.widgets.Button(name="Keep fits as they are", margin=0, stylesheets=[QUIET_CSS],
+                                              css_classes=["kabal-xps-doublet-keep"])  # fmt: skip
+        self.doublet_ask = pn.Column(
+            self.doublet_ask_text, self.doublet_scope, pn.Row(self.doublet_apply, self.doublet_keep, margin=0), visible=False,
+            margin=(8, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-doublet-ask"],
+            styles={"background": "#fef3c7", "border": "1px solid #f59e0b", "border-radius": "8px", "padding": "8px 12px"},
+        )  # fmt: skip
         self.doublet_popover = pn.Column(
             pn.pane.HTML("<div style='font-size:14px; font-weight:700; color:#1f3a5f;'>Doublet table (this project)</div>", margin=0),
             self.doublet_table, _help("doublet_table"),
-            pn.Row(self.doublet_add, self.doublet_save, self.doublet_reset, self.doublet_close, margin=0),
+            pn.Row(self.doublet_add, self.doublet_save, self.doublet_reset, self.doublet_close, margin=0), self.doublet_ask,
             visible=False, sizing_mode="stretch_width", margin=(8, 0, 0, 0), css_classes=["kabal-xps-doublet-popover"],
             styles={"background": "#ffffff", "border": "1px solid #e3e1dc", "border-radius": "8px", "padding": "10px",
                     "box-shadow": "0 8px 24px rgba(15, 23, 42, 0.12)", "max-height": "none"},
@@ -603,15 +643,20 @@ class FitStep:
         # ---- the chemical-state names (project setting)
         self.state_table = pn.widgets.Tabulator(
             pd.DataFrame(columns=STATE_COLUMNS), show_index=False, sizing_mode="stretch_width", theme="simple", layout="fit_columns",
-            css_classes=["kabal-xps-state-table"], groupby=["Line"],  # round 1122g (B c): grouped by line
+            css_classes=["kabal-xps-state-table"], groupby=["Line", "Group"],  # round 1124: by line, then by group
             header_tooltips={
-                "Name": "As you want it shown (e.g. PS4^3-, Li2S, Ti–O)",
-                "Line": "Optional: the line of the energy (e.g. S 2p); the same name may have one row per line",
+                "Name": "As you want it shown, plain text (e.g. PS4^3-, Li2S, TiO2, Ti-O): subscripts and charges are typeset for you",
+                "Line": "The line of the energy (e.g. O 1s); required with an energy. The same name may have one row per line; "
+                "two names of one line may share an energy",
+                "Group": "Optional: the element or phase this entry belongs to (V, Ti, CEI, electrolyte …); it sorts the list and the seed checklist",
                 "BE (eV)": "Optional: a reference binding energy (calibrated axis) you take from the literature or a reference sample",
                 "Source": "Required with an energy: where it comes from (paper, reference sample, NIST SRD 20 entry …)",
                 "Note": "Optional",
             },
         )  # fmt: skip
+        self.state_filter = pn.widgets.TextInput(name="Filter", placeholder="Filter by name, line, group or source", margin=(8, 0, 0, 0),
+                                                 width=320, css_classes=["kabal-xps-state-filter"], stylesheets=[HIDE_LABEL_CSS])  # fmt: skip
+        self.state_table.add_filter(pn.bind(self._state_filter, text=self.state_filter))
         self.nist_link = pn.pane.HTML(
             HELP.format(f"Reference energies: <a href='{NIST_XPS_URL}' target='_blank' rel='noopener'>{NIST_XPS_LABEL}</a> "
                         "(choose “Data for One Element”). No chemical-state energy is built into the app."),
@@ -622,7 +667,7 @@ class FitStep:
         self.state_close = pn.widgets.Button(name="Close", button_type="light", margin=(6, 0, 0, 0))
         self.state_popover = pn.Column(
             pn.pane.HTML("<div style='font-size:14px; font-weight:700; color:#1f3a5f;'>Chemical states (this project)</div>", margin=0),
-            self.state_table, _help("state_list"), self.nist_link, pn.Row(self.state_add, self.state_save, self.state_close, margin=0),
+            self.state_filter, self.state_table, _help("state_list"), self.nist_link, pn.Row(self.state_add, self.state_save, self.state_close, margin=0),
             visible=False, sizing_mode="stretch_width", margin=(8, 0, 0, 0), css_classes=["kabal-xps-state-popover"],
             styles={"background": "#ffffff", "border": "1px solid #e3e1dc", "border-radius": "8px", "padding": "10px",
                     "box-shadow": "0 8px 24px rgba(15, 23, 42, 0.12)"},
@@ -646,19 +691,21 @@ class FitStep:
                                     styles=CARD)  # fmt: skip
         self._color_pickers: dict[str, Any] = {}
         # two groups: the actions (left) and the quiet settings (right); when the card is narrow the settings group wraps as a whole
-        actions = pn.FlexBox(self.fit_btn, self.detect_btn, self.weak, self.seed_btn, self.add_btn, self.place_btn, margin=0,
+        # round 1124: ONE row of primary actions (Fit, Detect peaks, Seed, + Add, Place peak, ⋯); the quiet options (Weak signal, the two
+        # project tables, the constraint columns) sit on a second, smaller row
+        actions = pn.FlexBox(self.fit_btn, self.detect_btn, self.seed_btn, self.add_btn, self.place_btn, self.more_menu, margin=0,
                              flex_wrap="wrap", align_items="center", gap="8px", css_classes=["kabal-xps-fit-actions"])  # fmt: skip
-        settings = pn.FlexBox(self.doublets_btn, self.states_btn, self.constraints_btn, self.more_menu, margin=0, flex_wrap="nowrap",
-                              align_items="center", gap="4px", css_classes=["kabal-xps-fit-settings"])  # fmt: skip
-        self.toolbar = pn.FlexBox(
-            actions, settings, margin=0, flex_wrap="wrap", align_items="center", justify_content="space-between",
-            sizing_mode="stretch_width", css_classes=["kabal-xps-fit-toolbar"], gap="8px 16px",
+        settings = pn.FlexBox(self.weak, self.doublets_btn, self.states_btn, self.constraints_btn, margin=0, flex_wrap="wrap",
+                              align_items="center", gap="4px 8px", css_classes=["kabal-xps-fit-settings"])  # fmt: skip
+        self.toolbar = pn.Column(
+            actions, pn.Column(settings, margin=(8, 0, 0, 0), sizing_mode="stretch_width"), margin=0,
+            sizing_mode="stretch_width", css_classes=["kabal-xps-fit-toolbar"],
         )  # fmt: skip
         self.panel = pn.Column(
             self.toolbar, self.buttons_help, self.detect_ask, self.clear_ask, self.doublet_popover, self.state_popover,
-            pn.Column(self.seed_choose_box, self.seed_fallback, self.seed_note, margin=(16, 0, 0, 0), sizing_mode="stretch_width"),
+            pn.Column(self.seed_choose_box, self.seed_fallback, margin=(16, 0, 0, 0), sizing_mode="stretch_width"),
             self.lines_row,
-            self.table, self.table_help, self.details, self.quality, self.warn_line, self.templates.panel, self.colors_box, self.undo.panel,
+            self.table, self.table_help, self.details, self.quality, self.warn_line, self.notes_card, self.templates.panel, self.colors_box, self.undo.panel,
             margin=(16, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-step-fit"],
         )  # fmt: skip
 
@@ -681,6 +728,8 @@ class FitStep:
         self.doublet_save.on_click(lambda _e: self.s._safe(self.save_doublet_table))
         self.doublet_reset.on_click(lambda _e: self.s._safe(self.reset_doublet_table))
         self.doublet_add.on_click(lambda _e: self.s._safe(self._add_doublet_row))
+        self.doublet_apply.on_click(lambda _e: self.s._safe(self.apply_doublet_plan))
+        self.doublet_keep.on_click(lambda _e: setattr(self.doublet_ask, "visible", False))
         self.states_btn.on_click(lambda _e: self.s._safe(self.toggle_state_table))
         self.constraints_btn.on_click(lambda _e: self.s._safe(lambda: self.set_constraints_visible(not self.show_constraints)))
         self.state_add.on_click(lambda _e: self.s._safe(self._add_state_row))
@@ -696,6 +745,9 @@ class FitStep:
             w.param.watch(lambda _e: self.s._safe(self._on_limits_edit), "value")
         for w in (self.comp_fwhm_lo, self.comp_fwhm_hi):
             w.param.watch(lambda _e: self.s._safe(self._on_comp_fwhm_edit), "value")
+        for w in (self.center_lo, self.center_hi):
+            w.param.watch(lambda _e: self.s._safe(self._on_center_bounds_edit), "value")
+        self.center_win.param.watch(lambda _e: self.s._safe(self._on_center_window_edit), "value")
         self.models.param.watch(lambda _e: self.s._safe(self._on_model_choice), "value")
         self.table.param.watch(self._on_selection, "selection")
         self.remove_btn.on_click(lambda _e: self.s._safe(self.remove_selected))
@@ -827,24 +879,52 @@ class FitStep:
             if not opts:
                 opts = {f"{ln}{SEED_SEP}{n}": f"{ln}{SEED_SEP}{n}" for ln, m in matches.items() if m.states for n in m.names()}
         names = list(opts.values())
+        groups = {(line_base(r.line), r.name.casefold()): r.group for r in store.list_state_names() if r.group}
+        group_of: dict[str, str] = {}
+        for label, value in opts.items():
+            ln, nm = label.split(SEED_SEP, 1) if SEED_SEP in label else (own, label)
+            if (line_base(ln), nm.casefold()) in groups:
+                group_of[value] = groups[(line_base(ln), nm.casefold())]
         self._loading = True
         try:
             prev = self._seed_choice.get((aid, key))
             self.seed_choose.own_line = own
+            self.seed_choose.group_of = group_of
             self.seed_choose.options = opts
             self.seed_choose.value = [n for n in names if prev is None or n in prev]
         finally:
             self._loading = False
         self.seed_choose_box.visible = bool(names)
         if (aid, key) != self._seed_note_ctx:  # another region: its own library warnings (the seed notes belong to the last seed)
-            self.seed_note.object = self._warn_html(match.warnings)
+            self._seed_items = [("warn", w) for w in match.warnings]
+            self._render_notes()
         self._seed_note_ctx = (aid, key)
 
-    @staticmethod
-    def _warn_html(warnings: list[str]) -> str:
-        return "".join(
-            f"<div class='kabal-xps-fit-seed-warn' style='font-size:12px; color:#b45309;'>⚠ {html.escape(w)}.</div>" for w in warnings
-        )
+    def _render_notes(self) -> None:
+        """The Notes card: the seed's notes and library warnings plus the cosmetic fit messages, each once (repeats read ``(×n)``),
+        closed by default; the title carries the count (round 1124)."""
+        items = [*self._seed_items, *(("warn", t) for t in self._fit_notes)]
+
+        def key(text: str) -> str:
+            return " ".join(text.casefold().split()).rstrip(".")
+
+        counts: dict[str, int] = {}
+        for _kind, text in items:
+            counts[key(text)] = counts.get(key(text), 0) + 1
+        rows, seen = [], set()
+        for kind, text in items:
+            k = key(text)
+            if not k or k in seen:
+                continue
+            seen.add(k)
+            more = f" (×{counts[k]})" if counts[k] > 1 else ""
+            if kind == "warn":
+                rows.append(f"<div class='kabal-xps-fit-seed-warn' style='font-size:12px; color:#b45309;'>⚠ {html.escape(text)}{more}.</div>")
+            else:
+                rows.append(f"<div style='font-size:12px; color:#475569;'>{html.escape(text)}{more}.</div>")
+        self.seed_note.object = "".join(rows)
+        self.notes_card.title = f"Notes ({len(rows)})"
+        self.notes_card.visible = bool(rows)
 
     def seed(self, by_energy: bool = False) -> None:
         self.detect_ask.visible = False
@@ -852,10 +932,8 @@ class FitStep:
         store, aid, key = self._ctx
         out = store.seed_states(aid, key, self.window, chosen=None if by_energy else self._chosen(), by_energy=by_energy)
         res, skipped = out.result, out.skipped
-        self.seed_note.object = (
-            "".join(f"<div style='font-size:12px; color:#475569;'>{html.escape(t)}.</div>" for t in out.notes)
-            + self._warn_html(out.warnings)
-        )  # fmt: skip
+        self._seed_items = [("note", t) for t in out.notes] + [("warn", w) for w in out.warnings]
+        self._render_notes()
         self._seed_note_ctx = (aid, key)
         model = store.fit_model(aid, key)
         names = {c.cid: c.name for c in model.components}
@@ -872,8 +950,15 @@ class FitStep:
             bits.append("Left out: " + "; ".join(skipped) + ".")
         bits.extend(f"{t}." for t in out.notes)
         bits.extend(f"⚠ {w}." for w in out.warnings)
-        self.last_seed_note = " ".join(bits)
-        self.s._notify("success" if res.ok and not skipped and not out.warnings else "warning", self.last_seed_note)
+        self.last_seed_note = " ".join(bits)  # everything said; the toast is the short form (round 1124)
+        split = summarize(out.warnings)
+        short = bits[:1] + [b for b in bits[1:] if b.startswith(("Not significant", "Left out"))]
+        short.extend(f"⚠ {w}." for w in split.problems[:3])
+        if len(split.problems) > 3:
+            short.append(f"…and {len(split.problems) - 3} more problems (under the table).")
+        if split.n_notes + len(out.notes):
+            short.append(f"Notes ({split.n_notes + len(out.notes)}) are folded under the table.")
+        self.s._notify("success" if res.ok and not skipped and not split.problems else "warning", " ".join(short))
         if res.ok:
             self._warn_axis()
         self.selected = None
@@ -1258,6 +1343,41 @@ class FitStep:
             raise
         self.s._draw()
 
+    def _on_center_bounds_edit(self) -> None:
+        """Min / Max of a free centre typed in the details grid (round 1124; shown on the plot's axis like the Centre column)."""
+        if self._loading or self.selected is None:
+            return
+        vals = []
+        for w in (self.center_lo, self.center_hi):
+            v = None if self._blank(w.value) else _num(w.value)
+            if v is None and not self._blank(w.value):
+                self._fill_details()
+                raise XpsStoreError("Centre range: type a number of eV, or leave the box empty (any).")
+            vals.append(v)
+        shift = self._shift()
+        try:
+            store, aid, key = self._ctx
+            store.set_center_bounds(aid, key, self.selected, *(None if v is None else v - shift for v in vals))
+        except XpsStoreError:
+            self._fill_details()
+            raise
+        self.s._draw()
+
+    def _on_center_window_edit(self) -> None:
+        """± half-width of a free centre's range typed in the details grid (the table's "± eV")."""
+        if self._loading or self.selected is None:
+            return
+        v = None if self._blank(self.center_win.value) else _num(self.center_win.value)
+        try:
+            if v is None and not self._blank(self.center_win.value):
+                raise XpsStoreError("Centre range: type a number of eV, or leave the box empty (any).")
+            store, aid, key = self._ctx
+            store.set_center_window(aid, key, self.selected, v)
+        except XpsStoreError:
+            self._fill_details()
+            raise
+        self.s._draw()
+
     def fix_splitting(self) -> None:
         if self.selected is None or self.split_from.value not in self._split_sources:
             raise XpsStoreError("Choose a fit to take the splitting from.")
@@ -1373,14 +1493,26 @@ class FitStep:
                 return (0, order[b], "")
             return (1, 0, b) if b else (2, 0, "")
 
-        ranked = sorted(rows, key=rank)  # stable: the order inside a line is kept
+        ranked = sorted(rows, key=lambda r: (*rank(r), r.group == "", r.group.casefold()))  # stable: the order inside a group is kept
         self.state_table.value = pd.DataFrame(
-            [[r.name, r.line, "" if r.be_eV is None else f"{r.be_eV:g}", r.source, r.note] for r in ranked],
+            [[r.name, r.line, r.group, "" if r.be_eV is None else f"{r.be_eV:g}", r.source, r.note] for r in ranked],
             columns=STATE_COLUMNS, dtype=object,
         )  # fmt: skip
 
+    @staticmethod
+    def _state_filter(df: pd.DataFrame, text: str = "") -> pd.DataFrame:
+        """The rows of the library editor whose name, line, group or source contains the typed text (case ignored)."""
+        t = (text or "").strip().casefold()
+        if not t:
+            return df
+        cols = [c for c in ("Name", "Line", "Group", "Source") if c in df.columns]
+        mask = pd.Series(False, index=df.index)
+        for c in cols:
+            mask |= df[c].astype(str).str.casefold().str.contains(t, regex=False)
+        return df[mask]
+
     def _add_state_row(self) -> None:
-        extra = pd.DataFrame([["", "", "", "", ""]], columns=STATE_COLUMNS, dtype=object)
+        extra = pd.DataFrame([["", "", "", "", "", ""]], columns=STATE_COLUMNS, dtype=object)
         self.state_table.value = pd.concat([self.state_table.value, extra], ignore_index=True)
 
     def table_states(self) -> list[StateName]:
@@ -1391,20 +1523,28 @@ class FitStep:
             return "" if s.lower() == "nan" else " ".join(s.split())
 
         out = []
+        self.latex_names = []
         for _, r in self.state_table.value.iterrows():
-            name = text(r["Name"])
+            name, changed = strip_latex(text(r["Name"]))
+            name = " ".join(name.split())
+            if changed and name:
+                self.latex_names.append(f"{text(r['Name'])} → {name}")
             if not name:
                 continue
             raw = text(r["BE (eV)"])
             be = _num(raw) if raw else None
             if raw and be is None:
                 raise XpsStoreError(f"{name}: type the binding energy as a number of eV.")
-            out.append(StateName(name, text(r["Note"]), text(r["Line"]), be, text(r["Source"])))
+            out.append(StateName(name, text(r["Note"]), text(r["Line"]), be, text(r["Source"]), text(r["Group"])))
         return out
 
     def save_state_table(self) -> None:
         store, _aid, _key = self._ctx
-        self._fill_state_table(store.save_state_names(self.table_states()))
+        rows = self.table_states()
+        self._fill_state_table(store.save_state_names(rows))
+        if self.latex_names:  # once per save: LaTeX is not needed, the app typesets plain names itself
+            self.s._notify("warning", "LaTeX removed from the name(s): " + "; ".join(self.latex_names)
+                           + ". Type plain text (TiO2, Ti-O); subscripts and charges are typeset for you.")  # fmt: skip
         self.s._notify("success", "Chemical-state names saved for this project.")
         self.s._draw()
 
@@ -1513,10 +1653,36 @@ class FitStep:
         return out
 
     def save_doublet_table(self) -> None:
-        store, _aid, _key = self._ctx
-        store.save_line_defaults(self.table_doublets())
+        store, aid, _key = self._ctx
+        old = store.list_line_defaults()
+        new = store.save_line_defaults(self.table_doublets())
         self.s._notify("success", "Doublet table saved for this project.")
+        plan = store.doublet_update_plan(store.changed_doublet_lines(old, new), aid)
+        if plan:  # round 1124: the edit must also reach the doublets that exist: ask
+            self._doublet_plan = plan
+            n_this, n_all = sum(p["this"] for p in plan), sum(p["all"] for p in plan)
+            lines = ", ".join(p["line"] for p in plan)
+            self.doublet_ask_text.object = (
+                f"<div style='font-size:12.5px; color:#7c4a03;'>Apply to the {n_all} existing doublet{'s' if n_all != 1 else ''} of "
+                f"{html.escape(lines)}? Their fits are marked outdated (press Fit again).</div>"
+            )
+            self.doublet_scope.options = {f"This sample ({n_this})": "this", f"All samples ({n_all})": "all"}
+            self.doublet_scope.value = "this" if n_this else "all"
+            self.doublet_ask.visible = True
+        else:
+            self.doublet_ask.visible = False
         self.s._draw()
+
+    def apply_doublet_plan(self) -> None:
+        """"Apply" of the question after a doublet-table save: the changed rows reach this sample's / every sample's doublets."""
+        store, aid, _key = self._ctx
+        plan, self._doublet_plan = self._doublet_plan, []
+        n = store.apply_doublet_update([p["line"] for p in plan], aid, self.doublet_scope.value == "all")
+        self.doublet_ask.visible = False
+        self.selected = None
+        self.s._notify("success", f"{n} doublet{'s' if n != 1 else ''} updated; their fits are outdated: press Fit.")
+        self.s._draw()
+        self.s._library_changed()
 
     def reset_doublet_table(self) -> None:
         store, _aid, _key = self._ctx
@@ -1733,6 +1899,12 @@ class FitStep:
             self.fix_mix.value, self.fix_area.value = comp.fix_mix, comp.fix_area
             self.center_mode.value = CENTER_LINKED if comp.center_ref else (CENTER_LOCKED if comp.fix_center else CENTER_FREE)
             self.center_link_row.visible = comp.center_ref is not None
+            self.center_range_row.visible = comp.center_ref is None and not comp.fix_center  # only a free centre has a range
+            shift = self._shift()
+            self.center_lo.value = "" if comp.center_min is None else f"{comp.center_min + shift:.3f}".rstrip("0").rstrip(".")
+            self.center_hi.value = "" if comp.center_max is None else f"{comp.center_max + shift:.3f}".rstrip("0").rstrip(".")
+            self.center_win.value = ("" if comp.center_min is None or comp.center_max is None
+                                     else f"{(comp.center_max - comp.center_min) / 2:.3f}".rstrip("0").rstrip("."))  # fmt: skip
             lim = self._limits()
             self.comp_fwhm_lo.placeholder = f"project {lim.fwhm_min:g}" if lim else ""
             self.comp_fwhm_hi.placeholder = f"project {lim.fwhm_max:g}" if lim else ""
@@ -1790,12 +1962,17 @@ class FitStep:
             logger.exception("XPS: the centre / line check could not run")
             far, wrong = [], []
         extra += [("kabal-xps-fit-far", w) for w in far] + [("kabal-xps-fit-line-warn", w) for w in wrong]
-        rows = [*extra, *(("kabal-xps-fit-warn", w) for w in warns)]
+        all_rows = [*extra, *(("kabal-xps-fit-warn", w) for w in warns)]
+        # round 1124: problems stay in view, once each; cosmetic notes are folded into "Notes (n)"
+        rows = [(c, w) for c, w in all_rows if not is_note(w)]
+        merged = dedupe([w for _c, w in rows])
+        self._fit_notes = [w for _c, w in all_rows if is_note(w)]
+        self._render_notes()
         self.warn_line.object = "".join(
-            f"<div class='{cls}' style='font-size:12.5px; line-height:1.4; color:#b45309; max-width:110ch;'>⚠ {html.escape(w)}</div>"
-            for cls, w in rows
+            f"<div class='kabal-xps-fit-warn' style='font-size:12.5px; line-height:1.4; color:#b45309; max-width:110ch;'>⚠ {html.escape(w)}</div>"
+            for w in merged
         )  # fmt: skip
-        level, line = fit_verdict(self.result, self.stale, len(self.model.components), [w for _c, w in rows])
+        level, line = fit_verdict(self.result, self.stale, len(self.model.components), merged)
         self.quality_header.object = verdict_header(level, line)
 
     def _fill_metrics_body(self, bg_message: str) -> list[str]:

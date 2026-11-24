@@ -92,6 +92,9 @@ def test_visual_step3_redesign(page: Page, g_server: str) -> None:
     assert "Fit quality" in _deep_text(page, ".kabal-xps-fit-quality-header")
     _shot(page, ".kabal-xps-card", "xps_1122g_step3.png")
     _shot(page, ".kabal-xps-fit-details", "xps_1122g_details.png")
+    page.locator(".kabal-xps-fit-advanced-toggle").first.click()  # round 1124: the constraints are collapsed until asked for
+    visual_wait.idle(page)
+    _shot(page, ".kabal-xps-fit-details", "xps_1122g_details_open.png")
     details = _deep_text(page, ".kabal-xps-fit-details").upper()
     assert all(t in details for t in ("CHEMICAL STATE", "LINE SHAPE", "CENTRE", "FWHM", "AREA", "DOUBLET")), details
     _shot(page, ".kabal-xps-templates", "xps_1122g_templates.png")

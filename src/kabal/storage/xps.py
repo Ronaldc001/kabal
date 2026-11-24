@@ -1631,6 +1631,26 @@ class XpsStore:
             comp.center = min(max(comp.center, comp.center_min), comp.center_max)
         return self.set_fit_model(entry_id, key, model)
 
+    def set_center_bounds(self, entry_id: str, key: str, cid: str, lo: float | None, hi: float | None) -> XpsAcquisition:
+        """Round 1124: the lowest / highest centre (on the fit's own axis, as stored) a free centre may take, typed as Min / Max;
+        ``None`` on a side = unbounded there. The centre is pulled inside. ``set_center_window`` is the same bound as ± a half-width."""
+        model = self.fit_model(entry_id, key)
+        comp = model.by_id(cid)
+        if comp is None:
+            raise XpsStoreError("That component no longer exists.")
+        for v in (lo, hi):
+            if v is not None and not math.isfinite(float(v)):
+                raise XpsStoreError("Centre range: type a number of eV, or leave the box empty.")
+        if lo is not None and hi is not None and not lo < hi:
+            raise XpsStoreError("Centre range: Min must be lower than Max.")
+        comp.center_min = None if lo is None else float(lo)
+        comp.center_max = None if hi is None else float(hi)
+        if comp.center_min is not None:
+            comp.center = max(comp.center, comp.center_min)
+        if comp.center_max is not None:
+            comp.center = min(comp.center, comp.center_max)
+        return self.set_fit_model(entry_id, key, model)
+
     def set_fwhm_bounds(self, entry_id: str, key: str, cid: str, fwhm_min: float | None, fwhm_max: float | None) -> XpsAcquisition:
         """A component's FWHM bounds typed by the user (``None`` = the project's limit on that side); a template keeps typed bounds."""
         model = self.fit_model(entry_id, key)
@@ -1790,6 +1810,18 @@ class XpsStore:
         self._write_templates([*rows, t])
         logger.info("XPS: fit template '%s' saved from %s %s", t.name, entry_id, key)
         return t
+
+    def rename_fit_template(self, name: str, new_name: str) -> FitTemplate:
+        """Round 1124: a template under another name (same states, line, constraints); fits made with it are not touched (a fit keeps
+        its own model; nothing links it back to the template)."""
+        rows = self.list_fit_templates()
+        old = self.fit_template(name)
+        why = validate_template_name(new_name, [t.name for t in rows if t.name != old.name])
+        if why:
+            raise XpsStoreError(why)
+        renamed = replace(old, name=clean_template_name(new_name))
+        self._write_templates([renamed if t.name == old.name else t for t in rows])
+        return renamed
 
     def delete_fit_template(self, name: str) -> None:
         rows = self.list_fit_templates()
@@ -1985,7 +2017,7 @@ class XpsStore:
         """Store the list (validated). A name that components still carry cannot be removed or renamed: they would lose it."""
         clean = [
             StateName(clean_state_name(r.name), " ".join((r.note or "").split()), clean_state_name(r.line), r.be_eV,
-                      " ".join((r.source or "").split()))
+                      " ".join((r.source or "").split()), clean_state_name(r.group))
             for r in rows
         ]  # fmt: skip
         why = validate_state_names(clean)
@@ -2631,6 +2663,65 @@ class XpsStore:
                 "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('xps_line_defaults', ?)", [json.dumps([d.to_dict() for d in rows])]
             )
         return rows
+
+    # ---- round 1124: a doublet-table edit reaching the doublets that already exist
+
+    @staticmethod
+    def changed_doublet_lines(old: list[DoubletDefault], new: list[DoubletDefault]) -> list[DoubletDefault]:
+        """The rows of ``new`` whose values (splitting, bounds, ratio, FWHM policy, broader-partner limit) differ from the same line's
+        row in ``old`` (a line new to the table is not a change: no doublet follows it yet)."""
+        before = {line_base(d.line).casefold(): d for d in old}
+        out = []
+        for d in new:
+            o = before.get(line_base(d.line).casefold())
+            if o is not None and {**o.to_dict(), "source": ""} != {**d.to_dict(), "source": ""}:
+                out.append(d)
+        return out
+
+    def _doublet_users(self, line: str, entry_id: str | None) -> list[tuple[str, str, str]]:
+        """``(sample, region key, component id)`` of the doublet components on ``line`` that follow the table: all samples, or only
+        ``entry_id``. A doublet whose splitting was fixed from another fit, or one set to singlet by hand, does not follow it."""
+        out = []
+        for entry in self.list_acquisitions():
+            if entry_id is not None and entry.acq_id != entry_id:
+                continue
+            for key in (entry.sample_settings.get("fits") or {}):
+                try:
+                    region = self.region_line(entry.acq_id, key)
+                    model = self.fit_model(entry.acq_id, key)
+                except XpsStoreError:
+                    continue
+                for c in model.components:
+                    if c.doublet and c.splitting_source is None and c.peak_kind != "singlet" and same_line(component_line(c, region), line):
+                        out.append((entry.acq_id, key, c.cid))
+        return out
+
+    def doublet_update_plan(self, changed: list[DoubletDefault], entry_id: str) -> list[dict[str, Any]]:
+        """For each changed row: ``{"line", "this" (doublets of ``entry_id``), "all" (of every sample)}``; rows nobody uses are left out."""
+        plan = []
+        for d in changed:
+            n_all = len(self._doublet_users(d.line, None))
+            if n_all:
+                plan.append({"line": d.line, "this": len(self._doublet_users(d.line, entry_id)), "all": n_all})
+        return plan
+
+    def apply_doublet_update(self, lines: list[str], entry_id: str, all_samples: bool) -> int:
+        """Give the existing doublets of ``lines`` the doublet table's values now stored (this sample, or every sample). Their fits are
+        marked outdated (a stored result stays until the next Fit). Returns the number of doublets changed."""
+        done = 0
+        for line in lines:
+            row = self.line_doublet(line)
+            if row is None:
+                continue
+            by_region: dict[tuple[str, str], set[str]] = {}
+            for aid, key, cid in self._doublet_users(line, None if all_samples else entry_id):
+                by_region.setdefault((aid, key), set()).add(cid)
+            for (aid, key), cids in by_region.items():
+                model = self.fit_model(aid, key)
+                model = FitModel([c.apply_doublet(row) if c.cid in cids else c for c in model.components])
+                self.set_fit_model(aid, key, model)
+                done += len(cids)
+        return done
 
     def reset_line_defaults(self) -> list[DoubletDefault]:
         with self.catalog.lock:
