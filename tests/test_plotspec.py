@@ -503,7 +503,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "pass_energy": 27.0, "xps_analysis": "", "x_order": "path", "reverse": False, "path_direction": "charge_first", "y_mode": "relative",
             "y_ref": "state:Li2S",
         },
-        "display": {"chart": "bars", "show_grid": False},
+        "display": {"chart": "bars", "missing": "nd", "show_bound": False, "show_grid": False},  # 1122c: missing / show_bound
     },
 }
 
