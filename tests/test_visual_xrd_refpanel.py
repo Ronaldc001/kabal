@@ -69,6 +69,7 @@ def test_visual_cascade_sqrt_sticks_and_guide_lines(page: Page, ux_server: str, 
     visual_wait.idle(page)
     for name in ("Alpha_1123i", "Beta_1123i"):
         _pick_guide(page, name)
+    visual_wait.open_section(page, "kabal-xrd-cmp-sec-display")  # 1124 night: Display is folded by default; the ×5 field is inside
     box = page.locator(".kabal-xrd-yscale input").first
     box.fill("5")
     box.press("Enter")
