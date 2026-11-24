@@ -44,6 +44,7 @@ from kabal.core.xps.states import StateName, strip_latex, unique_names
 from kabal.core.xps.warning_summary import dedupe, is_note, summarize
 from kabal.storage.xps import SEED_SEP, XpsStoreError
 from kabal.ui.style import SEGMENTED_CSS
+from kabal.ui.xps_diagnose import DiagnosePanel
 from kabal.ui.xps_fit_templates import FitTemplateBox
 from kabal.ui.xps_fit_widgets import (
     CARD,
@@ -171,6 +172,17 @@ CENTER_LINKED = "linked"
 CENTER_MODES = (CENTER_FREE, CENTER_LOCKED, CENTER_LINKED)
 LINK_ARROW = "→ "
 STATE_COLUMNS = ["Name", "Line", "Group", "BE (eV)", "Source", "Note"]
+#: Panel's marker for a JavaScript value inside a Tabulator ``configuration`` (``panel/models/util.ts``, ``MARK``)
+PANEL_JS_MARK = "--x_x--0_0--"
+#: the group header of the chemical-state editor (round 1124 night): the line, then " · group" only when the group is filled, and the
+#: row count; Panel's own header would read "Line: O 1s, Group: " for an entry without a group
+STATE_GROUP_HEADER_JS = PANEL_JS_MARK + (
+    "function(value, count, data) {"
+    " var r = (data && data.length) ? data[0] : {};"
+    " var esc = function(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };"
+    " var line = esc(r['Line']).trim() || 'no line'; var grp = esc(r['Group']).trim();"
+    " return (grp ? line + ' · ' + grp : line) + \"<span style='color:#94a3b8; margin-left:8px;'>(\" + count + \")</span>\"; }"
+) + PANEL_JS_MARK
 DOUBLET_COLUMNS = ["Line", "Splitting", "Min (eV)", "Max (eV)", "Area ratio", "FWHM", "Max ×", "Source"]
 
 
@@ -598,7 +610,14 @@ class FitStep:
         self.quality = pn.Card(
             self.metrics, self.models_box, self.limits_row, header=self.quality_header, collapsed=True, sizing_mode="stretch_width",
             margin=(16, 0, 0, 0), css_classes=["kabal-xps-fit-quality"], header_background="#ffffff", active_header_background="#ffffff",
-            styles={"border": "1px solid #e3e1dc", "border-radius": "8px", "box-shadow": "none"}, button_css_classes=["kabal-xps-fit-quality-toggle"],
+            styles={"border": "1px solid #e3e1dc", "border-radius": "8px", "box-shadow": "none", "flex": "1 1 auto", "min-width": "0"},
+            button_css_classes=["kabal-xps-fit-quality-toggle"],
+        )  # fmt: skip
+        # round 1124 night: "Diagnose residual" beside the Fit quality card; its ranked list sits under it (advisory, Apply to use)
+        self.diagnose = DiagnosePanel(self)
+        self.quality_row = pn.FlexBox(
+            self.quality, pn.Column(self.diagnose.button, margin=(16, 0, 0, 0)), margin=0, flex_wrap="nowrap", align_items="flex-start",
+            gap="8px", sizing_mode="stretch_width", css_classes=["kabal-xps-fit-quality-row"],
         )  # fmt: skip
 
         # ---- the doublet table (project setting)
@@ -644,6 +663,7 @@ class FitStep:
         self.state_table = pn.widgets.Tabulator(
             pd.DataFrame(columns=STATE_COLUMNS), show_index=False, sizing_mode="stretch_width", theme="simple", layout="fit_columns",
             css_classes=["kabal-xps-state-table"], groupby=["Line", "Group"],  # round 1124: by line, then by group
+            configuration={"groupHeader": STATE_GROUP_HEADER_JS},  # "O 1s" / "O 1s · V", never "Line: O 1s, Group:" (round 1124 night)
             header_tooltips={
                 "Name": "As you want it shown, plain text (e.g. PS4^3-, Li2S, TiO2, Ti-O): subscripts and charges are typeset for you",
                 "Line": "The line of the energy (e.g. O 1s); required with an energy. The same name may have one row per line; "
@@ -705,7 +725,8 @@ class FitStep:
             self.toolbar, self.buttons_help, self.detect_ask, self.clear_ask, self.doublet_popover, self.state_popover,
             pn.Column(self.seed_choose_box, self.seed_fallback, margin=(16, 0, 0, 0), sizing_mode="stretch_width"),
             self.lines_row,
-            self.table, self.table_help, self.details, self.quality, self.warn_line, self.notes_card, self.templates.panel, self.colors_box, self.undo.panel,
+            self.table, self.table_help, self.details, self.quality_row, self.diagnose.panel, self.warn_line, self.notes_card, self.templates.panel,
+            self.colors_box, self.undo.panel,
             margin=(16, 0, 0, 0), sizing_mode="stretch_width", css_classes=["kabal-xps-step-fit"],
         )  # fmt: skip
 
@@ -1703,6 +1724,7 @@ class FitStep:
             self._fill_models([], False)
             self._fill_table()
             self.metrics.object = f"<div style='font-size:12.5px; color:#b45309;'>{html.escape(str(exc))}</div>"
+            self.diagnose.sync(aid, key, "", False)
             self.warn_line.object = f"<div style='font-size:12.5px; color:#b45309;'>⚠ {html.escape(str(exc))}</div>"
             self.quality_header.object = verdict_header("none", "no background to fit on")
             return message_figure(str(exc))
@@ -1721,6 +1743,7 @@ class FitStep:
         self._fill_table()
         self._fill_details()
         self._fill_metrics(bg.text(self._shift()), store.fit_axis(aid, key)[1])  # the range on the axis shown
+        self.diagnose.sync(aid, key, self.model.digest(), bool(self.model.components) and self.result is not None and not self.stale)
         comps = [(c.name + (" (2p3/2 + 2p1/2)" if c.doublet else ""), component_curve(c, e)) for c in self.model.components]
         colors = self.component_colors(store)
         self._fill_colors(store)

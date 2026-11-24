@@ -27,6 +27,8 @@ from kabal.core.xps.background import BackgroundResult, BackgroundSpec, compute_
 from kabal.core.xps.calibrate_many import CalibrationSource, PlanRow
 from kabal.core.xps.calibration import Calibration, CalibrationResult, compute_shift
 from kabal.core.xps.calibration_check import NO_FIT, CheckRow, check_flags, measure_unfitted
+from kabal.core.xps.diagnose import AltData, Diagnosis, diagnose
+from kabal.core.xps.diagnose import Option as DiagnosisOption
 from kabal.core.xps.doublets import FACTORY_DEFAULTS, DoubletDefault, doublet_for
 from kabal.core.xps.doublets import validate as validate_doublet
 from kabal.core.xps.filename import CHECK_SIGN_BELOW_V, CHECK_SIGN_MAX_V, check_sign_hint
@@ -57,7 +59,14 @@ from kabal.core.xps.identify import (
     identify_peaks,
     label_measured_lines,
 )
-from kabal.core.xps.line_match import energy_candidates, line_base, match_by_energy, no_match_message, same_line
+from kabal.core.xps.line_match import (
+    element_of,
+    energy_candidates,
+    line_base,
+    match_by_energy,
+    no_match_message,
+    same_line,
+)
 from kabal.core.xps.lines import region_labels, region_line
 from kabal.core.xps.model import PHI_DEPTH_PROFILE, STATES, ParsedXps
 from kabal.core.xps.presets import CalibrationPreset, PresetError, make_preset, presets_from_json, presets_to_json
@@ -1262,7 +1271,9 @@ class XpsStore:
                 c.area_ref = None
         return self.set_fit_model(entry_id, key, FitModel(kept)), comp.name
 
-    def subtracted(self, entry_id: str, key: str, cycle_index: int | None = None) -> tuple[np.ndarray, np.ndarray, BackgroundResult]:
+    def subtracted(
+        self, entry_id: str, key: str, cycle_index: int | None = None, spec: BackgroundSpec | None = None,
+    ) -> tuple[np.ndarray, np.ndarray, BackgroundResult]:  # fmt: skip
         """``(binding energy as measured, data − background)`` inside the background range, ascending, and the background. Raises
         ``XpsStoreError`` when there is no background to fit on.
 
@@ -1272,12 +1283,16 @@ class XpsStore:
         if cycle_index is None:
             cycle_index = self.key_cycle(entry_id, key)
         be, y = self.key_data(key, cycle_index)
-        bg = self.background_result(entry_id, key, cycle_index)
+        if spec is None:
+            bg = self.background_result(entry_id, key, cycle_index)
+        else:  # round 1124 night ("Diagnose residual", fix e): another background, not stored
+            partner = self.region_doublet(entry_id, key)
+            bg = compute_background(spec, be, y, partner.search_offset_eV if partner else None)
         if not bg.ok:
             raise XpsStoreError(f"No background to fit on: {bg.message} (step ② Background).")
         be = np.asarray(be, dtype=float)
         y = np.asarray(y, dtype=float)
-        if self.background_spec(entry_id, key).method == "none":
+        if (spec or self.background_spec(entry_id, key)).method == "none":
             m = np.ones(be.shape, dtype=bool)
             sub = y
         else:
@@ -1286,12 +1301,14 @@ class XpsStore:
         order = np.argsort(be[m])
         return be[m][order], sub[m][order], bg
 
-    def fit_data(self, entry_id: str, key: str, cycle_index: int | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def fit_data(
+        self, entry_id: str, key: str, cycle_index: int | None = None, spec: BackgroundSpec | None = None,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:  # fmt: skip
         """``(binding energy as measured, data − background, σ per point)`` for a weighted fit: σ from the counting noise of the
         measured data before the background is removed (``core.xps.fit.poisson_sigma``). ``cycle_index``: one cycle of a profile."""
         if cycle_index is None:
             cycle_index = self.key_cycle(entry_id, key)
-        e, sub, _bg = self.subtracted(entry_id, key, cycle_index)
+        e, sub, _bg = self.subtracted(entry_id, key, cycle_index, spec)
         be, y = self.key_data(key, cycle_index)
         order = np.argsort(np.asarray(be, dtype=float))
         sig_all = poisson_sigma(np.asarray(y, dtype=float)[order])
@@ -1337,6 +1354,92 @@ class XpsStore:
         """Fit the stored components on the background-subtracted data and store the fitted values and the quality."""
         e, y, sig = self.fit_data(entry_id, key)
         res = fit_region(e, y, self.fit_model(entry_id, key), limits=self.fit_limits(), sigma=sig)
+        return self._store_result(entry_id, key, res)
+
+    # ---- "Diagnose residual" (round 1124 night; core/xps/diagnose.py): advisory, nothing is stored until apply_diagnosis
+
+    def model_elements(self, entry_id: str, key: str) -> list[str]:
+        """The elements of the lines of the region's components (default ticks of "Diagnose residual", fix a)."""
+        line = self.region_line(entry_id, key)
+        out: list[str] = []
+        for c in self.fit_model(entry_id, key).components:
+            el = element_of(component_line(c, line))
+            if el and el not in out:
+                out.append(el)
+        return out
+
+    def region_elements(self, entry_id: str, key: str) -> list[str]:
+        """The elements of the region's lines (the chips of "Diagnose residual"), in line order."""
+        out: list[str] = []
+        for ln in self.region_lines(entry_id, key):
+            el = element_of(ln)
+            if el and el not in out:
+                out.append(el)
+        return out
+
+    def diagnose_residual(self, entry_id: str, key: str, elements: list[str] | None = None) -> Diagnosis:
+        """Diagnose the residual of the region's current fit (``core.xps.diagnose.diagnose``); ``elements`` = the elements whose
+        library states fix a may add (``None`` = those already in the model). Stores nothing. Raises when the region has no current
+        fit (an outdated fit must be refitted first: press Fit)."""
+        model, result, why = self.fit_status(entry_id, key)
+        if not model.components or result is None:
+            raise XpsStoreError("Fit the region first: Diagnose residual looks at the residual of the current fit.")
+        if why is not None:
+            raise XpsStoreError(f"The fit is outdated ({why}): press Fit first, then Diagnose residual.")
+        e, y, sig = self.fit_data(entry_id, key)
+        line = self.region_line(entry_id, key)
+        lines = self.region_lines(entry_id, key) or [line]
+        doublets = {ln: (self.region_doublet(entry_id, key) if same_line(ln, line) else self.line_doublet(ln)) for ln in lines}
+        spec = self.background_spec(entry_id, key)
+        alt: list[AltData] = []
+        candidates: list[tuple[str, BackgroundSpec]] = []
+        if spec.method in ("shirley", "tougaard") and (spec.lo_eV is not None or spec.hi_eV is not None):
+            candidates.append(("Shirley over the range detected again (side minima of the main peak)",
+                               replace(spec, method="shirley", lo_eV=None, hi_eV=None)))  # fmt: skip
+        if spec.method != "tougaard":
+            candidates.append(("Tougaard background over the same range", replace(spec, method="tougaard")))
+        for label, alt_spec in candidates:
+            try:
+                ae, ay, asig = self.fit_data(entry_id, key, spec=alt_spec)
+            except XpsStoreError as exc:  # listed as left out, with the reason (never dropped silently)
+                logger.info("XPS diagnose: background option %s not usable: %s", label, exc)
+                empty = np.zeros(0)
+                alt.append(AltData(label, alt_spec, empty, empty, empty, error=str(exc)))
+                continue
+            alt.append(AltData(label, alt_spec, ae, ay, asig))
+        shift = self.fit_axis(entry_id, key)[0]
+        diag = diagnose(
+            e, y, sig, model, region_line=line, lines=lines, rows=self.list_state_names(), doublets=doublets,
+            elements=set(elements) if elements is not None else None, shift_eV=shift, limits=self.fit_limits(), alt_data=alt,
+        )  # fmt: skip
+        logger.info("XPS diagnose %s %s: %d features, %d options, %d left out", entry_id, key, len(diag.features), len(diag.options),
+                    len(diag.left_out))  # fmt: skip
+        return diag
+
+    def diagnosis_snapshot(self, entry_id: str, key: str) -> dict[str, Any]:
+        """What "Apply" of a diagnosis option may change (the fit record and the stored background), for Undo."""
+        stored = (self.require_entry(entry_id).sample_settings.get("backgrounds") or {}).get(key)
+        return {"fit": self.fit_snapshot(entry_id, key), "background": json.loads(json.dumps(stored)) if stored is not None else None}
+
+    def restore_diagnosis(self, entry_id: str, key: str, snapshot: dict[str, Any]) -> XpsAcquisition:
+        """Undo of :meth:`apply_diagnosis`: the background and the fit record as they were."""
+        entry = self.require_entry(entry_id)
+        backgrounds = dict(entry.sample_settings.get("backgrounds") or {})
+        if snapshot.get("background") is None:
+            backgrounds.pop(key, None)
+        else:
+            backgrounds[key] = snapshot["background"]
+        self.set_sample_setting(entry_id, "backgrounds", backgrounds)
+        return self.restore_fit(entry_id, key, snapshot.get("fit"))
+
+    def apply_diagnosis(self, entry_id: str, key: str, option: DiagnosisOption) -> FitResult:
+        """Replace the region's fit with that of a diagnosis option (and, for a background option, its background first)."""
+        res = option.result
+        if res is None or not res.ok:
+            raise XpsStoreError("This option has no fit to apply.")
+        if option.background is not None:
+            self.set_background(entry_id, key, option.background)
+        logger.info("XPS diagnose %s %s: applied %s", entry_id, key, option.label)
         return self._store_result(entry_id, key, res)
 
     def detect_fit(self, entry_id: str, key: str, weak: bool = False) -> FitResult:
