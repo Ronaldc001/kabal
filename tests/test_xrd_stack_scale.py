@@ -194,7 +194,7 @@ def test_a_seventh_scan_without_state_or_potential_is_labelled_at_the_bottom(ser
     )
     ax = out.figure.layout.yaxis
     pairs = sorted(zip(ax.tickvals, ax.ticktext, strict=True))
-    assert len(pairs) == 7 and all(t for _v, t in pairs)
+    assert len(pairs) == len(ids) == 6 and all(t for _v, t in pairs)  # the five scans of the fixture + the one without a state
     assert (
         "? reagent" in pairs[0][1]
     )  # read from the top down: the scan with no state is last, at the bottom, and named
