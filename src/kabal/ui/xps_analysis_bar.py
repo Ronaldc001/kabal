@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 import panel as pn
 
+from kabal.core import tabular as tb
 from kabal.storage.xps import XpsStoreError
 
 if TYPE_CHECKING:
@@ -50,7 +51,7 @@ def _csv(rows: list[dict[str, Any]]) -> str:
     w = csv.DictWriter(buf, fieldnames=cols or ["(empty)"], lineterminator="\n")
     w.writeheader()
     for r in rows:
-        w.writerow({k: ("" if v is None else v) for k, v in r.items()})
+        w.writerow({k: tb.cell(v) for k, v in r.items()})
     return buf.getvalue()
 
 

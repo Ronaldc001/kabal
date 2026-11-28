@@ -118,10 +118,12 @@ def test_source_csv_wide_and_long_from_a_built_profile() -> None:
     assert [s.name for s in series] == ["Cell A · cycle 1 · charge", "Cell A · cycle 1 · discharge", "Cell A · cycle 2 · charge", "Cell A · cycle 2 · discharge"]
     assert series[0].x_title == "Capacity (mAh)" and series[0].y_title.startswith("Voltage")
     wide = pe.source_csv(fig, "wide", title="Profile").decode("utf-8-sig").splitlines()
-    assert wide[0].startswith("# Kabal") and wide[2].startswith("Cell A · cycle 1 · charge · Capacity (mAh),")
-    assert len(wide) == 3 + 7  # header lines, the column row, the longest curve (7 points)
+    assert wide[0].startswith("Cell A · cycle 1 · charge · Capacity (mAh),")  # no "#" lines by default
+    assert len(wide) == 1 + 7  # the column row, the longest curve (7 points)
+    with_meta = pe.source_csv(fig, "wide", title="Profile", metadata=True).decode("utf-8-sig").splitlines()
+    assert with_meta[0].startswith("# Kabal") and with_meta[2].startswith("Cell A · cycle 1 · charge · Capacity (mAh),")
     long = pe.source_csv(fig, "long").decode("utf-8-sig").splitlines()
-    assert long[2] == "curve,Capacity (mAh),Voltage (V)" and len(long) == 3 + 6 + 6 + 7 + 7
+    assert long[0] == "curve,Capacity (mAh),Voltage (V)" and len(long) == 1 + 6 + 6 + 7 + 7
     assert fr.plain("mAh g<sup>−1</sup>") == "mAh g^−1"
 
 

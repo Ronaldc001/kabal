@@ -121,7 +121,7 @@ def test_exported_tables_write_nd_and_the_bound(app: KabalApp) -> None:  # noqa:
     for chart in ("lines", "bars"):
         fig, _ = xr.figure_shares(store, _analysis(ids), {"chart": chart, "missing": "connect"})
         text = pe.source_csv(fig, "long").decode("utf-8-sig")
-        rows = [r for r in text.splitlines() if r.startswith("PS_4^3")]  # the curve name as typeset (like Li_2S)
+        rows = [r for r in text.splitlines() if r.startswith("PS43")]  # the curve name as plain text (PS_4^3- -> PS43-)
         assert len(rows) == 3, text  # the dashed helper is not data
         assert rows[2].split(",")[2] == "n.d." and float(rows[2].split(",")[3]) > 0
         assert all(r.split(",")[2] != "0.0" for r in rows)

@@ -44,6 +44,8 @@ class ExportSettings:
     size: str = TEMPLATE_SIZE
     dpi: int = 600
     csv_layout: str = "wide"
+    csv_metadata: bool = False  # the "#" lines (what was plotted, version) are off: Origin and pandas read the table without them
+    csv_origin: bool = False  # three header rows (Long Name / Units / Comments) for Origin
 
 
 def sized_template(settings: ExportSettings) -> FigureTemplate:
@@ -232,8 +234,13 @@ def source_series(fig: go.Figure) -> list[fr.Series]:
     return out
 
 
-def source_csv(fig: go.Figure, layout: str = "wide", *, look: Any = None, spec: ps.PlotSpec | None = None, title: str = "") -> bytes:
-    """The source-data CSV of a plot (UTF-8 with BOM so Excel reads µ and Ω): the plotted points of every curve."""
+def source_csv(
+    fig: go.Figure, layout: str = "wide", *, look: Any = None, spec: ps.PlotSpec | None = None, title: str = "",
+    metadata: bool = False, origin: bool = False,
+) -> bytes:
+    """The source-data CSV of a plot (UTF-8 with BOM so Excel reads µ and Ω): the plotted points of every curve.
+
+    ``metadata`` adds the ``#`` lines; ``origin`` writes the Long Name / Units / Comments header rows. Both are off by default."""
     from kabal.ui.app_style import AppStyle, styled_copy
 
     shown = styled_copy(fig, AppStyle(), None, look)  # the look's ranges / colours do not change the data; the curve names do not change
@@ -243,5 +250,5 @@ def source_csv(fig: go.Figure, layout: str = "wide", *, look: Any = None, spec: 
     meta = fig.layout.meta if isinstance(fig.layout.meta, dict) else {}
     for name, k in (meta.get("file_cycle_shifts") or {}).items():  # "Treat cycle N as cycle 1": the file's cycle number stays recoverable
         head.append(f"cycle numbering{' of ' + name if name else ''}: file cycle = cycle + {k} (earlier cycles hidden)")
-    text = fr.series_csv(source_series(shown), layout, head)
+    text = fr.series_csv(source_series(shown), layout, head if metadata else (), origin=origin)
     return ("﻿" + text).encode("utf-8")

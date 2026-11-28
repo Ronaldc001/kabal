@@ -107,7 +107,7 @@ def test_the_hover_says_how_to_get_the_file_cycle_and_the_figure_carries_it_for_
     assert fig.layout.meta["file_cycle_shifts"] == {"A": 4}
     from kabal.ui.plot_export import source_csv
 
-    text = source_csv(fig, "wide", title="t").decode("utf-8")
+    text = source_csv(fig, "wide", title="t", metadata=True).decode("utf-8")
     assert "cycle numbering of A: file cycle = cycle + 4" in text
 
 
