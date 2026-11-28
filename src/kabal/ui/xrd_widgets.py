@@ -43,6 +43,29 @@ def uploaded_files(widget: Any) -> list[tuple[str, bytes]]:
     return [(str(names or "reference"), bytes(value))]
 
 
+def structure_picker(css: str) -> pn.widgets.Select:
+    """The "CIF structure" selector shown only when an uploaded CIF holds several structures (round 1128): the user picks one, then
+    presses "Add to library" again."""
+    return pn.widgets.Select(name="CIF structure", options={}, visible=False, width=260, margin=(0, 6), css_classes=[css])
+
+
+def offer_structures(picker: Any, pending: dict[str, list[tuple[str, str]]]) -> str:
+    """Fill and show ``picker`` for the one file whose CIF has several structures; the text to tell the user. With several such files
+    the picker stays hidden (a choice is per file): the text says to add them one at a time."""
+    if len(pending) != 1:
+        return "Several files hold more than one structure each: add them one at a time and choose the structure for each."
+    (fname, choices), = pending.items()
+    picker.options = {label: name for name, label in choices}
+    picker.value = choices[0][0]
+    picker.visible = True
+    return f"{fname} holds {len(choices)} structures: choose one in 'CIF structure' and press Add to library again."
+
+
+def chosen_structure(picker: Any) -> str | None:
+    """The block the user picked while the picker is shown, else ``None``."""
+    return str(picker.value) if picker.visible and picker.value else None
+
+
 def reference_upload_html(added: list[str], errors: list[tuple[str, str]], several: bool, typed_name: str) -> str:
     """The message after "Add to library": what was added, each file that failed and why, and that a typed name applies to one file only."""
     parts: list[str] = []

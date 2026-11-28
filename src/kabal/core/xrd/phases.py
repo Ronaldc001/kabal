@@ -26,6 +26,15 @@ class PhaseInputError(ValueError):
     """A CIF or a peak list that cannot be used (message for the user)."""
 
 
+class CifBlockChoice(PhaseInputError):
+    """A CIF with several structures and none chosen: ``choices`` lists ``(block name, label)`` for the user to pick from."""
+
+    def __init__(self, choices: list[tuple[str, str]]) -> None:
+        self.choices = choices
+        names = "; ".join(label for _name, label in choices)
+        super().__init__(f"This CIF holds {len(choices)} structures ({names}). Choose one.")
+
+
 def cif_available() -> bool:
     try:
         import gemmi  # noqa: F401
@@ -43,6 +52,7 @@ class ReferencePeaks:
     intensity: np.ndarray
     hkl: list[str] = field(default_factory=list)
     source: str = "peaklist"  # cif | peaklist
+    temperature_K: float | None = None  # a CIF's measurement temperature (the hover of the phase); None when not stated
 
     def two_theta(self, wavelength_A: float, two_theta_range: tuple[float, float] | None = None) -> np.ndarray:
         tt = d_to_two_theta(self.d, wavelength_A)
@@ -151,10 +161,12 @@ def peak_list_to_text(ref: ReferencePeaks) -> str:
 
 
 def reference_from_cif(
-    cif_text: str, name: str | None = None, d_min: float = 0.7, min_rel_intensity: float = 0.05
+    cif_text: str, name: str | None = None, d_min: float = 0.7, min_rel_intensity: float = 0.05, block: str | None = None
 ) -> ReferencePeaks:
-    """Wavelength-independent reflection list (d, intensity %, hkl) of the first structure in ``cif_text``.
+    """Wavelength-independent reflection list (d, intensity %, hkl) of one structure of ``cif_text``.
 
+    ``block`` names the data block to use; without it, the first block that has atom sites (a publication-only block before it is
+    skipped; :func:`kabal.core.xrd.cif.structures_in` lists every structure when the caller must let the user pick).
     Reflections with the same d (within 1e-6 relative) are merged (they overlap in a powder pattern); intensities below
     ``min_rel_intensity`` % of the strongest are dropped (this also removes systematic absences).
     """
@@ -164,30 +176,22 @@ def reference_from_cif(
         )
     import gemmi
 
-    try:
-        doc = gemmi.cif.read_string(cif_text)
-        block = doc.sole_block() if len(doc) == 1 else doc[0]
-        st = gemmi.make_small_structure_from_block(block)
-    except Exception as e:
-        raise PhaseInputError(f"The CIF could not be read: {e}") from e
-    cell = st.cell
-    if not (cell.a > 0 and cell.b > 0 and cell.c > 0):
-        raise PhaseInputError("The CIF has no valid unit cell.")
-    sites = st.get_all_unit_cell_sites()
-    if not sites:
-        raise PhaseInputError("The CIF has no atom sites (or no usable space group).")
-    frac = np.array([[s.fract.x, s.fract.y, s.fract.z] for s in sites])
-    occ = np.array([s.occ for s in sites], dtype=float)
-    b_iso = np.array([8.0 * np.pi**2 * s.u_iso for s in sites], dtype=float)
-    coeffs = []
-    for s in sites:
-        e = s.element
-        if e.atomic_number == 0:
-            raise PhaseInputError(f"Unknown element for site {s.label} in the CIF.")
-        coeffs.append((np.array(e.it92.a), np.array(e.it92.b), float(e.it92.c)))
+    from kabal.core.xrd import cif as cifmod
 
-    a, b, c = cell.a, cell.b, cell.c
-    al, be, ga = np.radians([cell.alpha, cell.beta, cell.gamma])
+    try:
+        st = cifmod.choose_structure(cifmod.structures_in(cif_text), block)
+        frac, occ, b_iso, elems = cifmod.expand_sites(st)
+    except cifmod.CifError as e:
+        raise PhaseInputError(str(e)) from e
+    coeffs = []
+    for el_name in elems:
+        e = gemmi.Element(el_name)
+        if e.atomic_number == 0:
+            raise PhaseInputError(f"Unknown element '{el_name}' in the CIF.")
+        coeffs.append((np.array(e.it92.a), np.array(e.it92.b), float(e.it92.c)))
+    sites = frac  # (n_atoms, 3)
+    a, b, c, alpha, beta, gamma = st.cell
+    al, be, ga = np.radians([alpha, beta, gamma])
     g = np.array(
         [
             [a * a, a * b * np.cos(ga), a * c * np.cos(be)],
@@ -230,7 +234,7 @@ def reference_from_cif(
     order = np.argsort(-d_u)
     sel = [i for i in order if mask[i]]
     label = [f"{best[i][0]} {best[i][1]} {best[i][2]}" for i in sel]
-    return ReferencePeaks(name or (block.name or "CIF phase"), d_u[sel], i_sum[sel], label, "cif")
+    return ReferencePeaks(name or (st.block or "CIF phase"), d_u[sel], i_sum[sel], label, "cif", st.temperature_K)
 
 
 def stick_pattern(

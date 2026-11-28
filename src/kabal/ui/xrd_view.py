@@ -19,6 +19,7 @@ import panel as pn
 from kabal.core.linking import format_base_experiment_label
 from kabal.core.xrd import peaks as pk
 from kabal.core.xrd import phases as ph
+from kabal.core.xrd.cif import temperature_note
 from kabal.core.xrd.evolution import state_of
 from kabal.core.xrd.model import (
     BACKGROUND_TYPE,
@@ -32,7 +33,7 @@ from kabal.core.xrd.path import format_potential
 from kabal.core.xrd.processing import ProcessingParams
 from kabal.core.xrd.versions import ACTIVE, PatternVersion
 from kabal.storage.xrd import XrdScan, XrdStoreError
-from kabal.storage.xrd_service import XrdService
+from kabal.storage.xrd_service import XrdService, cif_temperature
 from kabal.ui import debounce
 from kabal.ui import xrd_plots as xp
 from kabal.ui import xrd_render as xr
@@ -772,6 +773,8 @@ class XrdScanView:
             accept=xw.REFERENCE_ACCEPT, multiple=True, margin=(2, 6), css_classes=["kabal-xrd-ref-file"]
         )
         self.ph_name = pn.widgets.TextInput(name="Name (one file only)", width=220, margin=(0, 6))
+        self.ph_block = xw.structure_picker("kabal-xrd-ref-block")  # round 1128: one CIF, several structures
+        self.ph_file.param.watch(lambda _e: setattr(self.ph_block, "visible", False), "value")
         self.ph_add = pn.widgets.Button(
             name="Add to library", width=120, margin=(18, 4, 0, 4), css_classes=["kabal-xrd-ref-add"]
         )
@@ -807,7 +810,7 @@ class XrdScanView:
         )
         self.ph_section = section_card(
             "Reference phases", self.ph_search, self.ph_list, self.ph_legend, self.ph_sticks_head, self.ph_sticks, self.ph_refdisp.box,
-            pn.FlexBox(self.ph_file, self.ph_name, self.ph_add, self.ph_del, margin=0, align_items="flex-end"), self.ph_info,
+            pn.FlexBox(self.ph_file, self.ph_name, self.ph_block, self.ph_add, self.ph_del, margin=0, align_items="flex-end"), self.ph_info,
             css="kabal-xrd-sec-refs", open=True,
         )  # fmt: skip
         self.phases_tab = pn.Column(
@@ -1087,7 +1090,10 @@ class XrdScanView:
             if needle and needle not in r.name.casefold() and r.ref_id not in keep:
                 continue
             mark = "● " if r.name in matched else ""
-            opts[f"{mark}{r.name} ({'CIF' if r.source == 'cif' else 'peak list'})"] = r.ref_id
+            kind = "CIF" if r.source == "cif" else "peak list"
+            if r.source == "cif" and (note := temperature_note(cif_temperature(r.content))):  # far from room temperature: a soft note
+                kind = f"CIF, {note}"
+            opts[f"{mark}{r.name} ({kind})"] = r.ref_id
         was, self._loading = self._loading, True
         try:
             self.ph_refs.options = opts
@@ -1740,7 +1746,12 @@ class XrdScanView:
         if not files:
             self.ctx.notify("warning", "Choose one or more CIF or peak-list files first.")
             return
-        added, errors = svc.add_reference_files(files, self.ph_name.value or "")
+        added, errors = svc.add_reference_files(files, self.ph_name.value or "", xw.chosen_structure(self.ph_block))
+        if svc.pending_blocks:
+            errors = [(f, m) for f, m in errors if f not in svc.pending_blocks]
+            self.ctx.notify("warning", xw.offer_structures(self.ph_block, svc.pending_blocks))
+        else:
+            self.ph_block.visible = False
         for fname, msg in errors:
             self.ctx.notify("error", f"{fname}: {msg}")
         if not added:

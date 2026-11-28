@@ -43,8 +43,11 @@ from kabal.ui.xrd_widgets import (
     REFERENCE_ACCEPT,
     RefPicker,
     WindowNavigator,
+    chosen_structure,
+    offer_structures,
     reference_upload_html,
     section_card,
+    structure_picker,
     uploaded_files,
 )
 
@@ -203,6 +206,8 @@ class XrdCompare:
             sizing_mode="stretch_width",
         )
         self.ref_add.on_click(lambda _e: self._add_reference())
+        self.ref_block = structure_picker("kabal-xrd-cmp-ref-block")  # round 1128: one CIF, several structures
+        self.ref_file.param.watch(lambda _e: setattr(self.ref_block, "visible", False), "value")
         # Part 4 (2026-11-19): Identify peaks against every checked reference (cascade and vs state of charge)
         self.identify = IdentifyControls(lambda: self._identify_changed(), lambda: self._estimate_zero_shift(), css="kabal-xrd-id",
                                          results_apart=True)  # fmt: skip
@@ -461,7 +466,7 @@ class XrdCompare:
             self.ref_picker.box,
             self._sticks_head, self.show_sticks, self.refdisp.box,
             pn.pane.HTML("<div style='font-size:12px; font-weight:600; color:#475569;'>Add a CIF or peak list to the library</div>", margin=0),
-            self.ref_file, self.ref_name, self.ref_add, self.ref_msg,
+            self.ref_file, self.ref_name, self.ref_block, self.ref_add, self.ref_msg,
             pn.pane.HTML("<div style='font-size:12px; font-weight:600; color:#475569; margin-top:4px;'>Measured reference</div>", margin=0),
             self.meas_combo, self.meas_list, self.meas_mode,
             css="kabal-xrd-cmp-sec-refs", open=True,
@@ -791,8 +796,14 @@ class XrdCompare:
             )
             return
         typed = self.ref_name.value or ""
-        added, errors = svc.add_reference_files(files, typed)
-        self.ref_msg.object = reference_upload_html(added, errors, len(files) > 1, typed)
+        added, errors = svc.add_reference_files(files, typed, chosen_structure(self.ref_block))
+        extra = ""
+        if svc.pending_blocks:
+            errors = [(f, m) for f, m in errors if f not in svc.pending_blocks]
+            extra = f"<br><span style='color:#9a3412;'>{html.escape(offer_structures(self.ref_block, svc.pending_blocks))}</span>"
+        else:
+            self.ref_block.visible = False
+        self.ref_msg.object = reference_upload_html(added, errors, len(files) > 1, typed) + extra
         if added:
             self.ref_name.value = ""
             self.reload_references()

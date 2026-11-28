@@ -13,6 +13,7 @@ import math
 from collections import OrderedDict
 from dataclasses import dataclass, replace
 from datetime import datetime
+from functools import lru_cache
 
 import numpy as np
 
@@ -24,10 +25,12 @@ from kabal.core.xrd.model import Wavelength
 from kabal.core.xrd.operando import TrackResult, common_grid, heatmap_matrix, track_reflection
 from kabal.core.xrd.peaks import PeakFit
 from kabal.core.xrd.phases import (
+    CifBlockChoice,
     CifUnavailableError,
     PhaseInputError,
     ReferencePeaks,
     StickPattern,
+    cif_available,
     parse_peak_list,
     reference_from_cif,
     reference_from_peaks,
@@ -88,6 +91,25 @@ def cif_lattice_text(content: str) -> str:
         return f"a = {next(iter(vals.values()))} Å"
     return ", ".join(f"{k} = {v}" for k, v in vals.items()) + " Å"
 
+def cif_temperature_text(content: str) -> str:
+    """``T = 100 K`` from a CIF's measurement temperature (always shown in the hover when the file states one); empty otherwise."""
+    t = cif_temperature(content)
+    return f"T = {t:g} K" if t is not None else ""
+
+
+@lru_cache(maxsize=256)
+def cif_temperature(content: str) -> float | None:
+    """The temperature (K) the first structure of ``content`` was measured at, or ``None`` (not stated, or not a readable CIF)."""
+    if not cif_available():
+        return None
+    from kabal.core.xrd import cif as cifmod
+
+    try:
+        return cifmod.structures_in(content)[0].temperature_K
+    except cifmod.CifError:
+        return None
+
+
 class XrdService:
     """Processed patterns, potentials, series and exports for the scans of one project."""
 
@@ -96,6 +118,7 @@ class XrdService:
         self.store = XrdStore(catalog)
         self._cache: OrderedDict[tuple, ProcessedPattern] = OrderedDict()
         self._refs: dict[tuple[str, str], ReferencePeaks] = {}
+        self.pending_blocks: dict[str, list[tuple[str, str]]] = {}
 
     # ---------------------------------------------------------------------------------------------- processed pattern
 
@@ -182,7 +205,7 @@ class XrdService:
         if ref is None:
             return ""
         if ref.source == "cif":
-            return " · ".join(p for p in ("CIF", ref.source_filename or "", cif_lattice_text(ref.content)) if p)
+            return " · ".join(p for p in ("CIF", ref.source_filename or "", cif_lattice_text(ref.content), cif_temperature_text(ref.content)) if p)
         return " · ".join(p for p in ("peak list", ref.source_filename or "") if p)
 
     def measured_peaks(self, scan_id: str, params: ProcessingParams | None = None) -> ReferencePeaks:
@@ -221,15 +244,17 @@ class XrdService:
             scan.name,  # 1123e: the display name; "measured pattern" is said in the hover
         )
 
-    def add_reference_file(self, filename: str, data: bytes, name: str | None = None) -> str:
+    def add_reference_file(self, filename: str, data: bytes, name: str | None = None, block: str | None = None) -> str:
         """Add an uploaded CIF or peak list to the project's library (the one library of the Experiment and Compare views).
 
         Validates the content first; returns the name it was stored under. Raises ``PhaseInputError`` / ``CifUnavailableError`` /
-        ``XrdStoreError`` with a message fit for the user."""
+        ``XrdStoreError`` with a message fit for the user. A CIF with several structures raises :class:`CifBlockChoice` (the choices
+        in it) unless ``block`` names one; the library then stores that data block alone."""
         text = data.decode("utf-8", "replace")
         is_cif = filename.lower().endswith(".cif") or "_cell_length_a" in text
         use = (name or "").strip() or filename.rsplit(".", 1)[0] or "reference"
         if is_cif:
+            text = self._cif_single_structure(text, block)
             reference_from_cif(text, use)
         else:
             parse_peak_list(text, use)
@@ -238,19 +263,47 @@ class XrdService:
         )
         return use
 
+    @staticmethod
+    def _cif_single_structure(text: str, block: str | None) -> str:
+        """``text`` as it is when it has one structure; the chosen data block alone when it has several (``block`` names it)."""
+        if not cif_available():
+            return text
+        from kabal.core.xrd import cif as cifmod
+
+        try:
+            found = cifmod.structures_in(text)
+        except cifmod.CifError as exc:
+            raise PhaseInputError(str(exc)) from exc
+        if len(found) <= 1 and not block:
+            return text
+        if block is None:
+            raise CifBlockChoice([(st.block, st.label) for st in found])
+        try:
+            cifmod.choose_structure(found, block)
+            return cifmod.single_block_text(text, block)
+        except cifmod.CifError as exc:
+            raise PhaseInputError(str(exc)) from exc
+
     def add_reference_files(
-        self, files: list[tuple[str, bytes]], name: str | None = None
+        self, files: list[tuple[str, bytes]], name: str | None = None, block: str | None = None
     ) -> tuple[list[str], list[tuple[str, str]]]:
         """Add several uploaded CIF / peak-list files at once (2026-11-19). Each file is validated and stored on its own, so a bad file
         never stops the others. ``name`` is used only when there is ONE file; with several, each is named after its file.
 
-        Returns ``(names added, [(file name, error message)])``. Errors are logged."""
+        Returns ``(names added, [(file name, error message)])``. Errors are logged. A CIF with several structures is not added unless
+        ``block`` names one of them: its structures are left in :attr:`pending_blocks` (file name -> ``[(block, label)]``) for the
+        caller to ask the user and call again with ``block``."""
         added: list[str] = []
         errors: list[tuple[str, str]] = []
+        self.pending_blocks = {}
         use_name = name if len(files) == 1 else None
         for filename, data in files:
             try:
-                added.append(self.add_reference_file(filename or "reference", data, use_name))
+                added.append(self.add_reference_file(filename or "reference", data, use_name, block))
+            except CifBlockChoice as exc:
+                logger.info("CIF %s holds %d structures: waiting for the user's choice", filename, len(exc.choices))
+                self.pending_blocks[filename or "reference"] = exc.choices
+                errors.append((filename or "reference", str(exc)))
             except (PhaseInputError, CifUnavailableError, XrdStoreError) as exc:
                 logger.warning("Could not add the reference %s: %s", filename, exc)
                 errors.append((filename or "reference", str(exc)))
