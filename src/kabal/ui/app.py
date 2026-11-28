@@ -3222,6 +3222,10 @@ class KabalApp:
                                 plots.forEach(function(el) {
                                     if (el.offsetParent !== null && window.Plotly && window.Plotly.Plots) {
                                         try {
+                                            // Round 1128: Plots.resize() ends in a relayout (autosize) that redraws the plot and wipes its
+                                            // hover label. A plot whose drawn size is already its element's size has nothing to resize.
+                                            const fl = el._fullLayout, box = el.getBoundingClientRect();
+                                            if (fl && el.layout && el.layout.autosize !== false && Math.abs(fl.width - box.width) <= 1 && Math.abs(fl.height - box.height) <= 1) return;
                                             // Panel's own resize_layout() gives the figure an explicit pixel size (the size its element had when
                                             // the window changed). Plots.resize() returns at once for a figure with an explicit width AND height,
                                             // so the figure would keep that size when the layout settled a moment later: clear it first.
@@ -3243,6 +3247,10 @@ class KabalApp:
                             const el = (target && target.nodeType === 1) ? target : (target ? target.parentElement : null);
                             if (!el) continue;
                             if (el.closest && el.closest('.js-plotly-plot')) {
+                                continue;
+                            }
+                            // Panel's loading spinner toggling its class (it does so on every plot hover event) is not a layout change
+                            if (m.type === 'attributes' && m.attributeName === 'class' && el.classList.contains('loader')) {
                                 continue;
                             }
                             shouldResize = true;
