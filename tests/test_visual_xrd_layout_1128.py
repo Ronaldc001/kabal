@@ -154,6 +154,16 @@ def test_visual_compare_layout(page: Page, ux_server: str, tmp_path) -> None:
         filt = page.evaluate(_TABLE_JS)
         lines.append(f"unexplained only: {json.dumps(filt)}")
         assert all(s == "unexplained" for s in filt["status"]), filt
+        # "+ Add phase" brings the side panel's Reference phases section (open) into view, at a normal window height
+        page.set_viewport_size({"width": 1280, "height": 900})
+        side = page.locator(".kabal-xrd-compare-controls").first
+        side.evaluate("e => { for (let n = e; n; n = n.parentElement || (n.getRootNode && n.getRootNode().host)) { if (n.scrollHeight > n.clientHeight + 4) { n.scrollTop = 0; } } }")
+        page.locator(".kabal-xrd-add-phase button").first.click()
+        page.wait_for_timeout(1200)
+        sec = page.locator(".kabal-xrd-cmp-sec-refs").first.bounding_box()
+        lines.append(f"after + Add phase: refs section {sec}")
+        assert sec is not None and sec["y"] < 900 and sec["y"] + 40 > 0, sec  # its top is on screen
+        assert page.locator(".kabal-xrd-cmp-ref-search input").first.is_visible()
     finally:
         (ARTIFACTS / "xrd1128_layout_values.txt").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
