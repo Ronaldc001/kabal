@@ -208,7 +208,8 @@ def test_visual_identify_peaks_in_the_workspace_phases_tab(page: Page, ux_server
     got = plot.evaluate("gd => gd.data.filter(t => t.meta && t.meta.kabal_identify).map(t => [t.meta.kabal_identify, t.showlegend])")
     lines.append(f"workspace identify traces (phase, in legend): {json.dumps(got)}")
     assert any(g[0] == "SiWs_1119" for g in got), got
-    page.locator(".kabal-xrd-sec-identify").first.screenshot(path=str(ARTIFACTS / "xrd1119_identify_workspace_controls.png"))
+    # round 1128: the identify controls are the block under the plot (the Phases card), no longer a section above it
+    page.locator(".kabal-xrd-ws-id-phases-card").first.screenshot(path=str(ARTIFACTS / "xrd1119_identify_workspace_controls.png"))
     plot.screenshot(path=str(ARTIFACTS / "xrd1119_identify_workspace_plot.png"))
     (ARTIFACTS / "xrd1119_values_part4_workspace.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
 

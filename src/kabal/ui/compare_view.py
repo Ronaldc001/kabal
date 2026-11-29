@@ -1704,6 +1704,7 @@ class CompareView:
         self._one_plot_pane.param.watch(self._sync_scale_chip, "object")
         self._expanded_chrome.action_row.append(self._scale_chip)  # in the existing Close / ☆ row: no extra row above the plot
         self._one_plot_card = pn.Column(
+            self._xrd.toolbar,  # round 1128: the XRD view controls, attached to the top of the plot (hidden for the other plots)
             self._one_plot_wrapper,
             self._current_note_pane,
             sizing_mode="stretch_width",

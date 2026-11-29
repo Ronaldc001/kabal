@@ -322,3 +322,43 @@ chart. Default = the state's place in the project's chemical-state library, in t
 
 Okabe–Ito without yellow (too pale on white) and black (the envelope and the data are dark), plus four darker hues. Edited in the plot's
 "✎ Edit legend" mode (a swatch per state under the step) or in the Style panel's curve colours; "Default colours" goes back to the palette.
+
+## XRD identification layout (round 1128, Experiment workspace and Compare)
+
+```
+┌ plot card ───────────────────────────────────────────────────────────────────────────────────┐
+│ View [2θ ▾] [log y] [grid] │ Window [◀] 10 [▶] [Full]          ← the toolbar, attached to the plot │
+│ plot                                                                                         │
+└──────────────────────────────────────────────────────────────────────────────────────────────┘
+┌ Phases (?)  ☑ Identify peaks                                                  [+ Add phase] ┐
+│ Scan [x0 ▾] (?)                                              (Compare, several scans only)  │
+│ ● LPSCl            (Present)   4 of 5 main peaks · shift +0.01 %                       (eye) │
+│ ▲ Li2S             (Possible)  1 of 5 main peaks                                       (eye) │
+└─────────────────────────────────────────────────────────────────────────────────────────────┘
+┌ Peaks: 42 found · 38 explained · 4 unexplained                       Show table ▸   [⬇]  ┐
+│ (All 42) (Unexplained 4) (Overlap 2)                                                       │
+│    2θ obs ▲  Phase          hkl    2θ ref      Δ   Status                                   │
+│ ▸   28.400   ● LPSCl        2 2 0  28.442  −0.042  (assigned)   ← ▸ opens the alternatives   │
+└─────────────────────────────────────────────────────────────────────────────────────────────┘
+┌ Settings ⚙ ▸ ────────────────────────────────────────────────────────────────────────────────┐
+```
+
+* **Nothing between the toolbar and the plot.** In the workspace the muted status line ("Version: …") moved above the toolbar.
+* **Phases card**: one 32 px row per ticked phase — symbol in its stable colour (16 px), name (14 px / 600), a status pill in plain
+  words (20 px, 12 px / 600: Present = `#e6f2ea` / `#1e6b3a`, Possible = amber, Not found = grey), the evidence and its own shift
+  (12 px muted), and the eye toggle (Lucide eye / eye-off, 20 px in a 32 px target; ticked = markers and sticks drawn). Rows follow the
+  rank (present first). The numeric score is only in the row's hover. The "?" carries the assignment rule (`docs/xrd_assignment_rule.md`).
+* **Peaks line**: 14 px; "Show table ▸" is a quiet accent text button; ⬇ exports the CSV (icon button, tooltip "Export CSV").
+* **Peaks table**: one row per observed peak (and per weak peak), 32 px rows, body 14 px, header 12 px / 600 muted; numbers right-aligned,
+  tabular, 3 decimals, real minus signs, never italic. Δ is shift-corrected and coloured by its size against the tolerance: up to a third
+  = text colour, up to two thirds = amber `#7c4a03`, beyond = red `#b42318` (600). Status chips (20 px, 12 px / 600): assigned = pale navy,
+  overlap = amber, unexplained = grey, weak = white with a grey outline. Sorting (click a header; again = reverse) and the filter chips
+  (28 px, the active one filled navy) are pure CSS (radio inputs and `:has()`), no server round trip. A possible-only phase is muted with
+  a "?" ("Li2S?"). Rows with alternatives have a ▸ and open to list them.
+* **Settings ⚙** (closed by default): groups Detection · Matching · Presence · Weak peaks and marks, then the host's own (workspace:
+  Pattern used · Reference sticks · Candidate ranking). Labels short (12 px muted above 14 px fields, 200 px wide, wrapping);
+  explanations in "?" tooltips (`description`, or a 16 px "?" next to checkboxes, which have no `description` in Panel 1.9.4).
+* **+ Add phase** opens the reference library (Compare: the side panel's Reference phases section; workspace: the section after Settings)
+  and scrolls it into view.
+* Cards under the plot share the plot card's frame (white, 1 px `#e3e1dc`, radius 12, 8 × 16 px padding), 8 px apart. No horizontal
+  scroll at 1280 px (checked in `tests/test_visual_xrd_layout_1128.py`).

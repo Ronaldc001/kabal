@@ -348,7 +348,7 @@ class XrdScanView:
         self.status_row = pn.Row(
             pn.pane.HTML("<span style='font-size:12px; color:#5b5e64; line-height:24px;'>Version:</span>", margin=0, css_classes=["kabal-xrd-version-label"]),
             self.version_sel, self.active_line, self.updating.pane,
-            sizing_mode="stretch_width", margin=(0, 0, GRID // 2, 0), css_classes=["kabal-xrd-status-line"],
+            sizing_mode="stretch_width", margin=(GRID, 0, 0, 0), css_classes=["kabal-xrd-status-line"],
             styles={"align-items": "center", "gap": "6px", "flex-wrap": "nowrap", "min-height": "24px"},
         )  # fmt: skip
         self.version_row = self.status_row  # kept as the name of the line under the toolbar (older callers)
@@ -422,7 +422,7 @@ class XrdScanView:
             styles={"align-items": "flex-start", "gap": f"{GRID}px"},
         )  # fmt: skip
         self.main = pn.Column(
-            self.title_row, self.nowl, pn.Row(self.set_cu, self.set_mo, margin=0), self.tabs.bar, self.toolbar, self.status_row, self.tabs.content,
+            self.title_row, self.nowl, pn.Row(self.set_cu, self.set_mo, margin=0), self.tabs.bar, self.status_row, self.toolbar, self.tabs.content,
             sizing_mode="stretch_width", margin=0, css_classes=["kabal-xrd-scan-main"],
         )  # fmt: skip
         self._panel = pn.Row(
@@ -803,27 +803,49 @@ class XrdScanView:
         self.ph_info = pn.pane.HTML("", margin=(4, 6), css_classes=["kabal-xrd-ph-info"])
         # Part 4 (2026-11-19): Identify peaks on this scan against the ticked references
         self.identify = IdentifyControls(lambda: self._identify_changed(), lambda: self._estimate_zero_shift(), css="kabal-xrd-ws-id",
-                                         unidentified_default=True)  # 1123d: the identification step shows "?" by default
+                                         unidentified_default=True, on_add_phase=self._open_library)  # 1123d: "?" shown by default
+        self._jump = pn.pane.HTML("", margin=0, width=0, height=0, css_classes=["kabal-xrd-jump"])
         self.phases_plot = plot_pane(PLOT_HEIGHT - 40, kind="xrd_phases", label="XRD phases")
         self.ph_table = pn.pane.HTML(
             "", margin=(6, 0), sizing_mode="stretch_width", css_classes=["kabal-xrd-candidates"]
         )
         self.ph_section = section_card(
-            "Reference phases", self.ph_search, self.ph_list, self.ph_legend, self.ph_sticks_head, self.ph_sticks, self.ph_refdisp.box,
+            "Reference phases", self.ph_search, self.ph_list, self.ph_legend,  # round 1128: the stick display is in Settings ⚙
             pn.FlexBox(self.ph_file, self.ph_name, self.ph_block, self.ph_add, self.ph_del, margin=0, align_items="flex-end"), self.ph_info,
             css="kabal-xrd-sec-refs", open=True,
         )  # fmt: skip
-        self.phases_tab = pn.Column(
+        # round 1128: the plot first (the toolbar sits right above it), then the Phases card, the peaks line and table and Settings ⚙
+        # (identification settings, then the pattern used, the reference sticks and the older candidate ranking); the reference library
+        # ("+ Add phase") last
+        small = "font-size:12px;color:#5b5e64;"
+        self.identify.settings_extra.extend([
+            pn.pane.HTML(f"<div style='{small}text-transform:uppercase;letter-spacing:0.04em;font-weight:600;margin-top:8px;'>Pattern used</div>", margin=0),
+            self.ph_data,
+            pn.pane.HTML(f"<div style='{small}text-transform:uppercase;letter-spacing:0.04em;font-weight:600;margin-top:8px;'>Reference sticks</div>", margin=0),
+            self.ph_sticks, self.ph_refdisp.box,
+            pn.pane.HTML(f"<div style='{small}text-transform:uppercase;letter-spacing:0.04em;font-weight:600;margin-top:8px;'>Candidate ranking</div>", margin=0),
             pn.pane.HTML(
-                "<div style='font-size:12px; color:#64748b;'>Candidates are ranked by the fraction of their strong reference peaks that coincide with a "
-                "fitted/detected peak of this scan. A high score is a hint to check, not an identification.</div>", margin=(0, 6, 4, 6),
+                f"<div style='{small}'>Candidates are ranked by the fraction of their strong reference peaks that coincide with a "
+                "fitted/detected peak of this scan. A high score is a hint to check, not an identification.</div>", margin=0,
             ),
-            self.ph_section,
-            section_card("Matching", self.ph_data, pn.FlexBox(self.ph_mode, self.ph_tol, self.ph_strong, margin=0, align_items="flex-end"), css="kabal-xrd-sec-match"),
-            section_card("Identify peaks", self.identify.box, css="kabal-xrd-sec-identify", open=True,
-                         note="Symbols on the detected peaks for every ticked reference (CIF phases and measured spectra); known phases take their peaks first."),
-            self.phases_plot, self.ph_table, sizing_mode="stretch_width", margin=0,
+            pn.FlexBox(self.ph_mode, self.ph_tol, self.ph_strong, margin=0, align_items="flex-end", css_classes=["kabal-xrd-sec-match"]),
+            self.ph_table,
+        ])  # fmt: skip
+        self.phases_tab = pn.Column(
+            self.phases_plot, self.identify.panel, self.ph_section, self._jump, sizing_mode="stretch_width", margin=0,
+            styles={"gap": f"{GRID}px"},
         )  # fmt: skip
+
+    def _open_library(self) -> None:
+        """"+ Add phase": open the reference library section (tick phases, add a CIF or peak list) and bring it into view."""
+        self.ph_section.toggle(True)
+        self._jump_n = getattr(self, "_jump_n", 0) + 1
+        self._jump.object = (
+            f"<script>/* {self._jump_n} */(function(){{const deep=(r,s)=>{{const w=document.createTreeWalker(r,NodeFilter.SHOW_ELEMENT);"
+            "for(let n=w.currentNode;n;n=w.nextNode()){if(n.matches&&n.matches(s))return n;if(n.shadowRoot){const f=deep(n.shadowRoot,s);if(f)return f;}}"
+            "return null;};setTimeout(()=>{const el=deep(document,'.kabal-xrd-sec-refs');if(el)el.scrollIntoView({behavior:'smooth',block:'start'});"
+            "const i=deep(document,'.kabal-xrd-ref-search input');if(i)i.focus({preventScroll:true});},150);})();</script>"
+        )
 
     # --------------------------------------------------------------------------------------------------------- public
 
@@ -1462,7 +1484,8 @@ class XrdScanView:
             self.ph_table.object = ""
             return
         refs = self._selected_refs()
-        names = {v: k for k, v in dict(self.ph_refs.options).items()}
+        # the library list marks candidates with a leading "● "; the Phases card names the phase only (round 1128)
+        names = {v: k.removeprefix("● ") for k, v in dict(self.ph_refs.options).items()}
         self.identify.set_phases({names.get(r, r): r for r in refs}, styles=xr.stable_phase_styles(self.svc, refs))  # 1123h
         self.ph_refdisp.set_phases({names.get(r, r): r for r in refs})  # 1123i
         out = xr.figure_pattern(

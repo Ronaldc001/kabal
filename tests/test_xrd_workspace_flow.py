@@ -134,11 +134,11 @@ def test_the_active_processing_is_always_summarised(app: KabalApp) -> None:
     assert "· no baseline · Kα2 off" in sv.active_line.object
     sv._use_baseline(ProcessingParams(baseline="snip", snip_iterations=60))
     assert "· SNIP 60 it. · Kα2 off" in sv.active_line.object
-    for tab in range(4):  # the line sits under the toolbar, between the tab bar and the content: visible whichever tab is open
+    for tab in range(4):  # round 1128: the line sits above the toolbar (nothing between the toolbar and the plot), whichever tab is open
         sv.tabs.active = tab
         assert sv.status_row.visible and sv.active_line.visible and sv.status_row in sv.main.objects
     objs = sv.main.objects
-    assert objs.index(sv.tabs.bar) < objs.index(sv.toolbar) < objs.index(sv.status_row) < objs.index(sv.tabs.content)
+    assert objs.index(sv.tabs.bar) < objs.index(sv.status_row) < objs.index(sv.toolbar) == objs.index(sv.tabs.content) - 1
     # the toolbar holds View, Window and Data only; Export is an icon button next to the star
     assert sv.version_sel not in sv.toolbar.objects and sv.export_pattern not in sv.toolbar.objects
     assert sv.export_pattern in sv.title_actions.objects and sv.export_pattern.label == "⬇" and sv.export_pattern.description == "Export CSV"

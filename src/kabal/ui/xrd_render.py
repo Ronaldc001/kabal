@@ -291,6 +291,13 @@ def hidden_phases(settings: dict[str, Any] | None) -> set[str]:
     return {str(v) for v in (settings or {}).get("hidden") or []}
 
 
+def shown_refs(references: list[str] | None, identify: dict[str, Any] | None) -> list[str]:
+    """The references whose sticks are drawn: every ticked one except those hidden with their eye toggle in the Phases card (round 1128;
+    ``analysis.identify.hidden``). Identification still uses every ticked reference, so hiding a phase never changes an assignment."""
+    hidden = hidden_phases(identify)
+    return [r for r in references or [] if r not in hidden]
+
+
 def identification_marks(
     ident: Any, styles: dict[str, tuple[str, str]], hidden: set[str] | frozenset[str] = frozenset(), show_unknown: bool = True,
     sources: dict[str, str] | None = None,
@@ -701,7 +708,7 @@ def _figure_pattern(
         if not scan.has_wavelength:
             notes.append("Reference phases need the X-ray wavelength; set the radiation of this scan.")
         else:
-            for i, rid in enumerate(references):
+            for i, rid in enumerate(shown_refs(references, identify)):  # round 1128: a phase hidden with its eye toggle draws no sticks
                 try:
                     sticks.append(
                         (
@@ -1022,8 +1029,8 @@ def figure_cascade(
             "Scan" if y_labels == "name" else None)  # fmt: skip
         if use_axis != axis:
             notes.append(_axis_note(use_axis, bool(references)))
-        sticks = reference_sticks(svc, references or [], kept[0], _ref_range(kept), notes, measured_mode, processing)
-        bands = reference_bands(svc, references or [], notes, measured_mode, processing)
+        sticks = reference_sticks(svc, shown_refs(references, identify), kept[0], _ref_range(kept), notes, measured_mode, processing)
+        bands = reference_bands(svc, shown_refs(references, identify), notes, measured_mode, processing)
         if not show_sticks:  # 1123e: "Reference sticks: Hide"
             sticks, bands = [], []
         fig = xp.build_cascade_figure(
@@ -1160,9 +1167,9 @@ def figure_soc(
                 "Some scans have almost the same potential: their patterns overlap on the shared voltage axis (use the cascade instead)."
             )
         sticks = reference_sticks(
-            svc, references or [], kept[0], _scan_range(svc, kept), notes, measured_mode, processing
+            svc, shown_refs(references, identify), kept[0], _scan_range(svc, kept), notes, measured_mode, processing
         )
-        bands = reference_bands(svc, references or [], notes, measured_mode, processing)
+        bands = reference_bands(svc, shown_refs(references, identify), notes, measured_mode, processing)
         if not show_sticks:  # 1123e: "Reference sticks: Hide"
             sticks, bands = [], []
         fig = xp.build_soc_figure(
@@ -1208,8 +1215,8 @@ def _soc_ordered(
         notes += pnotes
     title = "Reaction path" if order == "path" else "Acquisition order"
     notes.append(f"Patterns stacked in {title.lower()} order; the voltage profile keeps its own axis (one potential can occur on both branches).")
-    sticks = reference_sticks(svc, references or [], kept[0], _scan_range(svc, kept), notes, measured_mode, processing)
-    bands = reference_bands(svc, references or [], notes, measured_mode, processing)
+    sticks = reference_sticks(svc, shown_refs(references, identify), kept[0], _scan_range(svc, kept), notes, measured_mode, processing)
+    bands = reference_bands(svc, shown_refs(references, identify), notes, measured_mode, processing)
     if not show_sticks:  # 1123e: "Reference sticks: Hide"
         sticks, bands = [], []
     title = "Scan" if y_labels == "name" else title

@@ -35,6 +35,7 @@ from kabal.ui.expanded_panel import FLEX_COLUMN, heading
 from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
 from kabal.ui.search_combo import SearchCombo
 from kabal.ui.section_card import NO_SHRINK
+from kabal.ui.style import GRID, TOOLBAR_CHECK_CSS, TOOLBAR_FIELD_CSS
 from kabal.ui.xrd_identify import IdentifyControls
 from kabal.ui.xrd_reference_peak import NORM_TIP
 from kabal.ui.xrd_semiquant import SemiQuantCard, SqColumn
@@ -157,9 +158,11 @@ class XrdCompare:
             css_classes=["kabal-xrd-view-select"],
             **w,
         )
+        # round 1128: the view controls are a toolbar attached to the top of the plot card (``toolbar``), as in the workspace
         self.axis = pn.widgets.Select(
-            name="x axis", options=AXIS_OPTIONS, value="2theta", css_classes=["kabal-xrd-axis"], **w
-        )
+            name="x axis", options=AXIS_OPTIONS, value="2theta", width=84, height=32, margin=0, css_classes=["kabal-xrd-axis"],
+            stylesheets=[TOOLBAR_FIELD_CSS], description="x axis: 2θ, or d / Q (each scan converts with its own wavelength)",
+        )  # fmt: skip
         self.navigator = WindowNavigator(self._changed)
         self.norm = pn.widgets.Select(
             name="Normalise patterns to", options=NORMALISE_CHOICES, value="max", css_classes=["kabal-xrd-norm"], **w
@@ -179,8 +182,8 @@ class XrdCompare:
         self.clip_next = pn.widgets.Checkbox(name="Clip at the next trace", value=False, margin=0, css_classes=["kabal-xrd-clip-next"])
         # 1123i: the factor is no part of a production figure: shown (appended to the y-axis title) only when asked for
         self.show_scale = pn.widgets.Checkbox(name="Show vertical scale factor", value=False, margin=0, css_classes=["kabal-xrd-show-scale"])
-        self.log_y = pn.widgets.Checkbox(name="log y", value=False, margin=0, css_classes=["kabal-xrd-logy"])
-        self.grid = pn.widgets.Checkbox(name="grid", value=False, margin=0, css_classes=["kabal-xrd-grid"])
+        self.log_y = pn.widgets.Checkbox(name="log y", value=False, height=32, margin=0, css_classes=["kabal-xrd-logy"], stylesheets=[TOOLBAR_CHECK_CSS])
+        self.grid = pn.widgets.Checkbox(name="grid", value=False, height=32, margin=0, css_classes=["kabal-xrd-grid"], stylesheets=[TOOLBAR_CHECK_CSS])
         self.ref_picker = RefPicker(title="Reference phases (CIF)")
         self.refs = self.ref_picker.choice  # options / value: the ticked phase ids, in the order they were ticked
         # add a CIF / peak list to the project's library right here (the same library as the Experiment Phases tab)
@@ -210,7 +213,9 @@ class XrdCompare:
         self.ref_file.param.watch(lambda _e: setattr(self.ref_block, "visible", False), "value")
         # Part 4 (2026-11-19): Identify peaks against every checked reference (cascade and vs state of charge)
         self.identify = IdentifyControls(lambda: self._identify_changed(), lambda: self._estimate_zero_shift(), css="kabal-xrd-id",
-                                         results_apart=True)  # fmt: skip
+                                         results_apart=True, on_add_phase=self._open_library)  # fmt: skip
+        #: round 1128: "+ Add phase" opens the side panel's Reference phases section and brings it into view (a script, run once per click)
+        self._jump = pn.pane.HTML("", margin=0, width=0, height=0, css_classes=["kabal-xrd-jump"])
         self.ref_msg = pn.pane.HTML("", margin=0, css_classes=["kabal-xrd-cmp-ref-msg"], sizing_mode="stretch_width")
         # a measured reference: any scan of the project (a pristine reagent, a precursor, an earlier cycle), drawn like a CIF phase
         self.measured: list[str] = []  # scan ids, in the order they were chosen
@@ -457,10 +462,11 @@ class XrdCompare:
                                             "pattern saved in its XRD workspace).")  # fmt: skip
         # Phase 8d review round: fixed axis ranges of the plot shown (its look; stored with the ☆ panel)
         self.ranges = AxisRangeControls(lambda: getattr(self.host, "_one_plot_pane", None))
-        self._sec_axis = section_card("Axis & window", self.axis, self.navigator.row, self.grid, self.ranges.box, css="kabal-xrd-cmp-sec-axis",
-                                      note="The window applies to all patterns at once.")  # fmt: skip
-        self._sec_display = section_card("Display", self.norm, self.log_y, self.offset, self.y_scale, self.clip_next, self.show_scale,
+        self._sec_axis = section_card("Axis ranges", self.ranges.box, css="kabal-xrd-cmp-sec-axis",
+                                      note="The x axis, log y, grid and the window are in the toolbar above the plot.")  # fmt: skip
+        self._sec_display = section_card("Display", self.norm, self.offset, self.y_scale, self.clip_next, self.show_scale,
                                          css="kabal-xrd-cmp-sec-display")  # fmt: skip
+        self.toolbar = self._build_toolbar()
         self._sec_refs = section_card(
             "Reference phases",
             self.ref_picker.box,
@@ -473,20 +479,17 @@ class XrdCompare:
             note="Stick lines (or a scaled pattern, for a measured reference) are drawn below the patterns, one colour and label per phase. "
                  "The library is the same as in the Phases tab of the XRD workspace.",
         )  # fmt: skip
-        # 2026-11-20: Identify peaks is its own section with only its controls; its results are under the plot (``below``)
-        self._sec_identify = section_card("Identify peaks", self.identify.box, css="kabal-xrd-cmp-sec-identify", open=True,
-                                          note="Matches the detected peaks of every pattern drawn against the ticked reference phases.")  # fmt: skip
-        self._id_results_card = section_card(
-            "Identify peaks: results", self.identify.results_box, css="kabal-xrd-cmp-id-results", open=True,
-            summary=lambda: "Ranked phases and the table of matches (open to see them)",
-        )  # fmt: skip
+        # round 1128: Identify peaks lives under the plot (``below``): the Phases card, the peaks line and table, Settings ⚙
         # 2026-11-20: semi-quantification from the identified phases (never wt%), shown again from the last figure when its controls change
         self.sq = SemiQuantCard(lambda: self._show_semiquant())
         self._last_out: xr.FigureOut | None = None
         #: full width under the plot (the Compare view puts it after the plot card)
         self.below = pn.Column(
-            self._id_results_card, self.sq.card, sizing_mode="stretch_width", margin=0, visible=False, css_classes=["kabal-xrd-cmp-below"],
-            styles={**FLEX_COLUMN, **NO_SHRINK},
+            self.identify.panel, self.sq.card, self._jump, sizing_mode="stretch_width", margin=0, visible=False,
+            css_classes=["kabal-xrd-cmp-below"],
+            # round 1128: the plot container grows into any spare height of the plots region (flex-grow 1); this block takes it instead
+            # (its cards stay at its top), so the Phases card follows the plot card directly
+            styles={**FLEX_COLUMN, **NO_SHRINK, "gap": f"{GRID}px", "flex": "1000 0 auto", "justify-content": "flex-start"},
         )  # fmt: skip
         self.prof_note = pn.pane.HTML("", margin=0, css_classes=["kabal-xrd-prof-note"], sizing_mode="stretch_width")
         self._sec_soc = section_card(
@@ -518,12 +521,49 @@ class XrdCompare:
         self._sec_evol = section_card("Phase evolution", self.evol_window, self.evol_norm, self.evol_x, css="kabal-xrd-cmp-sec-evol",
                                       note="Area of each chosen phase's strongest reflection (window around its calculated position) against the potential, one line per phase. Each scan's state (▲ charged, ▼ discharged, ■ pristine, ? unknown) is set in the Experiment view.")  # fmt: skip
         self.box = pn.Column(
-            heading("XRD"), self._sec_view, self._sec_scans, self._sec_axis, self._sec_display, self._sec_ref, self._sec_refs, self._sec_identify,
+            heading("XRD"), self._sec_view, self._sec_scans, self._sec_axis, self._sec_display, self._sec_ref, self._sec_refs,
             self._sec_soc, self._sec_heatmap, self._sec_diff,
             self._sec_wtrack, self._sec_track, self._sec_evol, self._sec_operando, self.notes,
             sizing_mode="stretch_width", margin=0, visible=False, styles={**FLEX_COLUMN, **NO_SHRINK}, css_classes=["kabal-xrd-compare-controls"],
         )  # fmt: skip
         self._sync_boxes()
+
+    def _build_toolbar(self) -> pn.FlexBox:
+        """Round 1128: View [2θ ▾] [log y] [grid] │ Window [◀] n [▶] [Full], one row attached to the top of the plot card (the
+        workspace's toolbar style: 8 px inside a group, a divider and 16 px between groups)."""
+
+        def label(text: str | pn.pane.HTML) -> pn.pane.HTML:
+            if isinstance(text, pn.pane.HTML):
+                return text
+            return pn.pane.HTML(
+                f"<span style='font-size:14px;font-weight:400;color:#5b5e64;line-height:32px;'>{html.escape(text)}</span>", margin=0, height=32
+            )
+
+        def group(css: str, *objs: Any) -> pn.Row:
+            return pn.Row(*objs, margin=0, css_classes=[css], styles={"align-items": "center", "flex-wrap": "nowrap", "gap": f"{GRID}px"})
+
+        def divider() -> pn.pane.HTML:
+            return pn.pane.HTML("<div style='width:1px;height:32px;background:#d6d3cc;'></div>", margin=(0, GRID, 0, GRID), height=32,
+                                css_classes=["kabal-xrd-tb-divider"])  # fmt: skip
+
+        view = group("kabal-xrd-tb-view", label("View"), self.axis, self.log_y, self.grid)
+        self._tb_window = group("kabal-xrd-tb-window", label(self.navigator.label), self.navigator.row)
+        self._tb_window_div = divider()
+        return pn.FlexBox(
+            view, self._tb_window_div, self._tb_window, margin=(0, 0, GRID, 0), align_items="center", sizing_mode="stretch_width",
+            css_classes=["kabal-xrd-toolbar", "kabal-xrd-cmp-toolbar"], visible=False, styles={"row-gap": f"{GRID}px", "column-gap": "0"},
+        )  # fmt: skip
+
+    def _open_library(self) -> None:
+        """"+ Add phase": open the Reference phases section of the side panel and bring it into view."""
+        self._sec_refs.toggle(True)
+        self._jump_n = getattr(self, "_jump_n", 0) + 1
+        self._jump.object = (
+            f"<script>/* {self._jump_n} */(function(){{const deep=(r,s)=>{{const w=document.createTreeWalker(r,NodeFilter.SHOW_ELEMENT);"
+            "for(let n=w.currentNode;n;n=w.nextNode()){if(n.matches&&n.matches(s))return n;if(n.shadowRoot){const f=deep(n.shadowRoot,s);if(f)return f;}}"
+            "return null;};setTimeout(()=>{const el=deep(document,'.kabal-xrd-cmp-sec-refs');if(el)el.scrollIntoView({behavior:'smooth',block:'start'});"
+            "const i=deep(document,'.kabal-xrd-cmp-ref-search input');if(i)i.focus({preventScroll:true});},150);})();</script>"
+        )
 
     # ---------------------------------------------------------------------------------------------------- availability
 
@@ -598,10 +638,13 @@ class XrdCompare:
         self._sec_axis.visible = not series_only
         self.axis.visible = patterns or k == "xrd_heatmap"  # the heatmap's x axis: 2θ / Q / d (each scan's own wavelength)
         self.navigator.row.visible = not series_only
+        self.toolbar.visible = active  # round 1128: the toolbar above the plot (grid is offered for every XRD view)
+        self._tb_window.visible = self._tb_window_div.visible = not series_only
         self._sec_evol.visible = k == "xrd_phase_evol"
         self._sec_refs.visible = k in ("xrd_compare", "xrd_cascade", "xrd_soc", "xrd_phase_evol")
-        self._sec_identify.visible = k in IDENTIFY_KINDS  # Part 4: cascade and vs state of charge
-        self.below.visible = active and k in IDENTIFY_KINDS and bool(self.identify.enabled.value)
+        # round 1128: the Phases card (with the Identify peaks switch) is under the plot of the cascade and "vs state of charge"
+        self.below.visible = active and k in IDENTIFY_KINDS
+        self.sq.card.visible = bool(self.identify.enabled.value)
         label = LABEL_OF_KIND.get(k, "")
         short = next((s for s, full in VIEW_LABELS.items() if full == label), None)
         if short is not None and short in list(self.view.options):
