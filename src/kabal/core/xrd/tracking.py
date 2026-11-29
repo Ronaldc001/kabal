@@ -67,7 +67,11 @@ def _two_theta(d: float, wavelength: float) -> float | None:
 
 
 def _drawn(ident: object, key: str, two_theta: float, tolerance_deg: float) -> bool:
-    return any(key in lab.phases and abs(lab.two_theta - two_theta) <= tolerance_deg for lab in ident.labels)  # type: ignore[attr-defined]
+    # round 1128: a phase within the tolerance of a peak that another phase was assigned is still "on" that peak (a candidate)
+    return any(
+        (key in lab.phases or any(c.key == key for c in getattr(lab, "matches", []) or [])) and abs(lab.two_theta - two_theta) <= tolerance_deg
+        for lab in ident.labels  # type: ignore[attr-defined]
+    )
 
 
 def track_weak_peaks(

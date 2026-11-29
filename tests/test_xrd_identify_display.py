@@ -65,13 +65,14 @@ def test_the_second_phase_used_to_be_hidden_while_the_first_was_loaded_and_is_no
     assert not sb.shown and sb.score < 0.5  # the claiming rules (kept for the table): B lost its shared lines to A
     marks = xr.identification_marks(ident, STYLES, show_unknown=False)
     drawn_b = [mk for mk in marks if any(name == "B" for name, *_ in mk.phases)]
-    assert len(drawn_b) == 3  # B's own line and the two shared ones
-    shared = [mk for mk in drawn_b if mk.ambiguous]
-    assert len(shared) == 2 and all({name for name, *_ in mk.phases} == {"A", "B"} for mk in shared)
-    alone = identify(peaks, [b], CU, (10.0, 70.0))  # A removed: B is drawn on the same three peaks as before
-    assert {round(mk.two_theta, 3) for mk in xr.identification_marks(alone, STYLES, show_unknown=False)} == {
-        round(mk.two_theta, 3) for mk in drawn_b
-    }
+    # round 1128 (replaces 1123d's "B drawn on the two shared peaks too"): B is not present, so the two peaks on A's lines stay A's;
+    # B is still drawn (never hidden) on its own line, as a possible phase, and named in the hover of the shared peaks
+    assert [round(mk.two_theta, 3) for mk in drawn_b] == [round(float(d_to_two_theta(2.30, CU)), 3)]
+    shared = [mk for mk in marks if {name for name, *_ in mk.phases} == {"A"} and "B (" in mk.hover]
+    assert len(shared) == 2 and not any(mk.ambiguous for mk in shared)
+    alone = identify(peaks, [b], CU, (10.0, 70.0))  # A removed: B is present and drawn on its three peaks
+    assert {s.key: s for s in alone.phases}["B"].shown
+    assert len(xr.identification_marks(alone, STYLES, show_unknown=False)) == 3
 
 
 # ----------------------------------------------------------------------------------------------------------------- drawing

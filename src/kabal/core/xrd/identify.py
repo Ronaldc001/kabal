@@ -22,11 +22,22 @@ Phase score (composite samples hold many phases):
 ``score = (0.6 · coverage + 0.3 · shift + w_I · intensity) / (0.9 + w_I)`` (``w_I`` = 0.1, 0 when off or not testable). A positional
 match is a hint, not proof: the caller says so wherever scores are shown.
 
-What is DRAWN (round 1123d) does not follow the claiming of rules 3–4: every phase with a reflection within the tolerance of a peak is on
-that peak (:attr:`PeakLabel.phases`, every phase, in rank order), so a second phase is never hidden because a known phase claimed the
-peak first or because shared peaks lowered its score. A peak with several phases is ambiguous; :attr:`PeakLabel.matches` gives each
-candidate's Δ2θ and score (the hover). ``score`` / ``shown`` / :attr:`PhaseScore.matches` (the table, the semi-quantification) keep the
-claiming rules; ``shown`` is "likely present" (score at or above the threshold, known, or chosen by the user).
+``shown`` is "present" (score at or above the threshold, known, or chosen by the user).
+
+**Assignment** (round 1128 xrd-ux, part 2; ``docs/xrd_assignment_rule.md``), once presence is decided by the score above:
+
+6. **own shift**: each present phase's systematic shift ε = Δd/d is the median Δd/d of its *unambiguous* peaks (a peak within the
+   tolerance of this phase only, among the present phases), from :data:`MIN_SHIFT_PEAKS` such peaks on (else 0); estimated twice (the
+   second time on the shift-corrected positions). Every reflection of the phase is moved by it: ``d → d · (1 + ε)``;
+7. **closest wins**: each peak goes to the present phase whose shift-corrected reflection is closest (in units of the tolerance window);
+8. **overlap**: when two or more present phases are within the tolerance and their corrected distances differ by less than a third of
+   the tolerance (:data:`OVERLAP_FRACTION`), the peak is an *overlap*: no phase is forced, and the semi-quantification leaves it out;
+9. **not present never steals**: a phase that is not present takes no peak a present phase explains. A peak no present phase explains
+   is *unexplained*; a not-present phase within the tolerance is kept as its *possible* phase (drawn, hover, table, never assigned).
+
+:attr:`PeakLabel.status` is ``assigned`` / ``overlap`` / ``unexplained``; :attr:`PeakLabel.phases` the phases drawn on the peak (the one
+assigned, the overlapping ones, or the possible ones). :attr:`PhaseScore.matches` of a present phase are its assigned peaks (and its
+overlap peaks, ``ambiguous``); those of a phase not present keep the scoring's claiming (rules 3–4).
 """
 
 from __future__ import annotations
@@ -43,6 +54,17 @@ DEFAULT_K = 5
 DEFAULT_THRESHOLD = 0.5
 INTENSITY_WEIGHT = 0.1
 W_COVERAGE, W_SHIFT = 0.6, 0.3
+#: round 1128: a phase's own shift is estimated from this many unambiguous peaks on; two candidates closer than this fraction of the
+#: tolerance window to each other make an overlap
+MIN_SHIFT_PEAKS = 2
+OVERLAP_FRACTION = 1.0 / 3.0
+#: what the "?" next to the Phases title says (round 1128 part 2; also in docs/xrd_assignment_rule.md)
+ASSIGNMENT_RULE = (
+    "A phase counts as present from its own evidence: its strongest lines are found, shifted together, with sensible heights. Each "
+    "peak then goes to the present phase whose lines, corrected for that phase's own shift, sit closest; when two present phases are "
+    "about equally close, the peak is an overlap and is left out of the semi-quantification. A phase that is not present never takes "
+    "a peak."
+)
 #: one symbol per phase, in the order of the checked references (the colour comes from the same position)
 PHASE_SYMBOLS = ("circle", "triangle-up", "square", "diamond", "star", "pentagon", "hexagon", "triangle-down", "cross", "x")
 CAVEAT = "A positional match is a hint, not proof: confirm a phase with its full pattern (and chemistry)."
@@ -103,6 +125,8 @@ class Match:
     d_ref: float
     weight: float  # 1 / number of phases claiming the peak
     ambiguous: bool
+    #: round 1128: obs − the reflection moved by the phase's own shift (None: from the scoring's claiming, no shift applied)
+    delta_corrected: float | None = None
 
 
 @dataclass
@@ -123,6 +147,19 @@ class PhaseScore:
     matches: list[Match] = field(default_factory=list)
     #: 1123d: the peaks with a reflection of this phase within the tolerance, whatever the claiming (0 = it draws nothing)
     peaks_near: int = 0
+    #: round 1128: the phase's own shift Δd/d that corrects its reflections (None: not present, or fewer than MIN_SHIFT_PEAKS
+    #: unambiguous peaks) and the number of unambiguous peaks it was estimated from
+    shift: float | None = None
+    shift_peaks: int = 0
+
+    @property
+    def status(self) -> str:
+        """``present`` / ``possible`` (not present, a reflection within the tolerance of a peak) / ``not found``."""
+        return "present" if self.shown else ("possible" if self.peaks_near else "not found")
+
+    def evidence(self) -> str:
+        """Plain words: "4 of 5 main peaks" ("no line in range" when no strong line is inside the scanned range)."""
+        return f"{self.found} of {self.k} main peaks" if self.k else "no line in range"
 
     def summary(self) -> str:
         parts = [f"{self.found} of {self.k} strongest found"]
@@ -143,6 +180,9 @@ class Candidate:
     delta: float
     score: float
     hkl: str = ""
+    #: round 1128: the phase is present (only present phases are assigned; ``delta`` is then corrected for its own shift)
+    present: bool = True
+    two_theta_ref: float | None = None  # where the (corrected) reflection is, degrees 2θ as measured
 
 
 @dataclass
@@ -152,10 +192,11 @@ class PeakLabel:
 
     peak: int
     two_theta: float
-    phases: list[str]  # keys of every phase within the tolerance of this peak, in rank order
+    phases: list[str]  # keys of the phases drawn on this peak (round 1128: the assigned one, the overlapping ones, or the possible ones)
     candidates: list[str]  # their names (the hover)
-    ambiguous: bool
-    matches: list[Candidate] = field(default_factory=list)
+    ambiguous: bool  # an overlap of present phases
+    matches: list[Candidate] = field(default_factory=list)  # every phase within the tolerance: present ones by distance, then possible
+    status: str = "unexplained"  # round 1128: "assigned" | "overlap" | "unexplained"
 
 
 @dataclass
@@ -173,6 +214,16 @@ class Identification:
     def unmatched(self) -> list[int]:
         """The peaks no phase explains within the tolerance (the "?" peaks)."""
         return [lab.peak for lab in self.labels if not lab.phases]
+
+    @property
+    def explained(self) -> int:
+        """Round 1128: the peaks assigned to a present phase or marked overlap."""
+        return sum(1 for lab in self.labels if lab.status in ("assigned", "overlap"))
+
+    @property
+    def unexplained(self) -> int:
+        """Round 1128: the peaks no present phase explains (a possible phase may sit on some of them)."""
+        return sum(1 for lab in self.labels if lab.status == "unexplained")
 
     def label_of(self, peak: int) -> PeakLabel | None:
         return next((lab for lab in self.labels if lab.peak == peak), None)
@@ -312,17 +363,100 @@ def identify(
     for s in scores:
         s.shown = s.known or s.key in st.shown or (s.score >= st.threshold and s.found > 0)
     ranked = sorted(scores, key=lambda s: (not s.known, -s.score, -s.found, s.name))
-    labels: list[PeakLabel] = []  # what is drawn: every phase near the peak, not only the shown ("likely present") ones (1123d)
-    for p in range(n):
-        cands = [Candidate(s.key, s.name, free[s.key][p][0], s.score, free[s.key][p][1]) for s in ranked if p in free.get(s.key, {})]
-        on = [c.key for c in cands]
-        labels.append(PeakLabel(p, float(tt_obs[p]), on, [c.name for c in cands], len(on) > 1, cands))
     for s in scores:
         s.peaks_near = sum(1 for p in range(n) if p in free.get(s.key, {}))
+    labels = _assign(len(peaks), phases, ranked, free, tt_obs, q_obs, float(wavelength), st)
     notes = []
     if st.zero_shift_deg:
         notes.append(f"Observed positions corrected by a zero shift of {st.zero_shift_deg:+.3f}° 2θ.")
     return Identification(list(peaks), ranked, labels, st, float(wavelength), notes)
+
+
+def _nearest(phase: PhaseInput, q_obs: np.ndarray, eps: float, tol_deg: float) -> dict[int, tuple[float, int]]:
+    """``{peak: (signed distance in tolerance windows, reflection index)}``: for each peak, the closest reflection of ``phase`` moved by
+    the shift ``eps`` (``d → d (1 + eps)``), kept when it is inside the window (|distance| ≤ 1)."""
+    out: dict[int, tuple[float, int]] = {}
+    if q_obs.size == 0:
+        return out
+    q_ref = 2.0 * np.pi / (np.asarray(phase.d, dtype=float) * (1.0 + eps))
+    tol = q_tolerance(q_ref, tol_deg)
+    for r, (qr, tq) in enumerate(zip(q_ref, tol, strict=True)):
+        if not (math.isfinite(qr) and tq > 0):
+            continue
+        frac = (q_obs - qr) / tq
+        for p in np.flatnonzero(np.abs(frac) <= 1.0):
+            f = float(frac[p])
+            if int(p) not in out or abs(f) < abs(out[int(p)][0]):
+                out[int(p)] = (f, r)
+    return out
+
+
+def _two_theta_of(d: float, wavelength: float) -> float:
+    s = wavelength / (2.0 * d)
+    return float(2.0 * math.degrees(math.asin(s))) if 0.0 < s < 1.0 else math.nan
+
+
+def _own_shifts(
+    present: list[PhaseScore], by_key: dict[str, PhaseInput], q_obs: np.ndarray, tol_deg: float
+) -> tuple[dict[str, float], dict[str, int]]:
+    """Rule 6: each present phase's Δd/d from its unambiguous peaks (twice: nominal, then corrected positions) and the peak count."""
+    eps: dict[str, float] = dict.fromkeys((s.key for s in present), 0.0)
+    used: dict[str, int] = dict.fromkeys(eps, 0)
+    for _round in range(2):
+        near = {s.key: _nearest(by_key[s.key], q_obs, eps[s.key], tol_deg) for s in present}
+        new = dict(eps)
+        for s in present:
+            d_ref = np.asarray(by_key[s.key].d, dtype=float)
+            alone = [p for p in near[s.key] if not any(p in near[o.key] for o in present if o.key != s.key)]
+            strains = [(2.0 * np.pi / q_obs[p] - d_ref[near[s.key][p][1]]) / d_ref[near[s.key][p][1]] for p in alone]
+            used[s.key] = len(strains)
+            new[s.key] = float(np.median(strains)) if len(strains) >= MIN_SHIFT_PEAKS else 0.0
+        eps = new
+    return eps, used
+
+
+def _assign(
+    n: int, phases: list[PhaseInput], ranked: list[PhaseScore], free: dict[str, dict[int, tuple[float, str]]], tt_obs: np.ndarray,
+    q_obs: np.ndarray, wavelength: float, st: IdentifySettings,
+) -> list[PeakLabel]:  # fmt: skip
+    """Rules 6–9 of the module doc: each present phase's own shift, then every peak to the closest present phase, or an overlap.
+    Rewrites the ``matches`` of the present phases and sets their ``shift``; returns the labels."""
+    by_key = {ph.key: ph for ph in phases}
+    present = [s for s in ranked if s.shown and s.key in by_key]
+    eps, used = _own_shifts(present, by_key, q_obs, st.tolerance_deg)
+    near = {s.key: _nearest(by_key[s.key], q_obs, eps[s.key], st.tolerance_deg) for s in present}
+    rank_of = {s.key: i for i, s in enumerate(ranked)}
+    new_matches: dict[str, list[Match]] = {s.key: [] for s in present}
+    labels: list[PeakLabel] = []
+    for p in range(n):
+        hits = sorted(((abs(near[s.key][p][0]), s.key) for s in present if p in near[s.key]), key=lambda h: (h[0], rank_of[h[1]]))
+        group = [k for f, k in hits if f - hits[0][0] < OVERLAP_FRACTION] if hits else []
+        status = "unexplained" if not group else ("overlap" if len(group) > 1 else "assigned")
+        cands: list[Candidate] = []
+        for _f, k in hits:
+            ph, r = by_key[k], near[k][p][1]
+            hkl = ph.hkl[r] if r < len(ph.hkl) else ""
+            ref_tt = _two_theta_of(float(ph.d[r]) * (1.0 + eps[k]), wavelength) + st.zero_shift_deg
+            score = next(s.score for s in present if s.key == k)
+            cands.append(Candidate(k, ph.name, float(tt_obs[p] - ref_tt), score, hkl, True, ref_tt))
+            if k in group:
+                nominal = float(ph.two_theta[r]) + st.zero_shift_deg
+                new_matches[k].append(Match(
+                    k, ph.name, p, float(tt_obs[p]), nominal, float(tt_obs[p] - nominal), hkl, float(2.0 * np.pi / q_obs[p]), float(ph.d[r]),
+                    1.0 / len(group), status == "overlap", float(tt_obs[p] - ref_tt),
+                ))  # fmt: skip
+        possible = [s for s in ranked if not s.shown and p in free.get(s.key, {})]
+        for s in possible:  # not present: listed (hover, table) and drawn where no present phase explains the peak; never assigned
+            delta, hkl = free[s.key][p]
+            cands.append(Candidate(s.key, s.name, delta, s.score, hkl, False, float(tt_obs[p] - delta)))
+        drawn = group if group else [s.key for s in possible]
+        names = {c.key: c.name for c in cands}
+        labels.append(PeakLabel(p, float(tt_obs[p]), drawn, [names[k] for k in drawn], status == "overlap", cands, status))
+    for s in present:
+        s.matches = new_matches[s.key]
+        s.shift = eps[s.key] if used.get(s.key, 0) >= MIN_SHIFT_PEAKS else None
+        s.shift_peaks = used.get(s.key, 0)
+    return labels
 
 
 def estimate_zero_shift(peaks: list[ObservedPeak], phases: list[PhaseInput], wavelength: float, tolerance_deg: float = 0.3) -> float | None:
@@ -346,10 +480,11 @@ def candidate_text(c: Candidate) -> str:
 
 
 def ambiguous_note(label: PeakLabel | None) -> str:
-    """The table's flag of a peak within the tolerance of several phases: "ambiguous: A (Δ2θ …), B (Δ2θ …)"; empty otherwise."""
-    if label is None or len(label.matches) < 2:
+    """The table's flag of an overlap peak (round 1128: two or more present phases about equally close): "ambiguous: A (Δ2θ …), B
+    (Δ2θ …)"; empty otherwise (a possible phase next to an assigned one is not an ambiguity)."""
+    if label is None or label.status != "overlap":
         return ""
-    return "ambiguous: " + "; ".join(candidate_text(c) for c in label.matches)
+    return "ambiguous: " + "; ".join(candidate_text(c) for c in label.matches if c.key in label.phases)
 
 
 #: the table's note for a phase with no matched peak in the scan (round 1123d)
@@ -399,7 +534,8 @@ def rows_to_csv(rows: list[dict[str, object]], header_lines: list[str] | None = 
 
 
 __all__ = [
-    "CAVEAT", "CU_KA1", "DEFAULT_K", "DEFAULT_THRESHOLD", "DEFAULT_TOLERANCE_DEG", "NO_MATCH", "PHASE_SYMBOLS", "Candidate",
+    "ASSIGNMENT_RULE", "CAVEAT", "CU_KA1", "DEFAULT_K", "DEFAULT_THRESHOLD", "DEFAULT_TOLERANCE_DEG", "MIN_SHIFT_PEAKS", "NO_MATCH",
+    "OVERLAP_FRACTION", "PHASE_SYMBOLS", "Candidate",
     "Identification", "IdentifySettings", "Match", "ObservedPeak", "PeakLabel", "PhaseInput", "PhaseScore", "ambiguous_note",
     "candidate_text", "estimate_zero_shift", "identify", "match_rows", "q_of", "q_tolerance", "rows_to_csv",
 ]  # fmt: skip
