@@ -226,15 +226,29 @@ def reference_from_cif(
     uniq, inv = np.unique(key, return_inverse=True)
     i_sum = np.bincount(inv, weights=intensity)
     d_u = 1.0 / np.sqrt(uniq)
-    best = {}
+    # label of a merged reflection: among the strongest members of its d bin (the symmetry-equivalent ones), the canonical one
+    # (fewest negative indices, then the largest index first: (2 0 3), never (-2 0 -3) or (0 2 3)); round 1128 part 0
+    best: dict[int, tuple[int, int, int]] = {}
+    top: dict[int, float] = {}
     for n in np.argsort(-intensity):
-        best.setdefault(int(inv[n]), tuple(int(v) for v in hkl[n]))
+        k = int(inv[n])
+        if k in top and intensity[n] < top[k] * (1.0 - 1e-6):
+            continue
+        top.setdefault(k, float(intensity[n]))
+        cand = (int(hkl[n][0]), int(hkl[n][1]), int(hkl[n][2]))
+        if k not in best or _hkl_rank(cand) < _hkl_rank(best[k]):
+            best[k] = cand
     rel = 100.0 * i_sum / i_sum.max()
     mask = rel >= min_rel_intensity
     order = np.argsort(-d_u)
     sel = [i for i in order if mask[i]]
     label = [f"{best[i][0]} {best[i][1]} {best[i][2]}" for i in sel]
     return ReferencePeaks(name or (st.block or "CIF phase"), d_u[sel], i_sum[sel], label, "cif", st.temperature_K)
+
+
+def _hkl_rank(hkl: tuple[int, int, int]) -> tuple[int, tuple[int, int, int]]:
+    """Sort key of a reflection label: fewer negative indices first, then the larger indices first (smaller key = preferred)."""
+    return (sum(v < 0 for v in hkl), tuple(-v for v in hkl))  # type: ignore[return-value]
 
 
 def stick_pattern(

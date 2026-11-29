@@ -165,3 +165,32 @@ def test_several_structures_ask_which_one_and_the_library_keeps_the_chosen_block
         np.testing.assert_allclose(svc.reference(stored.ref_id).d, ph.reference_from_cif(second, "x", block="300k").d, rtol=1e-12)
     finally:
         db.close()
+
+
+def test_reflection_labels_are_canonical() -> None:
+    """Round 1128 part 0: a merged reflection is labelled by its canonical member (no negative indices when a positive equivalent
+    exists, larger index first), never by whichever sign the intensity sort met first."""
+    cubic = """data_nacl
+_cell_length_a 5.64
+_cell_length_b 5.64
+_cell_length_c 5.64
+_cell_angle_alpha 90
+_cell_angle_beta 90
+_cell_angle_gamma 90
+_symmetry_space_group_name_H-M 'F m -3 m'
+loop_
+_atom_site_label
+_atom_site_type_symbol
+_atom_site_fract_x
+_atom_site_fract_y
+_atom_site_fract_z
+Na1 Na 0 0 0
+Cl1 Cl 0.5 0.5 0.5
+"""
+    ref = ph.reference_from_cif(cubic, d_min=1.0)
+    assert ref.hkl, "no reflections"
+    assert all("-" not in h for h in ref.hkl), ref.hkl
+    assert {"1 1 1", "2 0 0", "2 2 0"} <= set(ref.hkl)
+    for h in ref.hkl:  # cubic: the label is sorted largest-first
+        v = [int(x) for x in h.split()]
+        assert v == sorted(v, reverse=True), h
