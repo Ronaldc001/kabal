@@ -302,10 +302,10 @@ def identification_marks(
     ident: Any, styles: dict[str, tuple[str, str]], hidden: set[str] | frozenset[str] = frozenset(), show_unknown: bool = True,
     sources: dict[str, str] | None = None,
 ) -> list[xp.PeakMark]:  # fmt: skip
-    """The symbols of an identification (round 1123d): every phase with a reflection within the tolerance of a peak gets its own symbol
-    there, in its colour; a peak of several phases is ambiguous (the symbols side by side, hollow) and its hover lists every candidate
-    with its Δ2θ and score. ``hidden`` phases draw nothing (their candidacy stays in the hover); "?" on the peaks no phase explains
-    only when ``show_unknown``. A phase with no peak draws nothing."""
+    """The symbols of an identification: the phases drawn on each peak (round 1128: the present phase it is assigned to, the present
+    phases of an overlap side by side, or, on a peak no present phase explains, the possible phases), each in its colour; the hover says
+    which and lists every candidate with its Δ2θ (shift-corrected for a present phase) and score. ``hidden`` phases draw nothing (their
+    candidacy stays in the hover); "?" on the peaks no phase is near only when ``show_unknown``. A phase with no peak draws nothing."""
     from kabal.core.xrd.identify import candidate_text
 
     out = []
@@ -316,10 +316,17 @@ def identification_marks(
         if sig is not None or fwhm is not None:  # 1123h: every marker says how strong and how wide its peak is
             hover += "<br>prominence " + (f"{sig:.1f}σ" if sig is not None else "–") + " · FWHM " + (f"{fwhm:.3f}°" if fwhm is not None else "–")
         cands = list(getattr(lab, "matches", []) or [])
-        if len(cands) > 1:
-            hover += "<br>ambiguous: within the tolerance of " + str(len(cands)) + " phases"
+        status = getattr(lab, "status", "")
+        if status == "overlap":
+            hover += f"<br>overlap: {len(lab.phases)} present phases about equally close (left out of the semi-quantification)"
+        elif status == "unexplained" and lab.phases:
+            hover += "<br>no present phase explains this peak; possible: " + html.escape(", ".join(c.name for c in cands if c.key in lab.phases))
         src = sources or {}  # 1123e: the source of each candidate (CIF / measured, file, lattice) in the hover, never in its name
-        hover += "".join("<br>" + html.escape(candidate_text(c) + (f" — {src[c.key]}" if src.get(c.key) else "")) for c in cands)
+        hover += "".join(
+            "<br>" + html.escape(candidate_text(c) + ("" if getattr(c, "present", True) else " · not present")
+                                 + (f" — {src[c.key]}" if src.get(c.key) else ""))
+            for c in cands
+        )  # fmt: skip
         if not lab.phases:
             if not show_unknown:
                 continue
