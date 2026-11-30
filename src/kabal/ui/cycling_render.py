@@ -46,6 +46,7 @@ from kabal.core.analysis.rate import (
     step_cycles,
     steps_to_blocks,
 )
+from kabal.core.cycle_check import CAPPED_CYCLES, capped_cycles
 from kabal.core.linking import disambiguate_experiment_labels, format_base_experiment_label
 from kabal.core.model import CYCLE_COL
 from kabal.storage.catalog import CatalogManager
@@ -170,6 +171,9 @@ class CyclingData:
     #: round 1123c: per plot kind ("profile" / "dqdv"), the branches asked for that exist but draw nothing ("Cycle 3 · charge: no
     #: points inside the potential window 1.50–2.80 V"); Same for both too, when a potential window is set
     empty_notes: dict[str, list[str]] = field(default_factory=dict)
+    #: 2026-11-30: an experiment whose cycle count is implausible draws only some of its cycles by default ("Showing 20 of 6900
+    #: cycles: ..."); profile / dQ/dV only
+    cap_notes: list[str] = field(default_factory=list)
 
 
 FILE_CYCLE_MARK = "File cycle = cycle + "
@@ -398,6 +402,7 @@ def plot_note_lines(data: CyclingData, kind: str) -> list[str]:
         lines.append(data.matched_note)
     lines += window_note_lines(data.window_text, kind)
     if kind in ("profile", "dqdv"):
+        lines += data.cap_notes
         lines += data.branch_notes
         lines += data.empty_notes.get(kind, [])
     return lines
@@ -452,6 +457,16 @@ def apply_rate_selection(
     if sel.cycle_mode == "pick" and all_cycles and sel.pick.strip():  # the experiment's own numbers (first / last are its own)
         return picked_cycles(sel.pick, all_cycles), None, steps
     return cycle_filter, None, steps
+
+
+def cycle_check_for(catalog: CatalogManager | None, exp_id: str, df: pd.DataFrame, own_cycles: list[int]) -> Any:
+    """``core.cycle_check.CycleCheck`` of one experiment, cached per data fingerprint (one query per experiment and data)."""
+    from kabal.core.cycle_check import check_cycle_count
+
+    if catalog is None:
+        return check_cycle_count(len(own_cycles), [])
+    key = (exp_id, frame_fingerprint(df, list(df.columns)))
+    return figure_cache.cached("cycle-check", key, lambda: catalog.cycle_check(exp_id, df))
 
 
 def max_cycle_of(catalog: CatalogManager | None, experiment_ids: list[str]) -> tuple[int, int]:
@@ -609,6 +624,16 @@ def prepare_cycling_data(
         own_cycles = sorted({int(c) for c in cyc_col if c > 0}) if cyc_col is not None else []
         exp_cycles, capacity_cycles, shown_steps = apply_rate_selection(all_steps, inputs.rate_selection, selected_cycles, own_cycles)
         out.shown_steps[exp_id] = shown_steps
+        # 2026-11-30 safety net: an implausible cycle count is never drawn in full (thousands of traces froze Kabal)
+        if exp_cycles is None or len(exp_cycles) > CAPPED_CYCLES:
+            check = cycle_check_for(catalog, exp_id, df, own_cycles)
+            if check.implausible:
+                pool = own_cycles if exp_cycles is None else exp_cycles
+                exp_cycles = capped_cycles(pool)
+                who = f"{exp_name}: " if len(experiment_ids) > 1 else ""
+                out.cap_notes.append(
+                    f"{who}showing {len(exp_cycles)} of {len(pool)} cycles ({check.reason}); pick cycles to see others."
+                )
         # round 1123b: Separate branches pick the cycles of each branch (displayed numbers, within the selected rate steps); both
         # branches of every picked cycle are prepared, then only the picked branch of each cycle is kept
         by_branch: dict[str, list[int]] | None = None

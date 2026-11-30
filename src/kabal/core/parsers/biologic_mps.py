@@ -196,6 +196,8 @@ def match_technique_index(protocol: MpsProtocol, data_filename: str) -> int | No
     if data_stem == mps_stem:
         return protocol.techniques[0].index if len(protocol.techniques) == 1 else None
     suffix = split_ec_lab_suffix(data_stem)
+    if suffix.copy_tag:  # a renamed copy (``_05_BCD-2``) comes from another run: never this protocol's technique
+        return None
     if suffix.user_stem == mps_stem and suffix.sequence_index is not None:
         return suffix.sequence_index
     return None

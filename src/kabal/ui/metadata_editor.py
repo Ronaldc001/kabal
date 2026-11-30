@@ -1580,6 +1580,7 @@ class MetadataEditor(param.Parameterized):
         sec_files_header = pn.pane.HTML("<div class='kabal-section-header'>Files</div>")
 
         file_rows = []
+        role_of, role_select_options = self._file_role_context(exp_id, members)
         for m in members:
             m_ds_id = m["dataset_id"]
             m_ds_record = self.catalog.get_dataset(m_ds_id)
@@ -1646,6 +1647,8 @@ class MetadataEditor(param.Parameterized):
                 sizing_mode="stretch_width",
                 margin=(0, 0, 6, 0),
             )
+            if m_ds_id in role_select_options:
+                f_row.append(self._file_role_row(exp_id, m_ds_id, role_of.get(m_ds_id, "auto"), role_select_options[m_ds_id]))
             file_rows.append(f_row)
 
         reprocess_btn = pn.widgets.Button(
@@ -1773,6 +1776,72 @@ class MetadataEditor(param.Parameterized):
         self._show_toast(f"{n} suggestion{'s' if n != 1 else ''} confirmed ✓")
         if callback:
             callback()
+
+    def _file_role_context(self, exp_id: str, members: list[dict[str, Any]]) -> tuple[dict[str, str], dict[str, dict[str, Any]]]:
+        """2026-11-30: (the stored role of each file, ``{dataset_id: {"options": ..., "flag": html}}``) for an experiment with two or more
+        cycling files. The role is never read from the file name: the suggestion comes from the files' runs (header start times)."""
+        from kabal.core.analysis.rate import dominant_current_A, format_current
+        from kabal.core.cycle_check import near_identical, suggest_file_roles
+
+        if not self.catalog:
+            return {}, {}
+        try:
+            infos = self.catalog.cycling_file_infos(exp_id)
+        except Exception:  # never hide the file list; logged
+            logger.exception("Could not read the cycling files of %s", exp_id)
+            return {}, {}
+        if len(infos) < 2:
+            return {}, {}
+        suggested = suggest_file_roles(infos)
+        near = near_identical([f.filename for f in infos])
+        out: dict[str, dict[str, Any]] = {}
+        for f in infos:
+            try:
+                current = dominant_current_A(self.catalog.get_timeseries(f.key, apply_origin=False))
+            except Exception:  # a file without readable data still gets its role choice; logged
+                logger.exception("Could not read the current of %s", f.filename)
+                current = None
+            rate_text = f"Rate step (current {format_current(current)})" if current else "Rate step"
+            texts = {"rate": rate_text, "long": "Long cycling — source of the first current", "ignore": "Ignore"}
+            options = {f"Suggested: {texts[suggested[f.key]]}": "auto", **{v: k for k, v in texts.items()}}
+            flag = ""
+            if f.filename in near:
+                others = ", ".join(near[f.filename])
+                flag = (
+                    "<span class='kabal-status-badge kabal-badge-amber kabal-near-identical' "
+                    f"title='{html.escape('Kept as a separate file. Near-identical name: ' + others, quote=True)}'>"
+                    "Near-identical name</span>"
+                )
+            run = f.started.strftime("%Y-%m-%d %H:%M") if f.started else "no start time"
+            out[f.key] = {"options": options, "flag": flag, "detail": f"{f.n_cycles} cycles in the file · run started {run}"}
+        return self.catalog.file_roles(exp_id), out
+
+    def _file_role_row(self, exp_id: str, ds_id: str, role: str, ctx: dict[str, Any]) -> pn.Column:
+        """The role selector of one cycling file (stored with the experiment, ``RateSettings.file_roles``)."""
+        select = pn.widgets.Select(
+            name="Role in this experiment",
+            options=ctx["options"],
+            value=role if role in ctx["options"].values() else "auto",
+            sizing_mode="stretch_width",
+            css_classes=["kabal-file-role"],
+            margin=(4, 0, 0, 0),
+        )
+
+        def _on_role(event: Any) -> None:
+            if not self.catalog:
+                return
+            self.catalog.set_file_role(exp_id, ds_id, event.new)
+            self._show_toast("File role saved ✓")
+            if self.on_change_callback:
+                self.on_change_callback()
+
+        select.param.watch(_on_role, "value")
+        info = pn.pane.HTML(
+            f"<span style='font-size:0.78rem; color:#64748b;'>{html.escape(ctx['detail'])}</span> {ctx['flag']}",
+            sizing_mode="stretch_width",
+            margin=(2, 0, 0, 0),
+        )
+        return pn.Column(select, info, sizing_mode="stretch_width", margin=0)
 
     def _build_formulation_section(self, exp: dict[str, Any], exp_id: str) -> pn.Column:
         """Electrode formulation in wt% (Phase 12, v14): any number of components (name, role, wt%), the batch default or this

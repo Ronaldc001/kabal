@@ -21,6 +21,7 @@ import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -433,6 +434,7 @@ def extract_filename_metadata(filename: str) -> dict[str, Any]:
         "sequence_index": sequence_index,
         "technique": technique,
         "description": description,
+        "copy_tag": suffix.copy_tag,
     }
 
 
@@ -1203,6 +1205,122 @@ def sequential_time_offsets(spans: list[tuple[int | None, float, float, float]])
     return offsets, moved
 
 
+#: Two member files belong to one run (one EC-Lab sequence) when their header start times agree within this.
+SAME_RUN_TOLERANCE_S = 1.0
+#: File roles in a multi-file cycling experiment (2026-11-30). ``auto`` = the suggestion of :func:`suggest_file_roles`.
+FILE_ROLE_RATE = "rate"
+FILE_ROLE_LONG = "long"
+FILE_ROLE_IGNORE = "ignore"
+FILE_ROLES = (FILE_ROLE_RATE, FILE_ROLE_LONG, FILE_ROLE_IGNORE)
+
+
+@dataclass(frozen=True)
+class MemberSpan:
+    """One member file for :func:`merge_layout`: its key, EC-Lab step number, header start time, own time range and stored offset."""
+
+    key: str
+    sequence_index: int | None
+    started: datetime | None
+    t_min_s: float
+    t_max_s: float
+    offset_s: float = 0.0
+    role: str = ""
+
+
+@dataclass
+class MergeLayout:
+    """Where each member file goes on the experiment's time axis: ``offsets[key]`` (s) and ``rank[key]`` (the run's position; rows of
+    two runs are never interleaved: sort by (rank, time)). ``notes`` say what was done when it was not the plain file times."""
+
+    offsets: dict[str, float]
+    rank: dict[str, int]
+    run_of: dict[str, int]
+    notes: list[str] = field(default_factory=list)
+
+
+def run_ids(starts: list[datetime | None]) -> list[int]:
+    """Run number of each file from its header start time: files whose start times agree within SAME_RUN_TOLERANCE_S share one;
+    files without a start time share run 0 (their old behaviour: one time axis)."""
+    seen: list[datetime] = []
+    out: list[int] = []
+    for t in starts:
+        if t is None:
+            out.append(0)
+            continue
+        for k, u in enumerate(seen):
+            if abs((t - u).total_seconds()) <= SAME_RUN_TOLERANCE_S:
+                out.append(k + 1)
+                break
+        else:
+            seen.append(t)
+            out.append(len(seen))
+    return out
+
+
+def merge_layout(spans: list[MemberSpan]) -> MergeLayout:
+    """Offsets and run order of the member files of one experiment (2026-11-30, the long-cycling + rate-test experiment).
+
+    Each file's ``time_s`` counts from the start of ITS run. Files of one run keep their own times (they may interleave: the MB
+    linked-technique split, PRD 6.5). The old rule (stored offsets, then :func:`sequential_time_offsets`) is kept; then, when the
+    time ranges of two different runs still overlap, the dated files are placed on the absolute clock (header start + ``time_s``,
+    counted from the earliest start). Runs are ordered by where they start (a ``long`` file's run first), and a run that still overlaps
+    the previous one is moved to start right after it (noted). Interleaving rows of two runs would make every point a current-sign
+    change: thousands of false cycles."""
+    keys = [s.key for s in spans]
+    chained, _moved = sequential_time_offsets([(s.sequence_index, s.t_min_s, s.t_max_s, s.offset_s) for s in spans])
+    offsets = dict(zip(keys, chained, strict=True))
+    runs = run_ids([s.started for s in spans])
+    run_of = dict(zip(keys, runs, strict=True))
+    notes: list[str] = []
+
+    def run_spans() -> dict[int, tuple[float, float]]:
+        out: dict[int, tuple[float, float]] = {}
+        for s, r in zip(spans, runs, strict=True):
+            lo, hi = s.t_min_s + offsets[s.key], s.t_max_s + offsets[s.key]
+            a, b = out.get(r, (lo, hi))
+            out[r] = (min(a, lo), max(b, hi))
+        return out
+
+    def overlapping(rs: dict[int, tuple[float, float]]) -> bool:
+        order = sorted(rs.values())
+        return any(nxt[0] < prev[1] - SAME_RUN_TOLERANCE_S for prev, nxt in pairwise(order))
+
+    if len(set(runs)) > 1 and overlapping(run_spans()):
+        dated = [s for s in spans if s.started is not None]
+        if len(dated) >= 2:
+            t0 = min(s.started for s in dated if s.started is not None)
+            for s in dated:
+                assert s.started is not None
+                offsets[s.key] = (s.started - t0).total_seconds()
+            notes.append("Files from different runs: placed by their start time (file header) instead of their own time axis.")
+
+    rs = run_spans()
+    long_runs = {r for s, r in zip(spans, runs, strict=True) if s.role == FILE_ROLE_LONG}
+    order = sorted(rs, key=lambda r: (r not in long_runs, rs[r][0], r))
+    prev_end: float | None = None
+    for r in order:
+        lo, hi = rs[r]
+        if prev_end is not None and lo < prev_end - SAME_RUN_TOLERANCE_S:
+            shift = prev_end - lo
+            for s, rr in zip(spans, runs, strict=True):
+                if rr == r:
+                    offsets[s.key] += shift
+            hi += shift
+            notes.append("Files from different runs overlap in time: placed one after the other.")
+        prev_end = hi if prev_end is None else max(prev_end, hi)
+    rank_of_run = {r: k for k, r in enumerate(order)}
+    rank = {s.key: rank_of_run[r] for s, r in zip(spans, runs, strict=True)}
+    return MergeLayout(offsets=offsets, rank=rank, run_of=run_of, notes=list(dict.fromkeys(notes)))
+
+
+def started_of(header_extra: dict[str, Any] | None) -> datetime | None:
+    """The header start time of a member file (``started`` / ``startdate`` / ``acquisition_started_on`` / ``timestamp``)."""
+    hdr = header_extra or {}
+    return parse_datetime_flexible(
+        hdr.get("started") or hdr.get("startdate") or hdr.get("acquisition_started_on") or hdr.get("timestamp")
+    )
+
+
 def merge_experiment_cycling(
     experiment: ExperimentGroup | list[ExperimentMember],
 ) -> tuple[pd.DataFrame, DatasetMetadata] | None:
@@ -1231,43 +1349,32 @@ def merge_experiment_cycling(
     else:
         cycling_members = sorted(cycling_members, key=lambda m: m.t_start_s)
 
-    # Check time alignment: adjust restart-at-zero members if absolute timestamps available
+    # Time alignment: a restart-at-zero member started later is moved by its clock time (stored offset), members with step numbers
+    # whose times overlap are chained in step order (Phase 12a), and files of different runs are never interleaved (merge_layout)
+    exp_start_dt = started_of(cycling_members[0].metadata.header_extra)
+    spans: list[MemberSpan] = []
+    for k, m in enumerate(cycling_members):
+        m_dt = started_of(m.metadata.header_extra)
+        offset_s = 0.0
+        if m.t_start_s < 1.0 and exp_start_dt and m_dt and m_dt > exp_start_dt:
+            offset_s = (m_dt - exp_start_dt).total_seconds()
+        spans.append(
+            MemberSpan(str(k), m.sequence_index, m_dt, float(m.df[TIME_COL].iloc[0]), float(m.df[TIME_COL].iloc[-1]), offset_s)
+        )
+    layout = merge_layout(spans)
     dfs_to_concat = []
-    exp_start_dt = parse_datetime_flexible(
-        cycling_members[0].metadata.header_extra.get("started")
-        or cycling_members[0].metadata.header_extra.get("startdate")
-        or cycling_members[0].metadata.header_extra.get("acquisition_started_on")
-        or cycling_members[0].metadata.header_extra.get("timestamp")
-    )
-
-    for m in cycling_members:
+    for k, m in enumerate(cycling_members):
         df_m = m.df.copy()
-        if m.t_start_s < 1.0 and exp_start_dt:
-            m_dt = parse_datetime_flexible(
-                m.metadata.header_extra.get("started")
-                or m.metadata.header_extra.get("startdate")
-                or m.metadata.header_extra.get("acquisition_started_on")
-                or m.metadata.header_extra.get("timestamp")
-            )
-            if m_dt and m_dt > exp_start_dt:
-                offset_s = (m_dt - exp_start_dt).total_seconds()
-                df_m[TIME_COL] += offset_s
+        off = layout.offsets[str(k)]
+        if off:
+            df_m[TIME_COL] += off
+        df_m["_run_rank"] = layout.rank[str(k)]
         dfs_to_concat.append(df_m)
 
-    # Members with step numbers whose times overlap (restart at 0, no clock time) are chained in step order (Phase 12a)
-    spans = [
-        (m.sequence_index, float(d[TIME_COL].iloc[0]), float(d[TIME_COL].iloc[-1]), 0.0)
-        for m, d in zip(cycling_members, dfs_to_concat, strict=True)
-    ]
-    chained, moved = sequential_time_offsets(spans)
-    if moved:
-        for d, off in zip(dfs_to_concat, chained, strict=True):
-            if off:
-                d[TIME_COL] += off
-
-    # Concatenate without inserting synthetic rows
+    # Concatenate without inserting synthetic rows; rows of two runs are never interleaved
     merged_df = pd.concat(dfs_to_concat, ignore_index=True)
-    merged_df = merged_df.sort_values(by=TIME_COL).reset_index(drop=True)
+    merged_df = merged_df.sort_values(by=["_run_rank", TIME_COL], kind="stable").reset_index(drop=True)
+    merged_df = merged_df.drop(columns=["_run_rank"])
 
     # First cycling member metadata for basis
     first_mem = cycling_members[0]

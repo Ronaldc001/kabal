@@ -48,21 +48,41 @@ _MASS_TOKEN = re.compile(r"^(?P<whole>\d+)(?:[p.](?P<frac>\d+))?mg(?P<material>[
 MASS_MG_RANGE = (0.01, 5000.0)
 
 
+#: A copy marker the user (or Windows) appended after the EC-Lab suffix to keep two files with the same name apart (2026-11-30):
+#: ``..._05_BCD-2`` or ``..._05_BCD (2)``. Read only when what is in front of it is an EC-Lab suffix.
+_COPY_MARKER = re.compile(r"(?:-\d{1,2}|\s\(\d{1,2}\))$")
+
+
 @dataclass(frozen=True)
 class EcLabSuffix:
-    """The EC-Lab part at the end of a file stem: ``user_stem`` (the series root), step number, technique tag and channel (``None`` = absent)."""
+    """The EC-Lab part at the end of a file stem: ``user_stem`` (the series root), step number, technique tag and channel (``None`` = absent).
+
+    ``copy_tag`` is a copy marker found after the suffix (``-2``, `` (2)``; ``""`` = none): such a file belongs to the same series root
+    but is a different file (usually from another run), never a duplicate of the file without the marker."""
 
     user_stem: str
     sequence_index: int | None = None
     technique: str | None = None
     channel: int | None = None
+    copy_tag: str = ""
 
 
 def split_ec_lab_suffix(stem: str) -> EcLabSuffix:
     """Split ``<root>_NN_TECH[_Cnn]`` (or ``<root>_PEISFINAL``) into the root and its parts; a stem without such a suffix is all root.
 
-    ``_LOOP`` (EC-Lab loop index files) is removed first. The root is used for grouping only (GEMINI.md rule 18)."""
+    ``_LOOP`` (EC-Lab loop index files) is removed first. The root is used for grouping only (GEMINI.md rule 18). A copy marker after
+    the suffix (``_05_BCD-2``) is split off into ``copy_tag``; a marker not preceded by an EC-Lab suffix stays part of the root."""
     stem = stem.removesuffix("_LOOP")
+    marker = _COPY_MARKER.search(stem)
+    if marker:
+        inner = _split_plain(stem[: marker.start()])
+        if inner.sequence_index is not None or inner.technique is not None:
+            return EcLabSuffix(inner.user_stem, inner.sequence_index, inner.technique, inner.channel, marker.group(0).strip())
+    return _split_plain(stem)
+
+
+def _split_plain(stem: str) -> EcLabSuffix:
+    """:func:`split_ec_lab_suffix` without the copy marker."""
     m = _EC_LAB_SUFFIX.search(stem)
     if m:
         return EcLabSuffix(stem[: m.start()], int(m.group("seq")), m.group("tech"), int(m.group("channel")))

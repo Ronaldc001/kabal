@@ -38,9 +38,12 @@ from kabal.core.analysis.drt import DRTResult
 from kabal.core.analysis.drt_tracking import BOTH, NAME_BAND_DECADES, TrackName
 from kabal.core.analysis.engine import DEFAULT_KK_THRESHOLD_PCT
 from kabal.core.linking import (
+    FILE_ROLE_IGNORE,
+    MemberSpan,
     format_experiment_display_name,
+    merge_layout,
     parse_datetime_flexible,
-    sequential_time_offsets,
+    started_of,
 )
 from kabal.core.model import (
     C_RATE_COL,
@@ -1012,9 +1015,75 @@ class CatalogManager:
         return RateSettings.from_json(row[0] if row else "")
 
     def set_rate_settings(self, experiment_id: str, settings: Any) -> None:
-        """Store ``settings`` (a ``RateSettings``; the defaults clear the column). Logged; the plots read it on the next render."""
+        """Store ``settings`` (a ``RateSettings``; the defaults clear the column). Logged; the plots read it on the next render.
+
+        A change of the file roles rebuilds the merged series (its cache is cleared)."""
+        before = self.rate_settings(experiment_id).file_roles
         self.update_experiment(experiment_id, rate_settings_json=settings.to_json())
         logger.info("Rate settings of %s: %s", experiment_id, settings.to_json() or "defaults")
+        if tuple(settings.file_roles) != tuple(before):
+            self.recompute_experiment_c_rates(experiment_id)
+
+    def file_roles(self, experiment_id: str) -> dict[str, str]:
+        """``{dataset_id: role}`` the user chose for the experiment's files (``core.linking.FILE_ROLES``); a file absent here follows
+        the suggestion (2026-11-30)."""
+        try:
+            return dict(self.rate_settings(experiment_id).file_roles)
+        except Exception:  # an unreadable setting must never hide the data; logged
+            logger.exception("Could not read the file roles of %s", experiment_id)
+            return {}
+
+    def cycling_file_infos(self, experiment_id: str) -> list[Any]:
+        """``core.cycle_check.FileInfo`` of each canonical cycling member (header start time, cycles in its own cycle column), in
+        member order. One query for the cycle counts."""
+        from kabal.core.cycle_check import FileInfo
+
+        rows = self.con.execute(
+            f"""
+            SELECT m.dataset_id, d.source_filename, d.header_extra_json
+            FROM experiment_members m JOIN datasets d ON m.dataset_id = d.dataset_id
+            WHERE m.experiment_id = ? AND m.is_canonical = TRUE AND NOT m.is_duplicate AND d.technique IN ({cycling_sql_list()})
+            ORDER BY m.sequence_order ASC, m.dataset_id ASC
+            """,
+            [experiment_id],
+        ).fetchall()
+        if not rows:
+            return []
+        ids = [r[0] for r in rows]
+        counts = dict(
+            self.con.execute(
+                f"SELECT dataset_id, max(cycle) FROM timeseries WHERE dataset_id IN ({', '.join('?' for _ in ids)}) GROUP BY dataset_id",
+                ids,
+            ).fetchall()
+        )
+        return [
+            FileInfo(r[0], r[1] or r[0], started_of(_safe_json_loads(r[2], {}) if r[2] else {}), int(counts.get(r[0]) or 0))
+            for r in rows
+        ]
+
+    def cycle_check(self, experiment_id: str, df: pd.DataFrame | None = None) -> Any:
+        """``core.cycle_check.CycleCheck`` of the experiment's shown cycles (``df``: its timeseries, read when not given) against the
+        cycles in its files' own cycle columns (ignored files left out)."""
+        from kabal.core.cycle_check import check_cycle_count
+
+        if df is None:
+            df = self.get_experiment_timeseries(experiment_id)
+        if df is None or df.empty or CYCLE_COL not in df.columns:
+            return check_cycle_count(0, [])
+        n = int(df.loc[df[HALF_CYCLE_COL] > 0, CYCLE_COL].nunique()) if HALF_CYCLE_COL in df.columns else int(df[CYCLE_COL].nunique())
+        roles = self.file_roles(experiment_id)
+        files = [f.n_cycles for f in self.cycling_file_infos(experiment_id) if roles.get(f.key) != FILE_ROLE_IGNORE]
+        return check_cycle_count(n, files)
+
+    def set_file_role(self, experiment_id: str, dataset_id: str, role: str | None) -> None:
+        """Store one file's role (``None`` / ``"auto"`` = back to the suggestion) and rebuild the merged series."""
+        import dataclasses
+
+        settings = self.rate_settings(experiment_id)
+        roles = {k: v for k, v in settings.file_roles if k != dataset_id}
+        if role and role != "auto":
+            roles[dataset_id] = role
+        self.set_rate_settings(experiment_id, dataclasses.replace(settings, file_roles=tuple(sorted(roles.items()))))
 
     def _batch_formulation_map(self) -> dict[str, str]:
         """``{batch_id: formulation_json}`` of every batch (one query for a list of experiments)."""
@@ -2049,6 +2118,11 @@ class CatalogManager:
                         return self._get_timeseries_raw(m_id)
             return pd.DataFrame()
 
+        roles = self.file_roles(experiment_id)
+        kept = [m for m in members if roles.get(m[0]) != FILE_ROLE_IGNORE]
+        if kept and len(kept) < len(members):  # files the user set to "Ignore" are left out of the merged series (2026-11-30)
+            members = kept
+
         if len(members) == 1:
             res = self._get_timeseries_raw(members[0][0])
             self._timeseries_cache[cache_key] = res
@@ -2075,28 +2149,30 @@ class CatalogManager:
         if "temperature_C" in concat_df.columns and concat_df["temperature_C"].isna().all():
             concat_df = concat_df.drop(columns=["temperature_C"])
 
-        time_offsets = {m[0]: float(m[2] or 0.0) for m in members}
-        # Phase 12a: members with EC-Lab step numbers whose times overlap (restart at 0 without a clock time) are chained in step order
+        # Phase 12a: members with EC-Lab step numbers whose times overlap (restart at 0 without a clock time) are chained in step order;
+        # 2026-11-30: files of different runs are never interleaved (core.linking.merge_layout)
         t_range = concat_df.groupby("dataset_id")[TIME_COL].agg(["min", "max"])
         spans = [
-            (m[1], float(t_range.loc[m[0], "min"]), float(t_range.loc[m[0], "max"]), time_offsets[m[0]])
+            MemberSpan(
+                m[0], m[1], started_of(_safe_json_loads(m[3], {}) if m[3] else {}), float(t_range.loc[m[0], "min"]),
+                float(t_range.loc[m[0], "max"]), float(m[2] or 0.0), roles.get(m[0], ""),
+            )
             for m in members
             if m[0] in t_range.index
-        ]
-        chained, moved = sequential_time_offsets(spans)
-        if moved:
-            ids_with_rows = [m[0] for m in members if m[0] in t_range.index]
-            time_offsets.update(dict(zip(ids_with_rows, chained, strict=True)))
-            logger.info("Experiment %s: member times overlapped; chained in step order", experiment_id)
-        for ds_id, offset in time_offsets.items():
+        ]  # fmt: skip
+        layout = merge_layout(spans)
+        for note in layout.notes:
+            logger.info("Experiment %s: %s", experiment_id, note)
+        for ds_id, offset in layout.offsets.items():
             if offset != 0.0:
                 mask = concat_df["dataset_id"] == ds_id
                 concat_df.loc[mask, TIME_COL] += offset
 
         seq_of = {m[0]: (m[1] if m[1] is not None else 1 << 30) for m in members}
         concat_df["_seq"] = concat_df["dataset_id"].map(seq_of)
-        concat_df = concat_df.sort_values(by=[TIME_COL, "_seq"], kind="stable").reset_index(drop=True)
-        concat_df = concat_df.drop(columns=["dataset_id", "_seq"])
+        concat_df["_rank"] = concat_df["dataset_id"].map(layout.rank).fillna(0)
+        concat_df = concat_df.sort_values(by=["_rank", TIME_COL, "_seq"], kind="stable").reset_index(drop=True)
+        concat_df = concat_df.drop(columns=["dataset_id", "_seq", "_rank"])
 
         # Capacity basis for C-rate
         exp = self.get_experiment(experiment_id)

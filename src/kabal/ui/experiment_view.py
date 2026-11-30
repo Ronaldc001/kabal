@@ -1899,19 +1899,52 @@ class ExperimentView:
             margin=0,
         )
 
+        warning_html = self._cycle_warning_html(exp, xrd_scans is None)
+
         def _apply_summary() -> None:
             self._summary_card_pane.clear()
-            self._summary_card_pane.extend(
-                [
-                    left_col,
-                    pn.Spacer(height=12),
-                    metrics_col,
-                    pn.Spacer(height=14),
-                    actions_row,
-                ]
-            )
+            parts: list[Any] = [left_col, pn.Spacer(height=12), metrics_col]
+            if warning_html:
+                parts += [pn.Spacer(height=10), pn.pane.HTML(warning_html, sizing_mode="stretch_width", margin=0)]
+            parts += [pn.Spacer(height=14), actions_row]
+            self._summary_card_pane.extend(parts)
 
         _safe_execute(_apply_summary)
+
+    def _cycle_warning_html(self, exp: dict[str, Any], cycling: bool) -> str:
+        """2026-11-30: the warning of the summary card when the experiment's cycle count is implausible (with its reason) or when two of
+        its files have identical or near-identical names; ``""`` otherwise."""
+        if not cycling or not self.catalog or not exp:
+            return ""
+        from kabal.core.cycle_check import CAPPED_CYCLES, near_identical
+
+        lines: list[str] = []
+        try:
+            check = self.catalog.cycle_check(exp["experiment_id"], self._get_timeseries(exp["experiment_id"]))
+            if check.implausible:
+                lines.append(
+                    f"<b>Implausible number of cycles:</b> {html.escape(check.reason)}. Check each file's role in Edit → Files. "
+                    f"Cycles = All draws only {CAPPED_CYCLES} of them."
+                )
+            names = [str(m.get("source_filename") or "") for m in exp.get("members") or [] if not m.get("is_duplicate")]
+            similar = near_identical([n for n in names if n])
+            if similar:
+                lines.append(
+                    "<b>Files with near-identical names</b> are kept as separate files: "
+                    + ", ".join(f"<code>{html.escape(n)}</code>" for n in sorted(similar))
+                    + ". Check their roles in Edit → Files."
+                )
+        except Exception:  # the warning must never hide the experiment; logged
+            logger.exception("Cycle check failed for %s", exp.get("experiment_id"))
+            return ""
+        if not lines:
+            return ""
+        return (
+            "<div class='kabal-cycle-warning' style='background:#fef3c7; border:1px solid #f59e0b; color:#78350f; border-radius:6px; "
+            "padding:6px 10px; font-size:0.82rem; line-height:1.4;'>"
+            + "<br>".join(f"⚠ {line}" for line in lines)
+            + "</div>"
+        )
 
     def _init_control_bar(self) -> None:
         """Initialize the shared control bar widgets."""
