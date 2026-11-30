@@ -534,6 +534,7 @@ class CompareView:
         self.edit_hooks: EditHooks | None = None
         self._star_buttons: list[StarButton] = []
         self.selected_experiment_ids: list[str] = []
+        self._shown_key: tuple[Any, ...] | None = None
         #: sample-only XRD entries ticked in the Library (they have no experiment): drawn by the XRD plot types only
         self.selected_scan_ids: list[str] = []
         #: the XPS sample entries ticked in the Library (the XPS plots take their samples from these)
@@ -1050,10 +1051,30 @@ class CompareView:
         for star in self._star_buttons:
             star.refresh()
 
+    def _view_key(self) -> tuple[Any, ...] | None:
+        """What the shown comparison was built from (selection, plot, project write count, default potential scale); None without one."""
+        rev = getattr(self.catalog, "revision", None) if self.catalog else None
+        if rev is None:
+            return None
+        from kabal.ui import potential_scale as pscale
+
+        return (
+            tuple(self.selected_experiment_ids), tuple(self.selected_scan_ids), tuple(self.selected_xps_ids),
+            self.active_one_plot_type, rev, pscale.get_default(),
+        )  # fmt: skip
+
+    def is_current(self) -> bool:
+        """True when the comparison on screen was built from the same inputs as now (2026-11-30: a mode switch back to Compare then
+        shows it as it is)."""
+        key = self._view_key()
+        return key is not None and key == self._shown_key
+
     def refresh(self) -> None:
         """Re-render the plot of the comparison."""
+        self._shown_key = None
         self._refresh_impl()
         self.refresh_stars()
+        self._shown_key = self._view_key()
 
     def _refresh_impl(self) -> None:
         self._update_chips_bar()

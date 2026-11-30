@@ -97,6 +97,45 @@ def locked_message(exc: BaseException) -> str | None:
     )
 
 
+#: Statements that change the project (counted by ``ProjectDatabase.revision``)
+_WRITE_WORDS = ("INSERT", "UPDATE", "DELETE", "CREATE", "DROP", "ALTER", "REPLACE", "COPY")
+#: ``app_meta`` keys that are bookkeeping, not project content: writing them does not change what a view shows
+_BOOKKEEPING_META = frozenset({"updated_at", "last_viewed_experiment_id", "compare_selection"})
+
+
+class _CountingConnection:
+    """A DuckDB connection (or thread cursor) whose ``execute`` / ``executemany`` count the writes of the project (2026-11-30, views
+    kept alive across mode switches: a view whose inputs did not change is not rebuilt). Everything else is the connection's own."""
+
+    __slots__ = ("_db", "_raw")
+
+    def __init__(self, raw: duckdb.DuckDBPyConnection, db: ProjectDatabase) -> None:
+        self._raw = raw
+        self._db = db
+
+    def _note(self, query: object, params: object) -> None:
+        if not isinstance(query, str) or not query.lstrip()[:8].upper().startswith(_WRITE_WORDS):
+            return
+        if "app_meta" in query:
+            key = params[0] if isinstance(params, (list, tuple)) and params else None
+            if key in _BOOKKEEPING_META or "('updated_at'," in query.replace(" ", ""):
+                return
+        self._db._revision += 1
+
+    def execute(self, query: object, *args: object, **kwargs: object) -> duckdb.DuckDBPyConnection:
+        out = self._raw.execute(query, *args, **kwargs)  # type: ignore[arg-type]
+        self._note(query, args[0] if args else kwargs.get("parameters"))
+        return out
+
+    def executemany(self, query: object, *args: object, **kwargs: object) -> duckdb.DuckDBPyConnection:
+        out = self._raw.executemany(query, *args, **kwargs)  # type: ignore[arg-type]
+        self._note(query, None)
+        return out
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._raw, name)
+
+
 class ProjectDatabase:
     """Manages the connection and lifecycle of a Kabal .batdb DuckDB database."""
 
@@ -120,6 +159,7 @@ class ProjectDatabase:
         self._local = threading.local()
         self._lock = threading.RLock()
         self._main_thread = threading.current_thread()
+        self._revision = 0
 
     @property
     def path(self) -> Path:
@@ -128,17 +168,23 @@ class ProjectDatabase:
 
     @property
     def connection(self) -> duckdb.DuckDBPyConnection:
-        """Active DuckDB connection handle or thread-local cursor."""
+        """Active DuckDB connection handle or thread-local cursor (its writes are counted, :attr:`revision`)."""
         if self._con is None:
             raise StorageError("Database connection is closed.")
         if threading.current_thread() is self._main_thread:
-            return self._con
+            return _CountingConnection(self._con, self)  # type: ignore[return-value]
         cur = getattr(self._local, "cursor", None)
         if cur is None:
             with self._lock:
                 cur = self._con.cursor()
             self._local.cursor = cur
-        return cur
+        return _CountingConnection(cur, self)  # type: ignore[return-value]
+
+    @property
+    def revision(self) -> int:
+        """How many writes changed the project since it was opened (session bookkeeping in ``app_meta`` excluded). A view built at
+        one revision is still current at the same revision (2026-11-30)."""
+        return self._revision
 
     @property
     def lock(self) -> threading.RLock:

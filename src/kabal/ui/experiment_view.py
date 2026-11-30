@@ -506,6 +506,7 @@ class ExperimentView:
         self.plot_scales: dict[str, str] = {}
         self._scale_chips: dict[str, pn.widgets.Button] = {}
         self.active_experiment_id: str | None = None
+        self._shown_key: tuple[Any, ...] | None = None
         #: A sample-only XRD entry shown instead of an experiment (no electrochemistry): its scan id
         self.active_sample_scan_id: str | None = None
         #: A sample XPS entry (an acquisition without an experiment) shown instead of an experiment (Phase 14a): its acquisition id
@@ -1287,8 +1288,28 @@ class ExperimentView:
         if scan is not None:
             self._xrd.set_scan(scan.scan_id)
 
+    def _view_key(self) -> tuple[Any, ...] | None:
+        """What the shown view was built from: the experiment (or sample), the project's write count and the default potential scale.
+        None when there is nothing to compare (no project, or a bare connection without a write count)."""
+        rev = getattr(self.catalog, "revision", None) if self.catalog else None
+        if rev is None:
+            return None
+        return (self.active_experiment_id, self.active_sample_scan_id, self.active_sample_xps_id, rev, pscale.get_default())
+
+    def is_current(self) -> bool:
+        """True when the view on screen was built from the same inputs as now (2026-11-30: a mode switch back to Experiment then
+        shows it as it is instead of rebuilding it). Interactions inside the view update it themselves."""
+        key = self._view_key()
+        return key is not None and key == self._shown_key
+
     def refresh(self) -> None:
         """Recompute metrics and re-render summary card, controls, and plots."""
+        self._shown_key = None
+        self._refresh_impl()
+        if self.catalog and self.active_experiment_id:
+            self._shown_key = self._view_key()
+
+    def _refresh_impl(self) -> None:
         if self.catalog and self.active_sample_xps_id and not self.active_experiment_id:
             self._refresh_sample_xps()
             return

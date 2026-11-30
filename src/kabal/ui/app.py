@@ -960,15 +960,18 @@ class KabalApp:
             self.sidebar.set_checkboxes_visible(False)
             self.properties_sidebar.panel().visible = False
             self._show_in_canvas(self.experiment_view.panel())
-            self.experiment_view.refresh()
+            if not self.experiment_view.is_current():  # 2026-11-30: a view whose inputs did not change is shown as it is
+                self.experiment_view.refresh()
         elif new_mode == "Compare":
             self.sidebar.set_checkboxes_visible(True)
             self.properties_sidebar.panel().visible = False
             self._show_in_canvas(self.compare_view.panel())
             self.compare_view.set_selected_scans(self.sidebar.selected_comparison_scan_ids)
             self.compare_view.set_selected_xps(self.sidebar.selected_comparison_xps_ids)
-            if not self.compare_view.set_selected_experiments(self.sidebar.selected_comparison_experiment_ids):
-                self.compare_view.refresh()  # a changed selection was loaded once by set_selected_experiments
+            # a changed selection is loaded once by set_selected_experiments; an unchanged one is redrawn only when its inputs changed
+            changed = self.compare_view.set_selected_experiments(self.sidebar.selected_comparison_experiment_ids)
+            if not changed and not self.compare_view.is_current():
+                self.compare_view.refresh()
         elif new_mode == "Dashboard":
             # The panels carry their own experiments: the comparison checkboxes and the Properties panel are not used here,
             # and the library is collapsed to give the grid the width (it comes back when leaving the Dashboard).

@@ -214,8 +214,9 @@ class _Meter:
             self.spans.wrap(ExperimentView, n, f"ExperimentView.{n}")
         from kabal.ui.compare_view import CompareView
 
-        for n in ("refresh", "_render_dashboard", "_render_one_plot"):
-            self.spans.wrap(CompareView, n, f"CompareView.{n}")
+        for n in ("refresh", "_render_dashboard", "_render_one_plot"):  # only those that still exist
+            if hasattr(CompareView, n):
+                self.spans.wrap(CompareView, n, f"CompareView.{n}")
         self._h = _H()
         logging.getLogger("kabal.ui.busy").addHandler(self._h)
         logging.getLogger("kabal.ui.busy").setLevel(logging.INFO)

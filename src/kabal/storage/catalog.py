@@ -261,6 +261,11 @@ class CatalogManager:
         self.clear_timeseries_cache(dataset_id)
 
     @property
+    def revision(self) -> int | None:
+        """The project's write count (``ProjectDatabase.revision``); None for a bare connection (no views are kept then)."""
+        return self._db.revision if self._db is not None else None
+
+    @property
     def con(self) -> duckdb.DuckDBPyConnection:
         """DuckDB connection or thread-local cursor."""
         if self._db is not None:
