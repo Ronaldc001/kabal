@@ -33,7 +33,7 @@ from kabal.core.model import (
     check_theoretical_capacity_warning,
     compute_file_sha256,
 )
-from kabal.core.segmentation import segment_timeseries
+from kabal.core.segmentation import ec_lab_counter, segment_file
 from kabal.core.techniques import technique_from_tag
 
 logger = logging.getLogger(__name__)
@@ -427,10 +427,12 @@ def parse_biologic_mpr(
     if instrument_capacity_Ah is not None:
         canonical_df["instrument_capacity_Ah"] = instrument_capacity_Ah
 
-    # Run segmentation
-    canonical_df, detected_first_dir = segment_timeseries(
+    # Run segmentation: EC-Lab's half-cycle counter when it counts, else Kabal's detection (2026-12-01)
+    counter, counter_col = ec_lab_counter(rec_data)
+    canonical_df, detected_first_dir, cycle_info = segment_file(
         canonical_df,
-        step_indices=step_indices,
+        counter,
+        counter_col,
         capacity_basis_Ah=capacity_basis_Ah,
         first_half_cycle=first_half_cycle_override,
     )
@@ -474,6 +476,7 @@ def parse_biologic_mpr(
         "c_rate_basis_mAh": c_rate_basis_mAh,
         "c_rate_basis_source": c_rate_basis_source,
         "filename": path.name,
+        **cycle_info,
     }
     if extracted:
         header_extra["battery_capacity_mAh"] = extracted.get("battery_capacity_mAh")

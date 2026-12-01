@@ -71,7 +71,13 @@ from kabal.core.model import (
 )
 from kabal.core.parsers import parse_file
 from kabal.core.segmentation import (
+    CYCLE_SOURCE_EC_LAB,
+    CYCLE_SOURCE_KABAL,
+    CYCLE_SOURCES,
+    clean_step_indices,
     compute_c_rates,
+    counter_from_bounds,
+    cycle_source_auto,
     integrate_half_cycle_quantities,
     segment_timeseries,
 )
@@ -1054,10 +1060,10 @@ class CatalogManager:
         """Store ``settings`` (a ``RateSettings``; the defaults clear the column). Logged; the plots read it on the next render.
 
         A change of the file roles rebuilds the merged series (its cache is cleared)."""
-        before = self.rate_settings(experiment_id).file_roles
+        old = self.rate_settings(experiment_id)
         self.update_experiment(experiment_id, rate_settings_json=settings.to_json())
         logger.info("Rate settings of %s: %s", experiment_id, settings.to_json() or "defaults")
-        if tuple(settings.file_roles) != tuple(before):
+        if tuple(settings.file_roles) != tuple(old.file_roles) or tuple(settings.cycle_sources) != tuple(old.cycle_sources):
             self.recompute_experiment_c_rates(experiment_id)
 
     def file_roles(self, experiment_id: str) -> dict[str, str]:
@@ -1092,10 +1098,27 @@ class CatalogManager:
                 ids,
             ).fetchall()
         )
-        return [
-            FileInfo(r[0], r[1] or r[0], started_of(_safe_json_loads(r[2], {}) if r[2] else {}), int(counts.get(r[0]) or 0))
-            for r in rows
-        ]
+        chosen = self.cycle_sources(experiment_id)
+        out = []
+        for r in rows:
+            hx = _safe_json_loads(r[2], {}) if r[2] else {}
+            auto = cycle_source_auto(hx)
+            src = chosen.get(r[0], auto)
+            if src == CYCLE_SOURCE_EC_LAB and not hx.get("cycle_counter_bounds"):
+                src = CYCLE_SOURCE_KABAL  # no EC-Lab counter stored for this file
+            stored = int(counts.get(r[0]) or 0)
+            n_ec = hx.get("n_cycles_ec_lab")
+            n_k = hx.get("n_cycles_kabal")
+            n = n_ec if src == CYCLE_SOURCE_EC_LAB and n_ec is not None else (n_k if n_k is not None else stored)
+            out.append(
+                FileInfo(
+                    r[0], r[1] or r[0], started_of(hx), int(n),
+                    cycle_source=src, cycle_source_auto=auto, n_cycles_ec_lab=n_ec, n_cycles_kabal=n_k if n_k is not None else None,
+                    counter_column=hx.get("cycle_counter_column"), counter_note=hx.get("cycle_counter_note"),
+                    tiny_half_cycles=int(hx.get("tiny_half_cycles") or 0),
+                )
+            )  # fmt: skip
+        return out
 
     def cycle_check(self, experiment_id: str, df: pd.DataFrame | None = None) -> Any:
         """``core.cycle_check.CycleCheck`` of the experiment's shown cycles (``df``: its timeseries, read when not given) against the
@@ -1120,6 +1143,28 @@ class CatalogManager:
         if role and role != "auto":
             roles[dataset_id] = role
         self.set_rate_settings(experiment_id, dataclasses.replace(settings, file_roles=tuple(sorted(roles.items()))))
+
+    def cycle_sources(self, experiment_id: str) -> dict[str, str]:
+        """``{dataset_id: source}`` the user chose for where a file's cycle numbers come from (``core.segmentation.CYCLE_SOURCES``); a
+        file absent here follows its automatic choice (2026-12-01)."""
+        try:
+            return dict(self.rate_settings(experiment_id).cycle_sources)
+        except Exception:  # an unreadable setting must never hide the data; logged
+            logger.exception("Could not read the cycle sources of %s", experiment_id)
+            return {}
+
+    def set_cycle_source(self, experiment_id: str, dataset_id: str, source: str | None) -> None:
+        """Store one file's cycle-number source (``None`` / ``"auto"`` = its automatic choice) and rebuild the merged series."""
+        import dataclasses
+
+        settings = self.rate_settings(experiment_id)
+        chosen = {k: v for k, v in settings.cycle_sources if k != dataset_id}
+        if source and source != "auto":
+            if source not in CYCLE_SOURCES:
+                raise ValueError(f"Unknown cycle source {source!r}")
+            chosen[dataset_id] = source
+        self.set_rate_settings(experiment_id, dataclasses.replace(settings, cycle_sources=tuple(sorted(chosen.items()))))
+        logger.info("Cycle source of %s in %s: %s", dataset_id, experiment_id, source or "auto")
 
     def _batch_formulation_map(self) -> dict[str, str]:
         """``{batch_id: formulation_json}`` of every batch (one query for a list of experiments)."""
@@ -2168,7 +2213,21 @@ class CatalogManager:
         if kept and len(kept) < len(members):  # files the user set to "Ignore" are left out of the merged series (2026-11-30)
             members = kept
 
-        if len(members) == 1:
+        # 2026-12-01: each file's half-cycle boundaries come from its EC-Lab counter (stored as change rows) or Kabal's detection
+        chosen = self.cycle_sources(experiment_id)
+        counter_bounds_of: dict[str, list[int]] = {}
+        resegment_single = False
+        for m in members:
+            hx = _safe_json_loads(m[3], {}) if m[3] else {}
+            auto = cycle_source_auto(hx)
+            src = chosen.get(m[0], auto)
+            bounds = hx.get("cycle_counter_bounds")
+            if src == CYCLE_SOURCE_EC_LAB and isinstance(bounds, list) and bounds:
+                counter_bounds_of[m[0]] = [int(b) for b in bounds]
+            if src != auto:
+                resegment_single = True
+
+        if len(members) == 1 and not resegment_single:
             res = self._get_timeseries_raw(members[0][0])
             self._timeseries_cache[cache_key] = res
             return res.copy()
@@ -2193,6 +2252,18 @@ class CatalogManager:
 
         if "temperature_C" in concat_df.columns and concat_df["temperature_C"].isna().all():
             concat_df = concat_df.drop(columns=["temperature_C"])
+
+        # The boundary key of each row: a file with its EC-Lab counter in use gets its own counter range (a file boundary is always a
+        # boundary), the other files their step index (missing = -1, never NaN: 2026-12-01)
+        seg_key = clean_step_indices(concat_df[STEP_INDEX_COL].to_numpy())
+        ds_col = concat_df["dataset_id"].to_numpy()
+        for k, ds_id in enumerate(member_ids):
+            bounds = counter_bounds_of.get(ds_id)
+            if not bounds:
+                continue
+            pos = np.flatnonzero(ds_col == ds_id)  # in row_index order (query order)
+            seg_key[pos] = (1 << 40) + k * (1 << 24) + counter_from_bounds(len(pos), bounds)
+        concat_df["_seg_key"] = seg_key
 
         # Phase 12a: members with EC-Lab step numbers whose times overlap (restart at 0 without a clock time) are chained in step order;
         # 2026-11-30: files of different runs are never interleaved (core.linking.merge_layout)
@@ -2231,8 +2302,11 @@ class CatalogManager:
         else:
             derived_first_dir = "charge"
 
+        seg_key = concat_df.pop("_seg_key").to_numpy()
         segmented_df, _ = segment_timeseries(
             concat_df,
+            step_indices=seg_key,
+            counter_rows=seg_key >= (1 << 40),
             capacity_basis_Ah=c_basis_Ah,
             first_half_cycle=derived_first_dir,
         )

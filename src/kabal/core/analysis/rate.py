@@ -976,6 +976,9 @@ class RateSettings:
     #: the role the user chose for each member file (2026-11-30): ``((dataset_id, role), ...)`` sorted, role in
     #: ``core.linking.FILE_ROLES``; a file not listed follows the suggestion
     file_roles: tuple[tuple[str, str], ...] = ()
+    #: where each member file's cycle numbers come from when the user overrode it (2026-12-01): ``((dataset_id, source), ...)`` sorted,
+    #: source in ``core.segmentation.CYCLE_SOURCES``; a file not listed follows its automatic choice (EC-Lab's counter when it counts)
+    cycle_sources: tuple[tuple[str, str], ...] = ()
 
     @property
     def is_default(self) -> bool:
@@ -1022,6 +1025,8 @@ class RateSettings:
             d["one_c_mA"] = float(self.one_c_mA)
         if self.file_roles:
             d["file_roles"] = dict(self.file_roles)
+        if self.cycle_sources:
+            d["cycle_sources"] = dict(self.cycle_sources)
         return json.dumps(d, separators=(",", ":"))
 
     @classmethod
@@ -1054,7 +1059,13 @@ class RateSettings:
             if isinstance(raw_roles, dict)
             else ()
         )
-        return cls(one_c_mA=typed, file_roles=roles,
+        raw_sources = d.get("cycle_sources")
+        sources = (
+            tuple(sorted((str(k), str(v)) for k, v in raw_sources.items() if v in ("ec_lab", "kabal")))
+            if isinstance(raw_sources, dict)
+            else ()
+        )
+        return cls(one_c_mA=typed, file_roles=roles, cycle_sources=sources,
             formation=str(formation), excluded_cycles=cycles, exclude_first_per_step=d.get("exclude_first_per_step") is True,
             retention_ref_cycle=int(ref) if ref_ok else None, retention_ref_confirmed=ref_ok and d.get("retention_ref_confirmed") is True,
             first_cycle=int(first) if first_ok else 1, first_cycle_confirmed=first_ok and d.get("first_cycle_confirmed") is True,

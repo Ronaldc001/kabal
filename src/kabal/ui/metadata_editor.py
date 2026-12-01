@@ -1581,6 +1581,7 @@ class MetadataEditor(param.Parameterized):
 
         file_rows = []
         role_of, role_select_options = self._file_role_context(exp_id, members)
+        source_ctx = self._cycle_source_context(exp_id)
         for m in members:
             m_ds_id = m["dataset_id"]
             m_ds_record = self.catalog.get_dataset(m_ds_id)
@@ -1647,6 +1648,8 @@ class MetadataEditor(param.Parameterized):
                 sizing_mode="stretch_width",
                 margin=(0, 0, 6, 0),
             )
+            if m_ds_id in source_ctx:
+                f_row.append(self._cycle_source_row(exp_id, m_ds_id, source_ctx[m_ds_id]))
             if m_ds_id in role_select_options:
                 f_row.append(self._file_role_row(exp_id, m_ds_id, role_of.get(m_ds_id, "auto"), role_select_options[m_ds_id]))
             file_rows.append(f_row)
@@ -1815,6 +1818,101 @@ class MetadataEditor(param.Parameterized):
             run = f.started.strftime("%Y-%m-%d %H:%M") if f.started else "no start time"
             out[f.key] = {"options": options, "flag": flag, "detail": f"{f.n_cycles} cycles in the file · run started {run}"}
         return self.catalog.file_roles(exp_id), out
+
+    def _cycle_source_context(self, exp_id: str) -> dict[str, dict[str, Any]]:
+        """2026-12-01: where each cycling file's cycle numbers come from, ``{dataset_id: {"options", "value", "enabled", "detail"}}``:
+        EC-Lab's counter (``half cycle`` / ``cycle number``) when the file has one that counts, else Kabal's detection; the user can
+        override it per file. Tiny half-cycles are flagged, never merged."""
+        from kabal.core.segmentation import TINY_POINTS, TINY_SHARE
+
+        if not self.catalog:
+            return {}
+        try:
+            infos = self.catalog.cycling_file_infos(exp_id)
+            chosen = self.catalog.cycle_sources(exp_id)
+        except Exception:  # never hide the file list; logged
+            logger.exception("Could not read the cycle sources of %s", exp_id)
+            return {}
+
+        def cycles(n: int | None) -> str:
+            return f" ({n} cycle{'s' if n != 1 else ''})" if n is not None else ""
+
+        out: dict[str, dict[str, Any]] = {}
+        for f in infos:
+            n_k = f.n_cycles_kabal if f.n_cycles_kabal is not None else (f.n_cycles if f.cycle_source == "kabal" else None)
+            ec_text = "EC-Lab cycle number" + cycles(f.n_cycles_ec_lab)
+            k_text = "Detected by Kabal" + cycles(n_k)
+            notes: list[str] = []
+            if f.n_cycles_ec_lab is not None:
+                auto_text = ec_text if f.cycle_source_auto == "ec_lab" else k_text
+                options = {f"Auto: {auto_text}": "auto", ec_text: "ec_lab", k_text: "kabal"}
+                enabled = True
+                if n_k is not None and n_k != f.n_cycles_ec_lab:
+                    notes.append(
+                        "<span class='kabal-status-badge kabal-badge-amber kabal-cycle-source-differs' "
+                        "title='EC-Lab&#39;s counter and Kabal&#39;s detection give different cycle counts for this file.'>"
+                        "EC-Lab and Kabal differ</span>"
+                    )
+            else:
+                options = {k_text: "auto"}
+                enabled = False
+                if f.counter_note == "constant":
+                    why = (
+                        f"EC-Lab's '{f.counter_column}' column never changes in this file (one technique run in a loop), so Kabal "
+                        "detects the cycles (current sign, step index, time gaps)."
+                    )
+                elif f.n_cycles_kabal is None:
+                    why = "Imported before EC-Lab's cycle counter was read: import the file again to use it."
+                else:
+                    why = "This file has no EC-Lab cycle counter ('half cycle' / 'cycle number'): Kabal detects the cycles."
+                notes.append(f"<span style='font-size:0.78rem; color:#64748b;'>{html.escape(why)}</span>")
+            if f.tiny_half_cycles:
+                tip = (
+                    f"{f.tiny_half_cycles} half-cycle(s) with fewer than {TINY_POINTS} points under current or under "
+                    f"{TINY_SHARE * 100:.0f} % of the file's median half-cycle charge. Kept as they are, never merged into a neighbour."
+                )
+                notes.append(
+                    "<span class='kabal-status-badge kabal-badge-amber kabal-tiny-half-cycles' "
+                    f"title='{html.escape(tip, quote=True)}'>{f.tiny_half_cycles} tiny half-cycles</span>"
+                )
+            value = chosen.get(f.key, "auto")
+            out[f.key] = {
+                "options": options, "value": value if value in options.values() else "auto", "enabled": enabled,
+                "detail": " ".join(notes),
+            }  # fmt: skip
+        return out
+
+    def _cycle_source_row(self, exp_id: str, ds_id: str, ctx: dict[str, Any]) -> pn.Column:
+        """The "Cycle numbers" selector of one cycling file (stored with the experiment, ``RateSettings.cycle_sources``)."""
+        select = pn.widgets.Select(
+            name="Cycle numbers",
+            options=ctx["options"],
+            value=ctx["value"],
+            disabled=not ctx["enabled"],
+            sizing_mode="stretch_width",
+            css_classes=["kabal-cycle-source"],
+            margin=(4, 0, 0, 0),
+        )
+
+        def _on_source(event: Any) -> None:
+            if not self.catalog:
+                return
+            try:
+                self.catalog.set_cycle_source(exp_id, ds_id, event.new)
+            except Exception as exc:  # surfaced and logged
+                logger.exception("Could not store the cycle source of %s", ds_id)
+                if getattr(pn.state, "notifications", None) is not None:
+                    pn.state.notifications.error(f"Could not change the cycle numbers: {exc}", duration=6000)
+                return
+            self._show_toast("Cycle numbers saved ✓")
+            if self.on_change_callback:
+                self.on_change_callback()
+
+        select.param.watch(_on_source, "value")
+        parts: list[Any] = [select]
+        if ctx["detail"]:
+            parts.append(pn.pane.HTML(ctx["detail"], sizing_mode="stretch_width", margin=(2, 0, 0, 0)))
+        return pn.Column(*parts, sizing_mode="stretch_width", margin=0)
 
     def _file_role_row(self, exp_id: str, ds_id: str, role: str, ctx: dict[str, Any]) -> pn.Column:
         """The role selector of one cycling file (stored with the experiment, ``RateSettings.file_roles``)."""

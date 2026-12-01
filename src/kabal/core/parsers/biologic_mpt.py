@@ -27,7 +27,7 @@ from kabal.core.model import (
     check_theoretical_capacity_warning,
     compute_file_sha256,
 )
-from kabal.core.segmentation import segment_timeseries
+from kabal.core.segmentation import ec_lab_counter, segment_file
 
 
 def _parse_float_with_comma_or_dot(val_str: str) -> float | None:
@@ -311,9 +311,11 @@ def parse_biologic_mpt(
         canonical_df[STEP_INDEX_COL] = 0
 
     # Run segmentation
-    canonical_df, detected_first_dir = segment_timeseries(
+    counter, counter_col = ec_lab_counter(df_raw)
+    canonical_df, detected_first_dir, cycle_info = segment_file(
         canonical_df,
-        step_indices=step_indices,
+        counter,
+        counter_col,
         capacity_basis_Ah=capacity_basis_Ah,
         first_half_cycle=first_half_cycle_override,
     )
@@ -349,6 +351,7 @@ def parse_biologic_mpt(
         "filename": path.name,
         "acquisition_started_on": started_str,
         "started": started_str,
+        **cycle_info,
     }
 
     metadata = DatasetMetadata(

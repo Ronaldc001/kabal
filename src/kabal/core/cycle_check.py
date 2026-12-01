@@ -38,6 +38,17 @@ class FileInfo:
     filename: str
     started: datetime | None
     n_cycles: int
+    #: where the cycle numbers come from (2026-12-01, ``core.segmentation.CYCLE_SOURCES``): the one in use and the automatic choice
+    cycle_source: str = "kabal"
+    cycle_source_auto: str = "kabal"
+    #: the file's cycles by each source (None = not known: a file imported before 2026-12-01, or no EC-Lab counter)
+    n_cycles_ec_lab: int | None = None
+    n_cycles_kabal: int | None = None
+    #: the EC-Lab counter column (``half cycle`` / ``cycle number``) and ``"constant"`` when it never changes
+    counter_column: str | None = None
+    counter_note: str | None = None
+    #: half-cycles with fewer than ``TINY_POINTS`` points or under ``TINY_SHARE`` of the median charge (flagged, never merged)
+    tiny_half_cycles: int = 0
 
 
 def suggest_file_roles(files: Sequence[FileInfo]) -> dict[str, str]:

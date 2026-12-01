@@ -40,6 +40,184 @@ HOLD_DECAY = 1.5
 HOLD_JOIN_V = 0.02
 HOLD_MIN_POINTS = 3
 
+#: A time gap starts a new half-cycle only when it is longer than ``time_gap_factor`` × the median sampling interval AND longer than
+#: this (s). 2026-12-01: EC-Lab records a short half-cycle as two or three points (``..._07_BCD``: 0.45 s between its first and second
+#: point, 0.0006 s median interval), which is no interruption; the factor alone split each such half-cycle in two.
+MIN_TIME_GAP_S = 60.0
+
+#: Where a file's half-cycle boundaries come from (2026-12-01): EC-Lab's own counter (``half cycle``, or ``cycle number`` = half cycle
+#: // 2 in exported text files) when the file has one that counts, else Kabal's detection (current sign, step index Ns, time gaps).
+CYCLE_SOURCE_EC_LAB = "ec_lab"
+CYCLE_SOURCE_KABAL = "kabal"
+CYCLE_SOURCES = (CYCLE_SOURCE_EC_LAB, CYCLE_SOURCE_KABAL)
+#: the EC-Lab counter columns, in order of preference
+EC_LAB_COUNTER_COLUMNS = ("half cycle", "cycle number")
+#: EC-Lab writes the first point of a new half-cycle with the previous counter value; an increment is moved back to the current reversal
+#: that started it when at most this many points lag behind it
+COUNTER_LAG_MAX_POINTS = 5
+#: a half-cycle is flagged as tiny (never merged or dropped) below this many points under current, or below TINY_SHARE of the file's
+#: median half-cycle charge
+TINY_POINTS = 5
+TINY_SHARE = 0.05
+
+
+def clean_step_indices(step_indices: np.ndarray | pd.Series | None) -> np.ndarray | None:
+    """Step indices as int64 with a missing value (None / NaN / NA) replaced by -1, so that two missing values compare equal.
+
+    2026-12-01: a file stored without a step column read back as NaN, and ``NaN != NaN`` made every point of a merged series its own
+    half-cycle."""
+    if step_indices is None:
+        return None
+    arr = np.asarray(step_indices)
+    if arr.dtype.kind in "iub":
+        return arr.astype(np.int64, copy=True)
+    if arr.dtype.kind == "f":
+        s = arr.astype(float, copy=True)
+    else:
+        s = pd.to_numeric(pd.Series(np.asarray(step_indices, dtype=object)), errors="coerce").to_numpy(dtype=float, copy=True)
+    s[~np.isfinite(s)] = -1
+    return s.astype(np.int64)
+
+
+def counter_counts(counter: np.ndarray | None) -> bool:
+    """True when an EC-Lab counter column holds at least two values. A counter that stays at one value (an MB technique run in a loop
+    writes every loop with half cycle 0) carries no boundaries and is not used."""
+    if counter is None or len(counter) == 0:
+        return False
+    c = pd.to_numeric(pd.Series(np.asarray(counter, dtype=object)), errors="coerce").dropna()
+    return c.nunique() >= 2
+
+
+def align_counter(counter: np.ndarray, current_A: np.ndarray, rest_threshold_A: float = 1e-9) -> np.ndarray:
+    """EC-Lab's counter with each increment moved back to the current reversal that started the new half-cycle.
+
+    EC-Lab writes the first point of a half-cycle (charge 0, step time 0) with the previous half-cycle's number and increments on the
+    next point. When the points just before an increment are under current in the new direction, carry the old number, and number at
+    most COUNTER_LAG_MAX_POINTS, and the point under current before them ran in the opposite direction, they take the new number.
+    Missing values become -1."""
+    c = clean_step_indices(counter)
+    assert c is not None
+    c = c.copy()
+    i = np.asarray(current_A, dtype=float)
+    states = np.where(i > rest_threshold_A, 1, np.where(i < -rest_threshold_A, -1, 0))
+    for k in np.flatnonzero(c[1:] != c[:-1]) + 1:
+        if states[k] == 0:
+            continue
+        old = c[k - 1]
+        j = k - 1
+        while j >= 0 and states[j] == states[k] and c[j] == old and k - j <= COUNTER_LAG_MAX_POINTS:
+            j -= 1
+        if j == k - 1 or j < 0 or states[j] == states[k] or c[j] != old:
+            continue  # no lagging point, or the run is longer than a lag, or it does not follow a reversal
+        p = j
+        while p >= 0 and states[p] == 0:
+            p -= 1
+        if p >= 0 and states[p] == -states[k]:
+            c[j + 1 : k] = c[k]
+    return c
+
+
+def counter_bounds(aligned: np.ndarray) -> list[int]:
+    """Row indices where an aligned counter changes (what a file stores to rebuild its EC-Lab boundaries)."""
+    a = np.asarray(aligned)
+    return (np.flatnonzero(a[1:] != a[:-1]) + 1).astype(int).tolist()
+
+
+def counter_from_bounds(n: int, bounds: list[int] | tuple[int, ...]) -> np.ndarray:
+    """The counter rebuilt from its change rows: 0 up to the first bound, then +1 at each bound."""
+    mark = np.zeros(n, dtype=np.int64)
+    idx = np.asarray([b for b in bounds if 0 < int(b) < n], dtype=np.int64)
+    if len(idx):
+        np.add.at(mark, idx, 1)
+    return np.cumsum(mark)
+
+
+def tiny_half_cycles(df: pd.DataFrame, rest_threshold_A: float = 1e-9) -> list[int]:
+    """The half-cycles (``half_cycle`` ids) with fewer than TINY_POINTS points under current or less than TINY_SHARE of the median
+    half-cycle charge. Flagged for the user; never merged into a neighbour."""
+    if df is None or df.empty or HALF_CYCLE_COL not in df.columns:
+        return []
+    act = df[(df[HALF_CYCLE_COL] > 0) & (df[CURRENT_COL].abs() > rest_threshold_A)]
+    if act.empty:
+        return []
+    g = act.groupby(HALF_CYCLE_COL)
+    pts = g.size()
+    q = g[CAPACITY_COL].max() if CAPACITY_COL in act.columns else None
+    tiny = set(pts[pts < TINY_POINTS].index.tolist())
+    if q is not None and len(q) >= 3:
+        med = float(np.median(q.to_numpy(dtype=float)))
+        if med > 0:
+            tiny |= set(q[q < TINY_SHARE * med].index.tolist())
+    return sorted(int(h) for h in tiny)
+
+
+def n_cycles_of(df: pd.DataFrame | None) -> int:
+    """Number of cycles under current in a segmented frame."""
+    if df is None or df.empty or CYCLE_COL not in df.columns:
+        return 0
+    return int(df.loc[df[HALF_CYCLE_COL] > 0, CYCLE_COL].nunique()) if HALF_CYCLE_COL in df.columns else int(df[CYCLE_COL].nunique())
+
+
+def segment_file(
+    df: pd.DataFrame,
+    counter: np.ndarray | None,
+    counter_column: str | None,
+    *,
+    capacity_basis_Ah: float | None = None,
+    first_half_cycle: str | None = None,
+) -> tuple[pd.DataFrame, str, dict]:
+    """Segment one imported file (2026-12-01): with EC-Lab's counter when it counts, else Kabal's detection.
+
+    Returns the segmented frame, its first half-cycle direction and the facts stored in the dataset's ``header_extra``:
+    ``cycle_source_auto`` (``CYCLE_SOURCES``), ``n_cycles_kabal``, ``tiny_half_cycles`` (count), and with a counter that counts
+    ``cycle_counter_column``, ``cycle_counter_bounds`` (rows where the aligned counter changes) and ``n_cycles_ec_lab``; a counter that
+    stays at one value gives ``cycle_counter_note``."""
+    steps = clean_step_indices(df[STEP_INDEX_COL].to_numpy()) if STEP_INDEX_COL in df.columns else None
+    kabal_df, kabal_first = segment_timeseries(
+        df.copy(), step_indices=steps, capacity_basis_Ah=capacity_basis_Ah, first_half_cycle=first_half_cycle
+    )
+    info: dict = {"cycle_source_auto": CYCLE_SOURCE_KABAL, "n_cycles_kabal": n_cycles_of(kabal_df)}
+    if counter is not None and len(counter) == len(df) and counter_counts(counter):
+        aligned = align_counter(np.asarray(counter), df[CURRENT_COL].to_numpy(dtype=float))
+        ec_df, ec_first = segment_timeseries(
+            df.copy(), step_indices=aligned, capacity_basis_Ah=capacity_basis_Ah, first_half_cycle=first_half_cycle,
+            counter_rows=np.ones(len(df), dtype=bool),
+        )  # fmt: skip
+        info.update(
+            cycle_source_auto=CYCLE_SOURCE_EC_LAB,
+            cycle_counter_column=counter_column,
+            cycle_counter_bounds=counter_bounds(aligned),
+            n_cycles_ec_lab=n_cycles_of(ec_df),
+            tiny_half_cycles=len(tiny_half_cycles(ec_df)),
+        )
+        return ec_df, ec_first, info
+    if counter is not None and len(counter):
+        info["cycle_counter_column"] = counter_column
+        info["cycle_counter_note"] = "constant"
+    info["tiny_half_cycles"] = len(tiny_half_cycles(kabal_df))
+    return kabal_df, kabal_first, info
+
+
+def cycle_source_auto(header_extra: dict | None) -> str:
+    """The automatic cycle-number source stored with a file (``segment_file``); a file imported before 2026-12-01 has none: Kabal."""
+    src = (header_extra or {}).get("cycle_source_auto")
+    return src if src in CYCLE_SOURCES else CYCLE_SOURCE_KABAL
+
+
+def ec_lab_counter(columns: dict | pd.DataFrame | np.ndarray) -> tuple[np.ndarray | None, str | None]:
+    """EC-Lab's counter from a file's columns (a record array, a DataFrame or a name → array mapping): ``half cycle`` first, else
+    ``cycle number``; (None, None) without either."""
+    if isinstance(columns, pd.DataFrame):
+        names = list(columns.columns)
+    elif isinstance(columns, np.ndarray):
+        names = list(columns.dtype.names or ())
+    else:
+        names = list(columns.keys())
+    for col in EC_LAB_COUNTER_COLUMNS:
+        if col in names:
+            return np.asarray(columns[col]), col
+    return None, None
+
 
 def _decays(abs_i: np.ndarray) -> bool:
     """The current falls by at least HOLD_DECAY from the start to the end (medians of the first / last few points)."""
@@ -116,8 +294,12 @@ def compute_half_cycles(
     rest_threshold_A: float = 1e-9,
     time_gap_factor: float = 10.0,
     voltage_V: np.ndarray | None = None,
+    counter_rows: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, str]:
     """Segment cycling time-series into half-cycles.
+
+    ``counter_rows``: the rows whose ``step_indices`` are EC-Lab's half-cycle counter (2026-12-01). There the counter is authoritative:
+    a time gap never starts a new half-cycle.
 
     With ``voltage_V``, a potentiostatic hold step (CV / CA) that follows a CC step of the same direction at the same voltage stays in
     that half-cycle instead of starting a new one (Phase 12: CA counts as cycling only as a hold step inside a series).
@@ -130,6 +312,7 @@ def compute_half_cycles(
     n = len(time_s)
     if n == 0:
         return np.array([], dtype=int), np.array([], dtype=object), "charge"
+    step_indices = clean_step_indices(step_indices)
 
     # Determine sign state per point: 1 for charge, -1 for discharge, 0 for rest
     states = np.zeros(n, dtype=int)
@@ -140,7 +323,7 @@ def compute_half_cycles(
     dt = np.diff(time_s, prepend=time_s[0])
     positive_dt = dt[dt > 0]
     median_dt = np.median(positive_dt) if len(positive_dt) > 0 else 1.0
-    time_gap_threshold = time_gap_factor * median_dt
+    time_gap_threshold = max(time_gap_factor * median_dt, MIN_TIME_GAP_S)
 
     # first point of each run of one step index that is a hold continuing the previous CC half-cycle (not a new half-cycle)
     hold_starts: set[int] = set()
@@ -190,7 +373,8 @@ def compute_half_cycles(
             # Same direction as previous active segment.
             # Check primary signal: step_index (Ns) change
             step_change = step_indices is not None and i > 0 and step_indices[i] != step_indices[i - 1]
-            if (step_change and not _in_hold_run(i, hold_starts, step_indices)) or dt[i] > time_gap_threshold:
+            gap = dt[i] > time_gap_threshold and (counter_rows is None or not counter_rows[i])
+            if (step_change and not _in_hold_run(i, hold_starts, step_indices)) or gap:
                 is_new_hc = True
 
         if is_new_hc:
@@ -385,8 +569,9 @@ def segment_timeseries(
     first_half_cycle: str | None = None,
     rest_threshold_A: float = 1e-9,
     time_gap_factor: float = 10.0,
+    counter_rows: np.ndarray | None = None,
 ) -> tuple[pd.DataFrame, str]:
-    """Perform full segmentation pipeline on time series data.
+    """Perform full segmentation pipeline on time series data. ``counter_rows``: see :func:`compute_half_cycles`.
 
     Returns the augmented canonical DataFrame and the detected first_half_cycle direction.
     """
@@ -405,6 +590,7 @@ def segment_timeseries(
         rest_threshold_A=rest_threshold_A,
         time_gap_factor=time_gap_factor,
         voltage_V=voltage_V,
+        counter_rows=None if counter_rows is None else np.asarray(counter_rows, dtype=bool),
     )
 
     first_dir = first_half_cycle if first_half_cycle in ("charge", "discharge") else detected_first_dir

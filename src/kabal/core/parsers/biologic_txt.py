@@ -23,7 +23,7 @@ from kabal.core.model import (
     check_theoretical_capacity_warning,
     compute_file_sha256,
 )
-from kabal.core.segmentation import segment_timeseries
+from kabal.core.segmentation import ec_lab_counter, segment_file
 
 
 def parse_biologic_txt(
@@ -119,9 +119,11 @@ def parse_biologic_txt(
     )
 
     # Run segmentation
-    canonical_df, detected_first_dir = segment_timeseries(
+    counter, counter_col = ec_lab_counter(df_raw)
+    canonical_df, detected_first_dir, cycle_info = segment_file(
         canonical_df,
-        step_indices=step_indices,
+        counter,
+        counter_col,
         capacity_basis_Ah=capacity_basis_Ah,
         first_half_cycle=first_half_cycle_override,
     )
@@ -140,6 +142,7 @@ def parse_biologic_txt(
         "c_rate_basis_mAh": c_rate_basis_mAh,
         "c_rate_basis_source": c_rate_basis_source,
         "filename": path.name,
+        **cycle_info,
     }
 
     metadata = DatasetMetadata(
