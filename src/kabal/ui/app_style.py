@@ -515,12 +515,7 @@ def curve_entries(fig: go.Figure) -> list[CurveEntry]:
     seen: dict[str, CurveEntry] = {}
     for trace in fig.data:
         key = trace_key(trace)
-        x = getattr(trace, "x", None)
-        if not key or x is None:
-            continue
-        if trace.showlegend is False and all(v is None for v in x):
-            # a legend placeholder that the figure hides (2026-12-01: Separate branches hide the experiment's own entry and group
-            # its branch curves under it): it draws nothing and is no curve of its own
+        if not key or getattr(trace, "x", None) is None:
             continue
         meta = _meta(trace)
         if meta.get("kabal_key") == key:

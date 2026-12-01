@@ -27,6 +27,8 @@ from kabal.core.xps.background import BackgroundResult, BackgroundSpec, compute_
 from kabal.core.xps.calibrate_many import CalibrationSource, PlanRow
 from kabal.core.xps.calibration import Calibration, CalibrationResult, compute_shift
 from kabal.core.xps.calibration_check import NO_FIT, CheckRow, check_flags, measure_unfitted
+from kabal.core.xps.diagnose import AltData, Diagnosis, diagnose
+from kabal.core.xps.diagnose import Option as DiagnosisOption
 from kabal.core.xps.doublets import FACTORY_DEFAULTS, DoubletDefault, doublet_for
 from kabal.core.xps.doublets import validate as validate_doublet
 from kabal.core.xps.filename import CHECK_SIGN_BELOW_V, CHECK_SIGN_MAX_V, check_sign_hint
@@ -57,7 +59,14 @@ from kabal.core.xps.identify import (
     identify_peaks,
     label_measured_lines,
 )
-from kabal.core.xps.line_match import energy_candidates, line_base, match_by_energy, no_match_message, same_line
+from kabal.core.xps.line_match import (
+    element_of,
+    energy_candidates,
+    line_base,
+    match_by_energy,
+    no_match_message,
+    same_line,
+)
 from kabal.core.xps.lines import region_labels, region_line
 from kabal.core.xps.model import PHI_DEPTH_PROFILE, STATES, ParsedXps
 from kabal.core.xps.presets import CalibrationPreset, PresetError, make_preset, presets_from_json, presets_to_json
@@ -1262,7 +1271,9 @@ class XpsStore:
                 c.area_ref = None
         return self.set_fit_model(entry_id, key, FitModel(kept)), comp.name
 
-    def subtracted(self, entry_id: str, key: str, cycle_index: int | None = None) -> tuple[np.ndarray, np.ndarray, BackgroundResult]:
+    def subtracted(
+        self, entry_id: str, key: str, cycle_index: int | None = None, spec: BackgroundSpec | None = None,
+    ) -> tuple[np.ndarray, np.ndarray, BackgroundResult]:  # fmt: skip
         """``(binding energy as measured, data − background)`` inside the background range, ascending, and the background. Raises
         ``XpsStoreError`` when there is no background to fit on.
 
@@ -1272,12 +1283,16 @@ class XpsStore:
         if cycle_index is None:
             cycle_index = self.key_cycle(entry_id, key)
         be, y = self.key_data(key, cycle_index)
-        bg = self.background_result(entry_id, key, cycle_index)
+        if spec is None:
+            bg = self.background_result(entry_id, key, cycle_index)
+        else:  # round 1124 night ("Diagnose residual", fix e): another background, not stored
+            partner = self.region_doublet(entry_id, key)
+            bg = compute_background(spec, be, y, partner.search_offset_eV if partner else None)
         if not bg.ok:
             raise XpsStoreError(f"No background to fit on: {bg.message} (step ② Background).")
         be = np.asarray(be, dtype=float)
         y = np.asarray(y, dtype=float)
-        if self.background_spec(entry_id, key).method == "none":
+        if (spec or self.background_spec(entry_id, key)).method == "none":
             m = np.ones(be.shape, dtype=bool)
             sub = y
         else:
@@ -1286,12 +1301,14 @@ class XpsStore:
         order = np.argsort(be[m])
         return be[m][order], sub[m][order], bg
 
-    def fit_data(self, entry_id: str, key: str, cycle_index: int | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def fit_data(
+        self, entry_id: str, key: str, cycle_index: int | None = None, spec: BackgroundSpec | None = None,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:  # fmt: skip
         """``(binding energy as measured, data − background, σ per point)`` for a weighted fit: σ from the counting noise of the
         measured data before the background is removed (``core.xps.fit.poisson_sigma``). ``cycle_index``: one cycle of a profile."""
         if cycle_index is None:
             cycle_index = self.key_cycle(entry_id, key)
-        e, sub, _bg = self.subtracted(entry_id, key, cycle_index)
+        e, sub, _bg = self.subtracted(entry_id, key, cycle_index, spec)
         be, y = self.key_data(key, cycle_index)
         order = np.argsort(np.asarray(be, dtype=float))
         sig_all = poisson_sigma(np.asarray(y, dtype=float)[order])
@@ -1337,6 +1354,92 @@ class XpsStore:
         """Fit the stored components on the background-subtracted data and store the fitted values and the quality."""
         e, y, sig = self.fit_data(entry_id, key)
         res = fit_region(e, y, self.fit_model(entry_id, key), limits=self.fit_limits(), sigma=sig)
+        return self._store_result(entry_id, key, res)
+
+    # ---- "Diagnose residual" (round 1124 night; core/xps/diagnose.py): advisory, nothing is stored until apply_diagnosis
+
+    def model_elements(self, entry_id: str, key: str) -> list[str]:
+        """The elements of the lines of the region's components (default ticks of "Diagnose residual", fix a)."""
+        line = self.region_line(entry_id, key)
+        out: list[str] = []
+        for c in self.fit_model(entry_id, key).components:
+            el = element_of(component_line(c, line))
+            if el and el not in out:
+                out.append(el)
+        return out
+
+    def region_elements(self, entry_id: str, key: str) -> list[str]:
+        """The elements of the region's lines (the chips of "Diagnose residual"), in line order."""
+        out: list[str] = []
+        for ln in self.region_lines(entry_id, key):
+            el = element_of(ln)
+            if el and el not in out:
+                out.append(el)
+        return out
+
+    def diagnose_residual(self, entry_id: str, key: str, elements: list[str] | None = None) -> Diagnosis:
+        """Diagnose the residual of the region's current fit (``core.xps.diagnose.diagnose``); ``elements`` = the elements whose
+        library states fix a may add (``None`` = those already in the model). Stores nothing. Raises when the region has no current
+        fit (an outdated fit must be refitted first: press Fit)."""
+        model, result, why = self.fit_status(entry_id, key)
+        if not model.components or result is None:
+            raise XpsStoreError("Fit the region first: Diagnose residual looks at the residual of the current fit.")
+        if why is not None:
+            raise XpsStoreError(f"The fit is outdated ({why}): press Fit first, then Diagnose residual.")
+        e, y, sig = self.fit_data(entry_id, key)
+        line = self.region_line(entry_id, key)
+        lines = self.region_lines(entry_id, key) or [line]
+        doublets = {ln: (self.region_doublet(entry_id, key) if same_line(ln, line) else self.line_doublet(ln)) for ln in lines}
+        spec = self.background_spec(entry_id, key)
+        alt: list[AltData] = []
+        candidates: list[tuple[str, BackgroundSpec]] = []
+        if spec.method in ("shirley", "tougaard") and (spec.lo_eV is not None or spec.hi_eV is not None):
+            candidates.append(("Shirley over the range detected again (side minima of the main peak)",
+                               replace(spec, method="shirley", lo_eV=None, hi_eV=None)))  # fmt: skip
+        if spec.method != "tougaard":
+            candidates.append(("Tougaard background over the same range", replace(spec, method="tougaard")))
+        for label, alt_spec in candidates:
+            try:
+                ae, ay, asig = self.fit_data(entry_id, key, spec=alt_spec)
+            except XpsStoreError as exc:  # listed as left out, with the reason (never dropped silently)
+                logger.info("XPS diagnose: background option %s not usable: %s", label, exc)
+                empty = np.zeros(0)
+                alt.append(AltData(label, alt_spec, empty, empty, empty, error=str(exc)))
+                continue
+            alt.append(AltData(label, alt_spec, ae, ay, asig))
+        shift = self.fit_axis(entry_id, key)[0]
+        diag = diagnose(
+            e, y, sig, model, region_line=line, lines=lines, rows=self.list_state_names(), doublets=doublets,
+            elements=set(elements) if elements is not None else None, shift_eV=shift, limits=self.fit_limits(), alt_data=alt,
+        )  # fmt: skip
+        logger.info("XPS diagnose %s %s: %d features, %d options, %d left out", entry_id, key, len(diag.features), len(diag.options),
+                    len(diag.left_out))  # fmt: skip
+        return diag
+
+    def diagnosis_snapshot(self, entry_id: str, key: str) -> dict[str, Any]:
+        """What "Apply" of a diagnosis option may change (the fit record and the stored background), for Undo."""
+        stored = (self.require_entry(entry_id).sample_settings.get("backgrounds") or {}).get(key)
+        return {"fit": self.fit_snapshot(entry_id, key), "background": json.loads(json.dumps(stored)) if stored is not None else None}
+
+    def restore_diagnosis(self, entry_id: str, key: str, snapshot: dict[str, Any]) -> XpsAcquisition:
+        """Undo of :meth:`apply_diagnosis`: the background and the fit record as they were."""
+        entry = self.require_entry(entry_id)
+        backgrounds = dict(entry.sample_settings.get("backgrounds") or {})
+        if snapshot.get("background") is None:
+            backgrounds.pop(key, None)
+        else:
+            backgrounds[key] = snapshot["background"]
+        self.set_sample_setting(entry_id, "backgrounds", backgrounds)
+        return self.restore_fit(entry_id, key, snapshot.get("fit"))
+
+    def apply_diagnosis(self, entry_id: str, key: str, option: DiagnosisOption) -> FitResult:
+        """Replace the region's fit with that of a diagnosis option (and, for a background option, its background first)."""
+        res = option.result
+        if res is None or not res.ok:
+            raise XpsStoreError("This option has no fit to apply.")
+        if option.background is not None:
+            self.set_background(entry_id, key, option.background)
+        logger.info("XPS diagnose %s %s: applied %s", entry_id, key, option.label)
         return self._store_result(entry_id, key, res)
 
     def detect_fit(self, entry_id: str, key: str, weak: bool = False) -> FitResult:
@@ -1631,6 +1734,26 @@ class XpsStore:
             comp.center = min(max(comp.center, comp.center_min), comp.center_max)
         return self.set_fit_model(entry_id, key, model)
 
+    def set_center_bounds(self, entry_id: str, key: str, cid: str, lo: float | None, hi: float | None) -> XpsAcquisition:
+        """Round 1124: the lowest / highest centre (on the fit's own axis, as stored) a free centre may take, typed as Min / Max;
+        ``None`` on a side = unbounded there. The centre is pulled inside. ``set_center_window`` is the same bound as ± a half-width."""
+        model = self.fit_model(entry_id, key)
+        comp = model.by_id(cid)
+        if comp is None:
+            raise XpsStoreError("That component no longer exists.")
+        for v in (lo, hi):
+            if v is not None and not math.isfinite(float(v)):
+                raise XpsStoreError("Centre range: type a number of eV, or leave the box empty.")
+        if lo is not None and hi is not None and not lo < hi:
+            raise XpsStoreError("Centre range: Min must be lower than Max.")
+        comp.center_min = None if lo is None else float(lo)
+        comp.center_max = None if hi is None else float(hi)
+        if comp.center_min is not None:
+            comp.center = max(comp.center, comp.center_min)
+        if comp.center_max is not None:
+            comp.center = min(comp.center, comp.center_max)
+        return self.set_fit_model(entry_id, key, model)
+
     def set_fwhm_bounds(self, entry_id: str, key: str, cid: str, fwhm_min: float | None, fwhm_max: float | None) -> XpsAcquisition:
         """A component's FWHM bounds typed by the user (``None`` = the project's limit on that side); a template keeps typed bounds."""
         model = self.fit_model(entry_id, key)
@@ -1790,6 +1913,18 @@ class XpsStore:
         self._write_templates([*rows, t])
         logger.info("XPS: fit template '%s' saved from %s %s", t.name, entry_id, key)
         return t
+
+    def rename_fit_template(self, name: str, new_name: str) -> FitTemplate:
+        """Round 1124: a template under another name (same states, line, constraints); fits made with it are not touched (a fit keeps
+        its own model; nothing links it back to the template)."""
+        rows = self.list_fit_templates()
+        old = self.fit_template(name)
+        why = validate_template_name(new_name, [t.name for t in rows if t.name != old.name])
+        if why:
+            raise XpsStoreError(why)
+        renamed = replace(old, name=clean_template_name(new_name))
+        self._write_templates([renamed if t.name == old.name else t for t in rows])
+        return renamed
 
     def delete_fit_template(self, name: str) -> None:
         rows = self.list_fit_templates()
@@ -1985,7 +2120,7 @@ class XpsStore:
         """Store the list (validated). A name that components still carry cannot be removed or renamed: they would lose it."""
         clean = [
             StateName(clean_state_name(r.name), " ".join((r.note or "").split()), clean_state_name(r.line), r.be_eV,
-                      " ".join((r.source or "").split()))
+                      " ".join((r.source or "").split()), clean_state_name(r.group))
             for r in rows
         ]  # fmt: skip
         why = validate_state_names(clean)
@@ -2631,6 +2766,65 @@ class XpsStore:
                 "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('xps_line_defaults', ?)", [json.dumps([d.to_dict() for d in rows])]
             )
         return rows
+
+    # ---- round 1124: a doublet-table edit reaching the doublets that already exist
+
+    @staticmethod
+    def changed_doublet_lines(old: list[DoubletDefault], new: list[DoubletDefault]) -> list[DoubletDefault]:
+        """The rows of ``new`` whose values (splitting, bounds, ratio, FWHM policy, broader-partner limit) differ from the same line's
+        row in ``old`` (a line new to the table is not a change: no doublet follows it yet)."""
+        before = {line_base(d.line).casefold(): d for d in old}
+        out = []
+        for d in new:
+            o = before.get(line_base(d.line).casefold())
+            if o is not None and {**o.to_dict(), "source": ""} != {**d.to_dict(), "source": ""}:
+                out.append(d)
+        return out
+
+    def _doublet_users(self, line: str, entry_id: str | None) -> list[tuple[str, str, str]]:
+        """``(sample, region key, component id)`` of the doublet components on ``line`` that follow the table: all samples, or only
+        ``entry_id``. A doublet whose splitting was fixed from another fit, or one set to singlet by hand, does not follow it."""
+        out = []
+        for entry in self.list_acquisitions():
+            if entry_id is not None and entry.acq_id != entry_id:
+                continue
+            for key in (entry.sample_settings.get("fits") or {}):
+                try:
+                    region = self.region_line(entry.acq_id, key)
+                    model = self.fit_model(entry.acq_id, key)
+                except XpsStoreError:
+                    continue
+                for c in model.components:
+                    if c.doublet and c.splitting_source is None and c.peak_kind != "singlet" and same_line(component_line(c, region), line):
+                        out.append((entry.acq_id, key, c.cid))
+        return out
+
+    def doublet_update_plan(self, changed: list[DoubletDefault], entry_id: str) -> list[dict[str, Any]]:
+        """For each changed row: ``{"line", "this" (doublets of ``entry_id``), "all" (of every sample)}``; rows nobody uses are left out."""
+        plan = []
+        for d in changed:
+            n_all = len(self._doublet_users(d.line, None))
+            if n_all:
+                plan.append({"line": d.line, "this": len(self._doublet_users(d.line, entry_id)), "all": n_all})
+        return plan
+
+    def apply_doublet_update(self, lines: list[str], entry_id: str, all_samples: bool) -> int:
+        """Give the existing doublets of ``lines`` the doublet table's values now stored (this sample, or every sample). Their fits are
+        marked outdated (a stored result stays until the next Fit). Returns the number of doublets changed."""
+        done = 0
+        for line in lines:
+            row = self.line_doublet(line)
+            if row is None:
+                continue
+            by_region: dict[tuple[str, str], set[str]] = {}
+            for aid, key, cid in self._doublet_users(line, None if all_samples else entry_id):
+                by_region.setdefault((aid, key), set()).add(cid)
+            for (aid, key), cids in by_region.items():
+                model = self.fit_model(aid, key)
+                model = FitModel([c.apply_doublet(row) if c.cid in cids else c for c in model.components])
+                self.set_fit_model(aid, key, model)
+                done += len(cids)
+        return done
 
     def reset_line_defaults(self) -> list[DoubletDefault]:
         with self.catalog.lock:

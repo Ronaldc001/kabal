@@ -241,7 +241,12 @@ def test_a_comparison_groups_the_branches_under_the_experiment_display_name() ->
     keys = sorted(app_style.trace_key(t) for t in _curves(fig))
     assert keys == ["EXP-1@Cycle 1 · discharge", "EXP-1@Cycle 2 · charge"]
     entries = app_style.curve_entries(fig)
-    assert {(e.label, e.group_label) for e in entries} == {("Cycle 1 · discharge", "B21 · ZQ6"), ("Cycle 2 · charge", "B21 · ZQ6")}
+    # the experiment's own row (its group key, for "each experiment group" in the Style panel: app_style.curve_entries), then its
+    # two branch curves under its display name
+    assert [(e.key, e.label, e.group_label) for e in entries] == [
+        ("EXP-1", "B21 · ZQ6", ""), ("EXP-1@Cycle 1 · discharge", "Cycle 1 · discharge", "B21 · ZQ6"),
+        ("EXP-1@Cycle 2 · charge", "Cycle 2 · charge", "B21 · ZQ6"),
+    ]  # fmt: skip
 
 
 def test_same_for_both_leaves_the_figure_as_built() -> None:

@@ -30,7 +30,7 @@ import panel as pn
 from kabal.core.xps.line_match import same_line
 from kabal.storage.xps import XpsStore, XpsStoreError
 from kabal.ui.xps_fit_targets import WRAP, SampleChecklist, analysis_cell, short_help
-from kabal.ui.xps_fit_widgets import GROUP_LABEL, OUTLINE_CSS, POPOVER, QUIET_CSS
+from kabal.ui.xps_fit_widgets import DANGER_CSS, GROUP_LABEL, OUTLINE_CSS, POPOVER, QUIET_CSS
 
 logger = logging.getLogger(__name__)
 
@@ -146,6 +146,7 @@ class FitTemplateBox:
         self.save_btn = pn.widgets.Button(name="Save", button_type="default", margin=(22, 8, 0, 0),
                                           css_classes=[f"{css}-save"], visible=can_save)  # fmt: skip
         self.message = pn.pane.HTML("", margin=(4, 0, 0, 0), sizing_mode="stretch_width", css_classes=[f"{css}-message"])
+        self._build_manage(css)
         if can_save:
             self._build_compact(css)
             return
@@ -157,7 +158,7 @@ class FitTemplateBox:
         self.panel = pn.Column(
             pn.pane.HTML(HEAD.format("Templates"), margin=0, sizing_mode="stretch_width"),
             pn.pane.HTML(short_help(INTRO, INTRO_MORE), margin=(2, 0, 0, 0), sizing_mode="stretch_width", css_classes=[f"{css}-intro"]),
-            self.select, self.summary,
+            pn.Row(self.select, self.rename_btn, self.delete_btn, margin=0, styles={"align-items": "flex-end"}), self.manage, self.manage_message, self.summary,
             pn.pane.HTML(SUB.format("Apply to"), margin=(8, 0, 0, 0), sizing_mode="stretch_width", visible=can_save),
             self.target, self.checklist.panel, self.prune,
             pn.FlexBox(self.preview_btn, self.apply_btn, self.cancel_btn, margin=0, flex_wrap="wrap"), self.table,
@@ -165,6 +166,72 @@ class FitTemplateBox:
             margin=(12, 0, 0, 0), sizing_mode="stretch_width", css_classes=[css, "kabal-xps-card-box"], styles=CARD,
         )  # fmt: skip
         self._wire()
+
+    def _build_manage(self, css: str) -> None:
+        """Round 1124: Rename and Delete (confirmed) of the template chosen. Both only edit the project's template list: fits already
+        made keep their own model."""
+        quiet = {"margin": 0, "stylesheets": [QUIET_CSS]}
+        self.rename_btn = pn.widgets.Button(name="Rename", css_classes=[f"{css}-rename"], description="Give the chosen template another name", **quiet)
+        self.delete_btn = pn.widgets.Button(name="Delete", css_classes=[f"{css}-delete"], description="Delete the chosen template "
+                                            "(fits already made are not changed)", **quiet)  # fmt: skip
+        self.rename_input = pn.widgets.TextInput(name="New name", width=240, margin=(0, 8, 0, 0), css_classes=[f"{css}-rename-input"],
+                                                 stylesheets=[".bk-input-group > label { display: none !important; }"])  # fmt: skip
+        self.rename_ok = pn.widgets.Button(name="Rename", margin=(0, 8, 0, 0), stylesheets=[OUTLINE_CSS], css_classes=[f"{css}-rename-ok"])
+        self.delete_ok = pn.widgets.Button(name="Delete template", margin=(0, 8, 0, 0), stylesheets=[DANGER_CSS], css_classes=[f"{css}-delete-ok"])
+        self.manage_cancel = pn.widgets.Button(name="Cancel", margin=0, stylesheets=[QUIET_CSS], css_classes=[f"{css}-manage-cancel"])
+        self.manage_text = pn.pane.HTML("", margin=(0, 0, 4, 0), sizing_mode="stretch_width")
+        self.manage_message = pn.pane.HTML("", margin=(4, 0, 0, 0), sizing_mode="stretch_width", css_classes=[f"{css}-manage-message"])
+        self.manage = pn.Column(
+            self.manage_text, pn.Row(self.rename_input, self.rename_ok, self.delete_ok, self.manage_cancel, margin=0,
+                                     styles={"align-items": "center", "flex-wrap": "wrap"}),
+            visible=False, margin=(8, 0, 0, 0), sizing_mode="stretch_width", css_classes=[f"{css}-manage"], styles={**POPOVER, "max-width": "520px"},
+        )  # fmt: skip
+        self.rename_btn.on_click(lambda _e: self._open_manage("rename"))
+        self.delete_btn.on_click(lambda _e: self._open_manage("delete"))
+        self.rename_ok.on_click(lambda _e: self.rename())
+        self.delete_ok.on_click(lambda _e: self.delete())
+        self.manage_cancel.on_click(lambda _e: setattr(self.manage, "visible", False))
+
+    def _open_manage(self, mode: str) -> None:
+        name = self.select.value
+        if not name:
+            self.manage_message.object = RED.format("Choose a template first.")
+            return
+        self.rename_input.visible = self.rename_ok.visible = mode == "rename"
+        self.delete_ok.visible = mode == "delete"
+        if mode == "rename":
+            self.rename_input.value = name
+            self.manage_text.object = GROUP_LABEL.format(f"Rename “{html.escape(name)}”")
+        else:
+            self.manage_text.object = (
+                f"<div style='font-size:12.5px; color:#7c4a03;'>Delete the template “{html.escape(name)}”? Fits already made are not "
+                "changed.</div>"
+            )  # fmt: skip
+        self.manage.visible = True
+
+    def rename(self) -> None:
+        try:
+            store = self._context()[0]
+            t = store.rename_fit_template(self.select.value, self.rename_input.value or "")
+        except XpsStoreError as exc:
+            self.manage_text.object = RED.format(html.escape(str(exc)))
+            return
+        self.manage.visible = False
+        self.manage_message.object = f"<div style='font-size:12px; color:#15803d;'>✓ Renamed to “{html.escape(t.name)}”.</div>"
+        self.refresh()
+        self.select.value = t.name
+
+    def delete(self) -> None:
+        try:
+            name = self.select.value
+            self._context()[0].delete_fit_template(name)
+        except XpsStoreError as exc:
+            self.manage_text.object = RED.format(html.escape(str(exc)))
+            return
+        self.manage.visible = False
+        self.manage_message.object = (f"<div style='font-size:12px; color:#15803d;'>✓ Deleted the template “{html.escape(name)}”. "
+                               "Fits already made are unchanged.</div>")  # fmt: skip
+        self.refresh()
 
     def _wire(self) -> None:
         self.save_btn.on_click(lambda _e: self.save())
@@ -204,9 +271,9 @@ class FitTemplateBox:
         self.panel = pn.Column(
             pn.Row(pn.pane.HTML(HEAD.format("Templates"), margin=0),
                    pn.pane.HTML(short_help("", INTRO_MORE), margin=(0, 0, 0, 0)), margin=0, styles={"align-items": "center"}),
-            pn.FlexBox(self.select, self.preview_btn, self.apply_btn, self.contents_btn, pn.layout.HSpacer(), self.save_open,
-                       margin=(8, 0, 0, 0), flex_wrap="wrap", align_items="center", sizing_mode="stretch_width", gap="8px"),
-            self.contents, self.save_popover, self.message, self.table,
+            pn.FlexBox(self.select, self.rename_btn, self.delete_btn, self.preview_btn, self.apply_btn, self.contents_btn, pn.layout.HSpacer(),
+                       self.save_open, margin=(8, 0, 0, 0), flex_wrap="wrap", align_items="center", sizing_mode="stretch_width", gap="8px"),
+            self.manage, self.manage_message, self.contents, self.save_popover, self.message, self.table,
             margin=(16, 0, 0, 0), sizing_mode="stretch_width", css_classes=[self._css, "kabal-xps-card-box"], styles=CARD,
         )  # fmt: skip
         self.contents_btn.param.watch(lambda e: self._toggle_contents(bool(e.new)), "value")

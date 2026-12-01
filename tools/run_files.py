@@ -11,7 +11,8 @@ Usage (from the repository root, Kabal closed):
 * Each file gets its own ``uv run pytest <file>`` process; a file that is still running after ``--deadline`` seconds (default 1800 =
   30 min) is stopped with its whole process tree (browsers and servers it started included) and counted as "deadline"; the loop
   then stops (round 1122g; ``--continue-after-deadline`` keeps going) and the files not run go to ``<tag>_remaining.txt``.
-* Logs: ``test-artifacts/logs/<date>/<tag>_<file>.log``; the summary (markdown table: passed / failed / skipped / errors / time /
+* Logs: ``test-artifacts/logs/<date>/<tag>_<file>.log``; the summary (rewritten after every file since round 1124 night, as is the list
+  of files not run, so a run stopped from outside keeps both) (markdown table: passed / failed / skipped / errors / time /
   peak memory / status) is printed and written to ``<tag>_summary.md``; files not yet run (Ctrl+C, or a stop) are written to
   ``<tag>_remaining.txt``, which ``--from-file`` reads back.
 * No browser or Panel server is started here: only pytest processes (rule 16 of GEMINI.md).
@@ -118,6 +119,15 @@ def _table(rows: list[dict[str, object]]) -> str:
     return head + body + f"\n**{len(rows)} files: {tot['passed']} passed, {tot['failed']} failed, {tot['skipped']} skipped, {tot['errors']} errors.**\n"
 
 
+def _write_progress(log_dir: Path, tag: str, rows: list[dict[str, object]], rest: list[str]) -> None:
+    (log_dir / f"{tag}_summary.md").write_text(_table(rows), encoding="utf-8", newline="\n")
+    remaining = log_dir / f"{tag}_remaining.txt"
+    if rest:
+        remaining.write_text("\n".join(rest) + "\n", encoding="utf-8", newline="\n")
+    elif remaining.exists():
+        remaining.unlink()
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("files", nargs="*", help="test files (paths relative to the repository root)")
@@ -147,8 +157,12 @@ def main(argv: list[str] | None = None) -> int:
             row = run_file(f, log, a.deadline)
             rows.append(row)
             done += 1
+            peak = f"{int(row['peak']) // 2**20} MB" if row["peak"] else "n/a"  # type: ignore[call-overload]
             print(f"    {row['passed']} passed, {row['failed']} failed, {row['skipped']} skipped, {row['errors']} errors, "
-                  f"{float(row['time']):.1f} s, {row['status']}", flush=True)  # type: ignore[arg-type]  # fmt: skip
+                  f"{float(row['time']):.1f} s, peak {peak}, {row['status']}", flush=True)  # type: ignore[arg-type]  # fmt: skip
+            # round 1124 night: the summary and the files not run yet are written after EVERY file, so a run stopped from outside
+            # (the machine low on memory, a closed terminal) keeps its table and can be resumed with --from-file
+            _write_progress(log_dir, a.tag, rows, files[done:])
             if row["status"] == "deadline" and not a.continue_after_deadline:
                 print(f"{f} hit its deadline ({a.deadline:.0f} s): its process tree was stopped; the loop stops here.", flush=True)
                 break

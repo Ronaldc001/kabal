@@ -137,6 +137,8 @@ def test_visual_guide_steps_3_and_4(page: Page, guide_server: str) -> None:
     _until(page, lambda: "✓ Fitted" in _deep_text(page, ".kabal-xps-step-status"), tries=150)
     status = _deep_text(page, ".kabal-xps-step-status")
     assert "✓ Fitted 3 doublets" in status and "χ²/dof" in status
+    page.locator(".kabal-xps-fit-advanced-toggle").first.click()  # round 1124: collapsed until asked for
+    visual_wait.idle(page)
     grid = _deep_text(page, ".kabal-xps-fit-advanced")  # round 1122g: the constraints grid of the details card
     assert all(t in grid.upper() for t in ("CENTRE", "FWHM", "AREA", "DOUBLET")), grid
     assert "Fit quality" in _deep_text(page, ".kabal-xps-fit-quality")

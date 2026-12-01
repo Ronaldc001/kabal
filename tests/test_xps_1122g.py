@@ -278,7 +278,7 @@ def test_library_editor_grouped_by_line(app: KabalApp) -> None:  # noqa: F811
     fs = sec.fit_step
     fs.states_btn.clicks += 1
     t = fs.state_table
-    assert t.groupby == ["Line"] and list(t.value["Name"]) == ["Lattice O", "OH", "V5+", "C-C", "plain"]  # this region's lines first
+    assert t.groupby == ["Line", "Group"] and list(t.value["Name"]) == ["Lattice O", "OH", "V5+", "C-C", "plain"]  # this region's lines first
 
 
 def _far_template(store: XpsStore) -> str:
