@@ -37,7 +37,9 @@ def _log(lines: list[str]) -> None:
         f.write("\n".join(lines) + "\n")
 
 
-def test_visual_camera_button_saves_at_the_template_size_and_dpi(page: Page, server: str) -> None:  # noqa: F811
+def test_visual_camera_button_saves_the_plot_as_on_screen_at_4x(page: Page, server: str) -> None:  # noqa: F811
+    """1123k (the user's request): the Plotly camera button saves the plot as on screen (width / height null), PNG, scale 4; the
+    template's size and dpi belong to the ⤓ Export dialog. This test still expected the earlier template-size camera (2026-12-01)."""
     _open_experiment(page, server)
     plot = page.locator(".kabal-plot-card .js-plotly-plot").first
     plot.hover()
@@ -47,14 +49,11 @@ def test_visual_camera_button_saves_at_the_template_size_and_dpi(page: Page, ser
         btn.click()
     data = Path(dl.value.path()).read_bytes()
     (ARTIFACTS / "export_paths_camera.png").write_bytes(data)
-    tpl = ft.SCREEN_BASELINE
-    want_w = ft.export_pixels(tpl.figure.width_cm, tpl.export.dpi)
     size = png_pixel_size(data)
     shown = plot.bounding_box()
-    _log([(f"camera: {dl.value.suggested_filename} {size} px (template {tpl.figure.width_cm} cm at {tpl.export.dpi} dpi = {want_w} px wide; "
-           f"plot on screen {shown['width']:.0f} px wide)")])  # fmt: skip
-    assert size[0] == pytest.approx(want_w, abs=3), size  # the template's size and dpi, not the screen size
-    assert size[0] > 2 * shown["width"]
+    _log([f"camera: {dl.value.suggested_filename} {size} px (plot on screen {shown['width']:.0f} x {shown['height']:.0f} px)"])
+    assert size[0] == pytest.approx(4 * shown["width"], abs=8), (size, shown)  # as on screen, 4x
+    assert size[1] == pytest.approx(4 * shown["height"], abs=8), (size, shown)
 
 
 def test_visual_export_without_a_server_browser_makes_png_and_svg_in_the_browser(

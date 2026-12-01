@@ -43,8 +43,13 @@ def _free_port() -> int:
 
 
 @pytest.fixture(autouse=True)
-def enforce_test_timeout() -> Generator[None, None, None]:
-    timer = threading.Timer(60.0, lambda: _thread.interrupt_main())
+def enforce_test_timeout(request: pytest.FixtureRequest) -> Generator[None, None, None]:
+    # 60 s per test, or a test's own longer ``timeout`` marker less a margin (2026-12-01: the a7 test declares 240 s and its own 220 s
+    # timer, but this blanket 60 s interrupt fired first; the KeyboardInterrupt landed inside a Playwright call and the browser
+    # context's teardown then hung for the rest of the 30-minute deadline)
+    marker = request.node.get_closest_marker("timeout")
+    limit = max(60.0, float(marker.args[0]) - 10.0) if marker and marker.args else 60.0
+    timer = threading.Timer(limit, lambda: _thread.interrupt_main())
     timer.daemon = True
     timer.start()
     try:
@@ -595,7 +600,8 @@ def test_visual_a7_compare_legend_fits_with_real_experiment_names(
         ARTIFACTS.mkdir(exist_ok=True)
         problems: list[str] = []
         for direction in ("Discharge", "Both"):
-            page.locator(f".kabal-compare-controls-card button:has-text('{direction}')").first.click()
+            # exact text: has-text('Both') also matched the "Same for both" branch toggle (round 1123b), which is folded away
+            page.locator(f".kabal-compare-controls-card button:text-is('{direction}')").first.click()
             visual_wait.idle(page)
             for label, name in (
                 ("Profile", "profile"),
