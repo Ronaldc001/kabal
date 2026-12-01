@@ -43,6 +43,7 @@ from kabal.storage.catalog import CatalogManager
 from kabal.storage.database import ProjectDatabase
 from kabal.storage.service import ImportService
 from kabal.ui.app import KabalApp
+from tests.visual_wait import interrupt_limit as _interrupt_limit
 
 DATA_DIR = Path(__file__).parent / "data"
 
@@ -55,9 +56,9 @@ def find_free_port() -> int:
 
 
 @pytest.fixture(autouse=True)
-def enforce_test_timeout() -> Generator[None, None, None]:
+def enforce_test_timeout(request: pytest.FixtureRequest) -> Generator[None, None, None]:
     """Hard per-test time limit of 60 seconds using standard library threading."""
-    timer = threading.Timer(60.0, lambda: _thread.interrupt_main())
+    timer = threading.Timer(_interrupt_limit(request), lambda: _thread.interrupt_main())  # after pytest-timeout (2026-12-01)
     timer.daemon = True
     timer.start()
     try:

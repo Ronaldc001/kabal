@@ -33,6 +33,7 @@ from tests.test_visual_overnight_a import (
     _to_compare,
     configure_page,  # noqa: F401  (autouse fixture)
 )
+from tests.visual_wait import interrupt_limit as _interrupt_limit
 
 pytestmark = [pytest.mark.visual]
 
@@ -116,8 +117,8 @@ CYCLING = {
 
 
 @pytest.fixture(autouse=True)
-def enforce_test_timeout() -> Generator[None, None, None]:
-    timer = threading.Timer(60.0, lambda: _thread.interrupt_main())
+def enforce_test_timeout(request: pytest.FixtureRequest) -> Generator[None, None, None]:
+    timer = threading.Timer(_interrupt_limit(request), lambda: _thread.interrupt_main())  # after pytest-timeout (2026-12-01)
     timer.daemon = True
     timer.start()
     try:

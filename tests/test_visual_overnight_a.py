@@ -47,9 +47,9 @@ def enforce_test_timeout(request: pytest.FixtureRequest) -> Generator[None, None
     # 60 s per test, or a test's own longer ``timeout`` marker less a margin (2026-12-01: the a7 test declares 240 s and its own 220 s
     # timer, but this blanket 60 s interrupt fired first; the KeyboardInterrupt landed inside a Playwright call and the browser
     # context's teardown then hung for the rest of the 30-minute deadline)
-    marker = request.node.get_closest_marker("timeout")
-    limit = max(60.0, float(marker.args[0]) - 10.0) if marker and marker.args else 60.0
-    timer = threading.Timer(limit, lambda: _thread.interrupt_main())
+    from tests.visual_wait import interrupt_limit
+
+    timer = threading.Timer(interrupt_limit(request), lambda: _thread.interrupt_main())
     timer.daemon = True
     timer.start()
     try:
@@ -590,7 +590,7 @@ def test_visual_a7_compare_legend_fits_with_real_experiment_names(
     page: Page, real_server: str, size: tuple[int, int]
 ) -> None:
     """Real ZQ6 / T02 names, every plot type, Discharge and Both, two window sizes: the legend is whole and inside the plot."""
-    timer = threading.Timer(220.0, lambda: _thread.interrupt_main())
+    timer = threading.Timer(255.0, lambda: _thread.interrupt_main())  # after its 240 s pytest-timeout (2026-12-01: was 220 s)
     timer.daemon = True
     timer.start()
     try:

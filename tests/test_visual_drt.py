@@ -25,6 +25,7 @@ from kabal.storage.database import ProjectDatabase
 from kabal.ui.app import KabalApp
 from tests import visual_wait
 from tests.test_eis_ui import _create_mock_eis_experiment
+from tests.visual_wait import interrupt_limit as _interrupt_limit
 
 pytestmark = [pytest.mark.visual]
 #: these tests are about other features and use controls that are folded by default: open every side-panel card (see conftest)
@@ -40,9 +41,9 @@ def _free_port() -> int:
 
 
 @pytest.fixture(autouse=True)
-def enforce_test_timeout() -> Generator[None, None, None]:
+def enforce_test_timeout(request: pytest.FixtureRequest) -> Generator[None, None, None]:
     """Hard per-test limit of 60 s."""
-    timer = threading.Timer(60.0, lambda: _thread.interrupt_main())
+    timer = threading.Timer(_interrupt_limit(request), lambda: _thread.interrupt_main())  # after pytest-timeout (2026-12-01)
     timer.daemon = True
     timer.start()
     try:

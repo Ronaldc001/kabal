@@ -150,3 +150,31 @@ def open_section(page: Page, css: str) -> None:
     if not sec.locator(".kabal-xrd-section-body").first.is_visible():
         sec.locator(".kabal-xrd-section-toggle button").first.click()
         idle(page, start_timeout_ms=300)
+
+
+def interrupt_limit(request: object, default: float = 60.0, margin: float = 15.0) -> float:
+    """Seconds after which a test's last-resort ``interrupt_main`` timer fires (2026-12-01): never before pytest-timeout.
+
+    The visual files' autouse timers raised KeyboardInterrupt at a fixed 60 s, also in tests with a longer ``timeout`` marker or run
+    with a longer ``-o timeout``; the interrupt landed inside a Playwright call and the browser context's teardown (``tracing.stop``)
+    then spun with the GIL held, so nothing could stop the file before the runner's 30-minute deadline. pytest-timeout ends a stuck
+    test cleanly (stacks dumped, process exit), so the interrupt now waits for it: the test's marker, else ``--timeout``, else the ini
+    ``timeout``, plus ``margin``; at least ``default``."""
+    node = getattr(request, "node", None)
+    config = getattr(request, "config", None)
+    marker = node.get_closest_marker("timeout") if node is not None else None
+    value = None
+    if marker is not None and marker.args:
+        value = marker.args[0]
+    if value is None and config is not None:
+        value = config.getoption("timeout", None)
+        if value is None:
+            try:
+                value = config.getini("timeout")
+            except (ValueError, KeyError):
+                value = None
+    try:
+        seconds = float(value) if value not in (None, "") else 0.0
+    except (TypeError, ValueError):
+        seconds = 0.0
+    return max(default, seconds + margin) if seconds > 0 else default

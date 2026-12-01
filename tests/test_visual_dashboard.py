@@ -26,6 +26,7 @@ from kabal.storage.database import ProjectDatabase
 from kabal.ui.app import KabalApp
 from tests import visual_wait
 from tests.evolution_fixtures import create_evolution_experiment
+from tests.visual_wait import interrupt_limit as _interrupt_limit
 
 pytestmark = [pytest.mark.visual]
 
@@ -40,8 +41,8 @@ def _free_port() -> int:
 
 
 @pytest.fixture(autouse=True)
-def enforce_test_timeout() -> Generator[None, None, None]:
-    timer = threading.Timer(60.0, lambda: _thread.interrupt_main())
+def enforce_test_timeout(request: pytest.FixtureRequest) -> Generator[None, None, None]:
+    timer = threading.Timer(_interrupt_limit(request), lambda: _thread.interrupt_main())  # after pytest-timeout (2026-12-01)
     timer.daemon = True
     timer.start()
     try:
