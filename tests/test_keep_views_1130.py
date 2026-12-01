@@ -91,3 +91,22 @@ def test_another_experiment_is_rebuilt(app: Any) -> None:
     assert app.experiment_view.is_current()
     app.experiment_view.active_experiment_id = "EXP-2"
     assert not app.experiment_view.is_current()
+
+
+def test_experiment_reads_are_memoised_until_the_next_write(tmp_path: Path) -> None:
+    db = ProjectDatabase.create_new(tmp_path / "m.batdb")
+    try:
+        cat = CatalogManager(db)
+        cat.create_experiment(experiment_id="EXP-1", name="a")
+        first = cat.get_experiment("EXP-1")
+        assert first is not None
+        first["name"] = "changed by a caller"  # a caller's change never reaches the memo
+        first["members"].append({"dataset_id": "x"})
+        again = cat.get_experiment("EXP-1")
+        assert again is not None and again["name"] == "a" and again["members"] == []
+        cat.update_experiment("EXP-1", name="b")  # a write is seen at once
+        after = cat.get_experiment("EXP-1")
+        assert after is not None and after["name"] == "b"
+        assert cat.get_experiment("EXP-404") is None
+    finally:
+        db.close()

@@ -13,6 +13,7 @@ Per PRD Section 8.2 and Section 8.3:
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import re
@@ -110,6 +111,8 @@ class CatalogManager:
             self._lock = threading.RLock()
             self._main_thread = threading.current_thread()
         self._timeseries_cache: dict[str, pd.DataFrame] = {}
+        #: (kind, key) -> (project write count, value): reads memoised until the next write (2026-11-30)
+        self._read_memo: dict[tuple[str, str], tuple[int, Any]] = {}
         try:
             self.load_composition_terms()
         except Exception:  # a connection without the schema yet (created before migration): the defaults stay
@@ -946,8 +949,36 @@ class CatalogManager:
         )
         return exp_id
 
+    def _memo_get(self, kind: str, key: str) -> tuple[bool, Any]:
+        """A value stored by :meth:`_memo_put` at the project's current write count (2026-11-30: one open asked for the same
+        experiment 15-26 times, about 50 ms each in the live server). A copy is returned: callers may change what they get."""
+        rev = self.revision
+        if rev is None:
+            return False, None
+        hit = self._read_memo.get((kind, key))
+        if hit is None or hit[0] != rev:
+            return False, None
+        return True, copy.deepcopy(hit[1])
+
+    def _memo_put(self, kind: str, key: str, rev: int | None, value: Any) -> None:
+        """Store ``value`` read at write count ``rev`` (taken BEFORE the read: a write during the read makes it stale at once)."""
+        if rev is None:
+            return
+        if len(self._read_memo) > 512:
+            self._read_memo.clear()
+        self._read_memo[(kind, key)] = (rev, copy.deepcopy(value))
+
     def get_experiment(self, experiment_id: str) -> dict[str, Any] | None:
-        """Fetch experiment by experiment_id, including its members."""
+        """Fetch experiment by experiment_id, including its members (memoised per project write count)."""
+        found, value = self._memo_get("experiment", experiment_id)
+        if found:
+            return value
+        rev = self.revision
+        exp = self._get_experiment_uncached(experiment_id)
+        self._memo_put("experiment", experiment_id, rev, exp)
+        return exp
+
+    def _get_experiment_uncached(self, experiment_id: str) -> dict[str, Any] | None:
         cursor = self.con.execute("SELECT * FROM experiments WHERE experiment_id = ?", [experiment_id])
         cols = [c[0] for c in cursor.description]
         row = cursor.fetchone()
@@ -1344,7 +1375,16 @@ class CatalogManager:
         )
 
     def get_experiment_members(self, experiment_id: str) -> list[dict[str, Any]]:
-        """Get member datasets for an experiment ordered by sequence_order."""
+        """Get member datasets for an experiment ordered by sequence_order (memoised per project write count)."""
+        found, value = self._memo_get("members", experiment_id)
+        if found:
+            return value
+        rev = self.revision
+        members = self._get_experiment_members_uncached(experiment_id)
+        self._memo_put("members", experiment_id, rev, members)
+        return members
+
+    def _get_experiment_members_uncached(self, experiment_id: str) -> list[dict[str, Any]]:
         cursor = self.con.execute(
             """
             SELECT m.*, d.name AS dataset_name, d.technique, d.instrument, d.source_filename
