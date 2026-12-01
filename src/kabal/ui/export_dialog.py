@@ -229,6 +229,12 @@ class ExportDialog:
         self.csv_origin = pn.widgets.Checkbox(
             name="Origin-ready (Long Name / Units / Comments rows)", value=False, margin=(0, 6, 6, 0), css_classes=["kabal-export-csv-origin"]
         )
+        self.csv_resolution = pn.widgets.RadioButtonGroup(
+            name="CSV resolution", options={"Full resolution": "full", "As displayed (thinned)": "displayed"}, value="full",
+            button_type="default", margin=(0, 6, 6, 0), css_classes=["kabal-export-csv-resolution"],
+            description="Full resolution: every point of the data (the default). As displayed: the points the screen draws, thinned for "
+            "long curves.",
+        )  # fmt: skip
         self.csv_btn = pn.widgets.FileDownload(
             callback=self._csv, filename="plot_data.csv", label="Source data (CSV)", button_type="default", width=170, margin=(0, 6, 6, 0),
             css_classes=["kabal-export-csv"],
@@ -254,7 +260,7 @@ class ExportDialog:
             self.files_label, pn.Row(*self.downloads.values(), *self.browser_buttons.values(), margin=0),
             self.path_note,
             label("Clipboard"), pn.Row(self.copy_btn, margin=0), self.copy_note,
-            label("Data"), self.csv_layout, self.csv_metadata, self.csv_origin, pn.Row(self.csv_btn, self.recipe_btn, margin=0),
+            label("Data"), self.csv_layout, self.csv_resolution, self.csv_metadata, self.csv_origin, pn.Row(self.csv_btn, self.recipe_btn, margin=0),
             self.status,
             self._copy_req, self._copy_src, self._copy_result, self._bx_req, self._bx_src, self._bx_result,
             margin=0, width=430, styles={"gap": "2px"}, css_classes=["kabal-export-controls"],
@@ -380,7 +386,7 @@ class ExportDialog:
 
     def settings(self) -> pe.ExportSettings:
         return pe.ExportSettings(self.adjusted_template(), str(self.size_select.value), int(self.dpi_select.value), str(self.csv_layout.value),
-            bool(self.csv_metadata.value), bool(self.csv_origin.value),
+            bool(self.csv_metadata.value), bool(self.csv_origin.value), str(self.csv_resolution.value),
         )
 
     def _value_changed(self, event: Any) -> None:
@@ -563,12 +569,14 @@ class ExportDialog:
             return None
         try:
             data = pe.source_csv(self._fig, str(self.csv_layout.value), look=self._look, spec=self._spec, title=self._title,
-                                 metadata=bool(self.csv_metadata.value), origin=bool(self.csv_origin.value))
+                                 metadata=bool(self.csv_metadata.value), origin=bool(self.csv_origin.value),
+                                 resolution=str(self.csv_resolution.value))
         except Exception as exc:
             logger.exception("Source-data export failed")
             self._say(f"The source data could not be written: {exc}", "error")
             return None
-        self._say(f"Source data written ({self.csv_layout.value} layout).")
+        res = "full resolution" if self.csv_resolution.value == "full" else "as displayed"
+        self._say(f"Source data written ({self.csv_layout.value} layout, {res}).")
         return io.BytesIO(data)
 
     def _recipe(self) -> io.BytesIO | None:

@@ -46,6 +46,7 @@ class ExportSettings:
     csv_layout: str = "wide"
     csv_metadata: bool = False  # the "#" lines (what was plotted, version) are off: Origin and pandas read the table without them
     csv_origin: bool = False  # three header rows (Long Name / Units / Comments) for Origin
+    csv_resolution: str = "full"  # 2026-12-01: "full" (every point of the figure) or "displayed" (as thinned for the screen)
 
 
 def sized_template(settings: ExportSettings) -> FigureTemplate:
@@ -234,17 +235,44 @@ def source_series(fig: go.Figure) -> list[fr.Series]:
     return out
 
 
+#: the data resolutions of a source-data export (2026-12-01)
+CSV_RESOLUTIONS = ("full", "displayed")
+
+
+def displayed_copy(fig: go.Figure) -> go.Figure:
+    """``fig`` with its traces thinned as the screen shows them (``app_style.display_budget``): the "As displayed" export."""
+    from kabal.ui.app_style import display_budget
+
+    data = [t.to_plotly_json() for t in fig.data]
+    thinned = display_budget(data)
+    if thinned is data:
+        return fig
+    out = go.Figure(layout=fig.layout)
+    out.add_traces(thinned)
+    return out
+
+
 def source_csv(
     fig: go.Figure, layout: str = "wide", *, look: Any = None, spec: ps.PlotSpec | None = None, title: str = "",
-    metadata: bool = False, origin: bool = False,
+    metadata: bool = False, origin: bool = False, resolution: str = "full",
 ) -> bytes:
     """The source-data CSV of a plot (UTF-8 with BOM so Excel reads µ and Ω): the plotted points of every curve.
 
-    ``metadata`` adds the ``#`` lines; ``origin`` writes the Long Name / Units / Comments header rows. Both are off by default."""
+    ``metadata`` adds the ``#`` lines; ``origin`` writes the Long Name / Units / Comments header rows. Both are off by default.
+    ``resolution`` (2026-12-01): ``full`` = every point the figure holds (the default; the screen may show fewer), ``displayed`` = the
+    points as thinned for the screen."""
     from kabal.ui.app_style import AppStyle, styled_copy
 
+    if resolution not in CSV_RESOLUTIONS:
+        raise ValueError(f"Unknown resolution {resolution!r}")
     shown = styled_copy(fig, AppStyle(), None, look)  # the look's ranges / colours do not change the data; the curve names do not change
-    head = [f"Kabal {__version__} · source data of '{title or 'plot'}'", "the points as plotted (after the analysis options of the plot)"]
+    if resolution == "displayed":
+        shown = displayed_copy(shown)
+    head = [
+        f"Kabal {__version__} · source data of '{title or 'plot'}'",
+        "the points as plotted (after the analysis options of the plot)"
+        + (", thinned as displayed" if resolution == "displayed" else ", full resolution"),
+    ]
     if spec is not None:
         head.append(f"plot: {spec.kind} · experiments: {', '.join(e.id for e in spec.experiments)}")
     meta = fig.layout.meta if isinstance(fig.layout.meta, dict) else {}

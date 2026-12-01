@@ -293,7 +293,7 @@ def prepare_profile_series(
     cycle_filter: list[int] | None = None,
     step_types: tuple[str, ...] = ("charge", "discharge"),
     reference_mass_g: float | None = None,
-    max_points_per_trace: int | None = 2000,
+    max_points_per_trace: int | None = None,
     rest_threshold_A: float = 1e-9,
     potential_window: PotentialWindow | tuple[float | None, float | None] | None = None,
 ) -> list[ProfileTraceData]:
@@ -309,7 +309,9 @@ def prepare_profile_series(
         cycle_filter: Specific cycles to extract (None = extract all).
         step_types: Tuple of directions to include: ("charge", "discharge"), ("charge",), etc.
         reference_mass_g: Optional reference mass in grams for control cells in specific mode.
-        max_points_per_trace: Threshold above which LTTB downsampling is applied.
+        max_points_per_trace: Threshold above which min-max decimation is applied. None (the default since 2026-12-01) keeps every
+            point: the figure holds the full data for its exports, and only the copy sent to the browser is thinned
+            (``ui.app_style.display_budget``).
         rest_threshold_A: Current threshold in Amperes below which points are considered rest/OCV.
         potential_window: (low, high) in the data's volts: only the points inside are kept, on a capacity axis that counts only
             the charge passed inside the window (``core.analysis.potential_window``).

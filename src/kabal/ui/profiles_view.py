@@ -285,7 +285,7 @@ class ProfilesView:
                         cycle_filter=selected_cycles,
                         step_types=self.step_types,
                         reference_mass_g=active_ref_mass,
-                        max_points_per_trace=2000,
+                        max_points_per_trace=None,  # full data in the figure; the browser copy is thinned (2026-12-01)
                     )
                     all_traces.extend(exp_traces)
                 except ValueError as e:
