@@ -432,6 +432,7 @@ def cycling_inputs_from_spec(spec: PlotSpec, catalog: CatalogManager, experiment
         potential_window=window,
         potential_window_scale=window_scale,
         branches=ps.branches_of(spec),  # round 1123b: a spec saved before has none ("Same for both")
+        show_all_cycles=bool(spec.display.get("show_all_cycles", False)) if spec.kind in ("profile", "dqdv") else False,
     )
 
 

@@ -46,7 +46,7 @@ from kabal.core.analysis.rate import (
     step_cycles,
     steps_to_blocks,
 )
-from kabal.core.cycle_check import CAPPED_CYCLES, capped_cycles
+from kabal.core.cycle_check import CAPPED_CYCLES, capped_cycles, default_cycle_subset
 from kabal.core.linking import disambiguate_experiment_labels, format_base_experiment_label
 from kabal.core.model import CYCLE_COL
 from kabal.storage.catalog import CatalogManager
@@ -96,6 +96,8 @@ class CyclingInputs:
     cycle_mode: str = "all"
     cycle_one: int = 1
     cycle_pick: str = ""
+    #: 2026-12-01: Cycles = All draws at most ``DEFAULT_SHOWN_CYCLES`` cycles per experiment (profiles and dQ/dV) unless this is on
+    show_all_cycles: bool = False
     #: the potential window (2026-11-19): ``(from, to)`` in volts on ``potential_window_scale`` (``reference`` / ``li``), None = all;
     #: only what happens inside it counts (capacities, CE, retention, profile and dQ/dV points), ``core.analysis.potential_window``
     potential_window: tuple[float | None, float | None] | None = None
@@ -174,6 +176,10 @@ class CyclingData:
     #: 2026-11-30: an experiment whose cycle count is implausible draws only some of its cycles by default ("Showing 20 of 6900
     #: cycles: ..."); profile / dQ/dV only
     cap_notes: list[str] = field(default_factory=list)
+    #: 2026-12-01: ``{experiment id: (cycles drawn, cycles in the selection)}`` of the experiments whose profile / dQ/dV draw a subset
+    cycle_caps: dict[str, tuple[int, int]] = field(default_factory=dict)
+    #: ``{experiment id: cycles in the selection}`` before that limit (the "Show all cycles" box says how many "all" is)
+    cycle_totals: dict[str, int] = field(default_factory=dict)
 
 
 FILE_CYCLE_MARK = "File cycle = cycle + "
@@ -624,16 +630,23 @@ def prepare_cycling_data(
         own_cycles = sorted({int(c) for c in cyc_col if c > 0}) if cyc_col is not None else []
         exp_cycles, capacity_cycles, shown_steps = apply_rate_selection(all_steps, inputs.rate_selection, selected_cycles, own_cycles)
         out.shown_steps[exp_id] = shown_steps
-        # 2026-11-30 safety net: an implausible cycle count is never drawn in full (thousands of traces froze Kabal)
-        if exp_cycles is None or len(exp_cycles) > CAPPED_CYCLES:
+        # 2026-11-30 safety net: an implausible cycle count is never drawn in full (thousands of traces froze Kabal); 2026-12-01: Cycles =
+        # All draws at most DEFAULT_SHOWN_CYCLES of a plausible count too (first, last, each step's ends, evenly spaced) unless "Show all"
+        pool = own_cycles if exp_cycles is None else exp_cycles
+        out.cycle_totals[exp_id] = len(pool)
+        if len(pool) > CAPPED_CYCLES and not inputs.branches.separate:
             check = cycle_check_for(catalog, exp_id, df, own_cycles)
+            who = f"{exp_name}: " if len(experiment_ids) > 1 else ""
             if check.implausible:
-                pool = own_cycles if exp_cycles is None else exp_cycles
                 exp_cycles = capped_cycles(pool)
-                who = f"{exp_name}: " if len(experiment_ids) > 1 else ""
+                out.cycle_caps[exp_id] = (len(exp_cycles), len(pool))
                 out.cap_notes.append(
                     f"{who}showing {len(exp_cycles)} of {len(pool)} cycles ({check.reason}); pick cycles to see others."
                 )
+            elif inputs.cycle_mode == "all" and not inputs.show_all_cycles:
+                exp_cycles = default_cycle_subset(pool, [(st.start_cycle, st.end_cycle) for st in shown_steps])
+                out.cycle_caps[exp_id] = (len(exp_cycles), len(pool))
+                out.cap_notes.append(f"{who}showing {len(exp_cycles)} of {len(pool)} cycles · Show all in the Cycles options.")
         # round 1123b: Separate branches pick the cycles of each branch (displayed numbers, within the selected rate steps); both
         # branches of every picked cycle are prepared, then only the picked branch of each cycle is kept
         by_branch: dict[str, list[int]] | None = None

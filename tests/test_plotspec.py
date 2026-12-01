@@ -50,7 +50,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
         "units": {"capacity_mode": "specific"},
         "analysis": {"rate": {"steps": ["rate:2e-06", "post_rate:1e-06"], "match_by": "c_rate", "cycles_per_step": "last", "pick": "", "current_format": "auto"}, "cycle_origins": {}, "potential_window": {"low": None, "high": None, "scale": "reference"},
                      "branches": {"mode": "separate", "charge": "2", "discharge": "1, 3-5"}},  # round 1123b: the cycles of each branch
-        "display": {"color_by": "experiment", "show_grid": False, "legend_position": "auto"},
+        "display": {"color_by": "experiment", "show_all_cycles": False, "show_grid": False, "legend_position": "auto"},
     },
     "dqdv": {
         "experiments": [{"id": "EXP-0005", "name": "B22 · ZQ6"}],
@@ -68,7 +68,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "peak_prominence": 0.05,
             "max_peaks": 3,
         },
-        "display": {"color_by": "experiment", "show_grid": False, "show_peaks": True, "legend_position": "auto"},
+        "display": {"color_by": "experiment", "show_all_cycles": False, "show_grid": False, "show_peaks": True, "legend_position": "auto"},
     },
     "capacity_ce": {
         "experiments": [{"id": "EXP-0003", "name": "B23 · T02"}],

@@ -584,6 +584,7 @@ class CompareView:
         self.show_ce: bool = True
         self.show_incomplete_cycles: bool = False
         self.connect_steps: bool = False  # "Connect across steps": a capacity / retention line is cut at every current step unless on
+        self.show_all_cycles: bool = False  # 2026-12-01: Cycles = All draws every cycle (else at most 20 per experiment)
         self.show_earlier_cycles: bool = False  # the grey ✕ of the cycles hidden by "Treat cycle N as cycle 1" (off by default)
         self.current_format: str = "auto"  # how a current is written in the labels (core.analysis.rate.CURRENT_FORMATS)
         self.retention_basis: str = "discharge"
@@ -1505,7 +1506,7 @@ class CompareView:
             "cycle_mode": "Updating cycles…", "cycle_step": "Updating cycle…", "pick": "Updating cycles…", "direction": "Updating direction…",
             "units": "Computing capacity…", "grid": "Updating grid…", "peaks_toggle": "Updating peaks…", "prominence": "Updating prominence…",
             "max_peaks": "Updating max peaks…", "ce": "Updating Capacity & CE…", "retention": "Updating retention…",
-            "rate": "Updating currents…",
+            "rate": "Updating currents…", "show_all_cycles": "Updating cycles…",
         }  # fmt: skip
         run_busy(lambda: self.refresh(), label=labels.get(key, "Updating plot…"))
 
@@ -1883,6 +1884,8 @@ class CompareView:
         self._window_text = data.window_text
         self._branch_notes = list(data.branch_notes)  # "Cycle 51 has no discharge branch" (Separate branches)
         self._empty_notes = {k: list(v) for k, v in data.empty_notes.items()}  # 1123c: branches that draw nothing
+        caps, totals = dict(data.cycle_caps), dict(data.cycle_totals)
+        _safe_execute(lambda: self._cycling.set_cycle_caps(caps, bool(self.show_all_cycles), totals))  # "Showing 20 of 83 cycles"
         self._retention_refs = list(data.retention_refs)
         self._last_cycle_summaries = data.cycle_summaries
         self._bundle_keys = data.bundle_keys
@@ -1919,6 +1922,7 @@ class CompareView:
             potential_window=self._potential_window(),
             potential_window_scale=self.potential_window_scale,
             branches=host_branches(self),
+            show_all_cycles=bool(self.show_all_cycles),
         )
 
     def _potential_window(self) -> tuple[float | None, float | None] | None:

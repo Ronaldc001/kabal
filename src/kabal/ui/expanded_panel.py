@@ -295,6 +295,14 @@ class CyclingControls:
             f"<div style='font-size:12px; color:#5b5e64; line-height:1.4;'>{PICK_RULE}</div>", margin=(2, 0, 0, 0),
             sizing_mode="stretch_width", visible=(host.cycle_mode == PICK), css_classes=["kabal-pick-rule"],
         )  # fmt: skip
+        # 2026-12-01: Cycles = All draws at most 20 cycles of an experiment by default; the line says so and the box draws every cycle
+        self.show_all_chk = pn.widgets.Checkbox(
+            name="Show all cycles", value=bool(getattr(host, "show_all_cycles", False)), margin=(4, 0, 0, 0), visible=False,
+            css_classes=["kabal-show-all-cycles"],
+        )  # fmt: skip
+        self.cycles_shown_note = pn.pane.HTML(
+            "", margin=(2, 0, 0, 0), sizing_mode="stretch_width", visible=False, css_classes=["kabal-cycles-shown-note"]
+        )
         self.per_cycle_note = pn.pane.HTML(
             f"<div style='font-size:12px; color:#5b5e64; line-height:1.4;' title='{PER_CYCLE_TIP}'>First / Last / One: profiles and dQ/dV only</div>",
             margin=(2, 0, 0, 0), sizing_mode="stretch_width", visible=False, css_classes=["kabal-per-cycle-note"],
@@ -497,8 +505,8 @@ class CyclingControls:
 
         self.numbering = CycleNumbering(host)
         self.cycles_section = section_card(
-            "Cycles", self.cycle_mode_btn, self.per_cycle_note, self.stepper_box, self.pick_input, self.pick_rule, self.branch_box,
-            self.numbering.box, css="kabal-sec-cycles", open=True, summary=self._cycles_summary,
+            "Cycles", self.cycle_mode_btn, self.per_cycle_note, self.stepper_box, self.pick_input, self.pick_rule, self.cycles_shown_note,
+            self.show_all_chk, self.branch_box, self.numbering.box, css="kabal-sec-cycles", open=True, summary=self._cycles_summary,
         )  # fmt: skip
         self.direction_section = section_card("Direction", self.direction_btn, css="kabal-sec-direction")
         # Phase 12b: Current (rate steps), shown only when there are two or more steps
@@ -657,6 +665,7 @@ class CyclingControls:
         self.ret_earlier_chk.param.watch(on_earlier, "value")
         self.current_format_select.param.watch(on_current_format, "value")
         self.cycle_mode_btn.param.watch(on_mode, "value")
+        self.show_all_chk.param.watch(attr("show_all_cycles", "show_all_cycles", bool), "value")
         self.prev_btn.on_click(on_prev)
         self.next_btn.on_click(on_next)
         self.pick_input.param.watch(on_pick, "value")
@@ -941,6 +950,29 @@ class CyclingControls:
     #: The peak tracking table lists the peaks of ONE experiment (its rows carry no experiment): a view with several hides it.
     peaks_card_allowed = True
 
+    def set_cycle_caps(self, caps: dict[str, tuple[int, int]], show_all: bool, totals: dict[str, int] | None = None) -> None:
+        """2026-12-01: "Showing 20 of 83 cycles" (``caps``: experiment → (drawn, in the selection)) and the "Show all cycles" box, shown
+        while a subset is drawn or while Show all is on for a selection above the default limit (``totals``)."""
+        from kabal.core.cycle_check import DEFAULT_SHOWN_CYCLES
+
+        style = "font-size:12px; color:#5b5e64; line-height:1.4;"
+        if caps:
+            parts = [f"{a} of {b}" for a, b in caps.values()]
+            text = f"Showing {parts[0]} cycles" if len(parts) == 1 else "Showing " + ", ".join(parts) + " cycles"
+        elif show_all and totals and max(totals.values(), default=0) > DEFAULT_SHOWN_CYCLES:
+            text = f"Showing all {max(totals.values())} cycles"
+        else:
+            text = ""
+        self.cycles_shown_note.object = f"<div style='{style}'>{text}</div>" if text else ""
+        self.cycles_shown_note.visible = bool(text)
+        self.show_all_chk.visible = bool(text)
+        if bool(self.show_all_chk.value) != bool(show_all):
+            self._syncing = True
+            try:
+                self.show_all_chk.value = bool(show_all)
+            finally:
+                self._syncing = False
+
     def sync_from_host(self) -> None:
         """Copy the view's state into every widget without reporting it (the view is the one source of truth)."""
         h = self.host
@@ -948,6 +980,7 @@ class CyclingControls:
         try:
             for widget, value in (
                 (self.cycle_mode_btn, h.cycle_mode),
+                (self.show_all_chk, bool(getattr(h, "show_all_cycles", False))),
                 (self.pick_input, h.pick_cycle_spec),
                 (self.branch_btn, self._branch_labels.get(getattr(h, "branch_mode", "same"), "Same for both")),
                 (self.branch_charge_input, str(getattr(h, "branch_charge", "") or "")),

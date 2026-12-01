@@ -574,6 +574,9 @@ class ExperimentView:
         self.ce_range_max: float = 102.0
         self.show_incomplete_cycles: bool = False
         self.connect_steps: bool = False  # "Connect across steps": a capacity / retention line is cut at every current step unless on
+        self.show_all_cycles: bool = False  # 2026-12-01: Cycles = All draws every cycle (else at most 20)
+        self._cycle_caps: dict[str, tuple[int, int]] = {}
+        self._cycle_totals: dict[str, int] = {}
         self.show_earlier_cycles: bool = False  # the grey ✕ of the cycles hidden by "Treat cycle N as cycle 1" (off by default)
         self.current_format: str = "auto"  # how a current is written in the labels (core.analysis.rate.CURRENT_FORMATS)
         #: 0 = the experiment's own reference cycle (stored, or the "first full cycle" suggestion; ``ui/retention_reference``)
@@ -1058,6 +1061,8 @@ class ExperimentView:
 
     def set_active_experiment(self, exp_id: str | None, refresh: bool = True) -> None:
         """Set active experiment and re-render (``refresh=False``: the caller renders, e.g. after loading a plot spec)."""
+        if exp_id != self.active_experiment_id:
+            self.show_all_cycles = False  # 2026-12-01: each experiment opens with its default subset of cycles
         self.active_experiment_id = exp_id
         if exp_id:
             self._leave_sample_mode()
@@ -2137,12 +2142,21 @@ class ExperimentView:
             description="The voltage profile and dQ/dV draw the charge and discharge cycles picked apart. Click to open the Cycles card.",
         )  # fmt: skip
         self._branch_chip.on_click(lambda _e: self._open_branch_cycles())
+        # 2026-12-01: "Showing 20 of 83 cycles · Show all" while Cycles = All draws a subset (and "Show 20" while all are shown)
+        self._cycles_shown_pane = pn.pane.HTML("", margin=0, visible=False, css_classes=["kabal-cycles-shown"])
+        self._show_all_btn = pn.widgets.Button(
+            name="Show all", button_type="light", visible=False, margin=0, css_classes=["kabal-show-all-btn"],
+            description="Draw every cycle in the voltage profile and dQ/dV (slower for long experiments).",
+        )  # fmt: skip
+        self._show_all_btn.on_click(lambda _e: self._toggle_show_all_cycles())
         cycles_group = pn.Row(
             group_label("Cycles"),
             self._cycle_mode_btn,
             self._stepper_box,
             self._pick_input,
             self._branch_chip,
+            self._cycles_shown_pane,
+            self._show_all_btn,
             styles={"align-items": "center", "gap": "8px", "flex-wrap": "nowrap"},
             margin=0,
         )
@@ -2168,6 +2182,34 @@ class ExperimentView:
                 self._current_bar.box,
             ]
         )
+
+    def _toggle_show_all_cycles(self) -> None:
+        """The top bar's Show all / Show 20 button (2026-12-01)."""
+        self.show_all_cycles = not self.show_all_cycles
+        _safe_execute(self._sync_cycle_cap_controls)
+        if self.on_view_settings_changed:
+            self.on_view_settings_changed()
+        run_busy(lambda: self._rerender_active_plots(), label="Updating cycles…")
+
+    def _sync_cycle_cap_controls(self) -> None:
+        """The top bar's "Showing 20 of 83 cycles · Show all" and the expanded panel's Cycles box, from the last render."""
+        from kabal.core.cycle_check import DEFAULT_SHOWN_CYCLES
+
+        caps, total = self._cycle_caps, max(self._cycle_totals.values(), default=0)
+        style = "font-size:0.8rem; color:#475569; white-space:nowrap;"
+        if caps:
+            shown, of = next(iter(caps.values()))
+            self._cycles_shown_pane.object = f"<span style='{style}'>Showing {shown} of {of} cycles</span>"
+            self._show_all_btn.name = "Show all"
+        elif self.show_all_cycles and total > DEFAULT_SHOWN_CYCLES:
+            self._cycles_shown_pane.object = f"<span style='{style}'>Showing all {total} cycles</span>"
+            self._show_all_btn.name = f"Show {DEFAULT_SHOWN_CYCLES}"
+        visible = bool(caps) or (self.show_all_cycles and total > DEFAULT_SHOWN_CYCLES)
+        self._cycles_shown_pane.visible = visible
+        self._show_all_btn.visible = visible
+        cycling = getattr(self, "_cycling", None)
+        if cycling is not None:
+            cycling.set_cycle_caps(dict(caps), bool(self.show_all_cycles), dict(self._cycle_totals))
 
     def _sync_branch_chip(self) -> None:
         """Show the Separate state in the top bar (round 1123c): the chip "Cycles: separate (C 2 · D 1)", hidden for Same for both."""
@@ -2228,7 +2270,20 @@ class ExperimentView:
         options = step_options([steps]) if len(steps) >= 2 else []  # (label, key, tooltip): programmed current, exact values in the tip
         self._current_bar.set_options(options)
         if hasattr(self, "_cycling"):
-            self._cycling.set_rate_options(options)
+            # 2026-12-01: the expanded side panel is hidden until a plot is expanded; rebuilding its chips and 1C fields on every
+            # experiment open cost ~0.8 s, so they are set when the panel opens (``_expand_plot_now``) or now if it is open
+            self._pending_rate_options = options
+            if self.expanded_plot_key is not None:
+                self._flush_expanded_rate_options()
+
+    def _flush_expanded_rate_options(self) -> None:
+        """Give the expanded side panel the rate options kept for it (``_sync_current_options``)."""
+        options = getattr(self, "_pending_rate_options", None)
+        if options is None or not hasattr(self, "_cycling"):
+            return
+        self._pending_rate_options = None
+        self._cycling.set_rate_options(options)
+        self._cycling.current.sync_from_host()  # the chips show the host's selection (the bar's)
 
     # ------------------------------------------------------------------------------------ Rate capability settings (Phase 12e)
 
@@ -2883,8 +2938,10 @@ class ExperimentView:
             "cycle_mode": "Updating cycles…", "cycle_step": "Updating cycle…", "pick": "Updating cycles…", "direction": "Updating direction…",
             "grid": "Updating grid…", "peaks_toggle": "Updating peaks…", "prominence": "Updating prominence…", "max_peaks": "Updating max peaks…",
             "ce": "Updating Capacity & CE…", "retention": "Updating retention…", "rate": "Updating currents…",
-            "branches": "Updating branches…",
+            "branches": "Updating branches…", "show_all_cycles": "Updating cycles…",
         }  # fmt: skip
+        if key == "show_all_cycles":
+            _safe_execute(self._sync_cycle_cap_controls)
         if key == "units":
             run_busy(lambda: self.refresh(), label="Computing capacity…")
         else:
@@ -2933,6 +2990,7 @@ class ExperimentView:
                         "height": "min(calc(100vh - 40px), calc((100vw - 360px) * 3 / 4))",
                     }
                 )
+                self._flush_expanded_rate_options()
                 self._cycling.sync_from_host()
                 self._cycling.set_kind(self._EXPANDED_KIND.get(plot_key, "profile"))
 
@@ -4016,6 +4074,27 @@ class ExperimentView:
             if df is not None and not df.empty:
                 self._branch_notes = bc.missing_branch_notes(by_branch, bc.branch_presence(df))
 
+        # 2026-12-01: Cycles = All draws at most DEFAULT_SHOWN_CYCLES cycles (first, last, each step's ends, evenly spaced) unless
+        # "Show all"; an implausible count is always capped (2026-11-30). The same rule as ``cycling_render.prepare_cycling_data``.
+        self._cycle_caps, self._cycle_totals = {}, {}
+        if by_branch is None and df is not None and not df.empty:
+            from kabal.core.cycle_check import CAPPED_CYCLES, capped_cycles, default_cycle_subset
+            from kabal.core.model import CYCLE_COL
+            from kabal.ui.cycling_render import cycle_check_for
+
+            own = sorted({int(c) for c in df[CYCLE_COL].dropna() if c > 0}) if CYCLE_COL in df.columns else []
+            pool = list(curve_cycles) if curve_cycles is not None else own
+            self._cycle_totals[exp_id] = len(pool)
+            if len(pool) > CAPPED_CYCLES:
+                check = cycle_check_for(self.catalog, self.active_experiment_id, df, own)
+                if check.implausible:
+                    curve_cycles = capped_cycles(pool)
+                elif self.cycle_mode == "All" and not self.show_all_cycles:
+                    curve_cycles = default_cycle_subset(pool, [(st.start_cycle, st.end_cycle) for st in shown_steps])
+                if curve_cycles is not None and len(curve_cycles) < len(pool):
+                    self._cycle_caps[exp_id] = (len(curve_cycles), len(pool))
+        _safe_execute(self._sync_cycle_cap_controls)
+
         def _branches_of(traces: list[Any]) -> list[Any]:
             if by_branch is None:
                 return traces
@@ -4035,6 +4114,7 @@ class ExperimentView:
             data_fp, meta_fp, cap_mode, tuple(selected_cycles) if selected_cycles is not None else None, step_types,
             active_ref_mass, self.show_grid, uirevision, ref_electrode, rate_key, exp_window.key(),
             tuple(sorted(picked)) if picked is not None else None, branches,
+            tuple(curve_cycles) if curve_cycles is not None else None,  # 2026-12-01: the subset drawn (default 20 / Show all)
         )  # fmt: skip
 
         # 1. Profiles plot

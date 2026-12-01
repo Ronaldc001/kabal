@@ -63,6 +63,10 @@ def test_current_bar_offers_the_steps_and_narrows_every_plot(project) -> None:
     assert list(bar.chips.options) == EXPECTED_CHIPS
     assert bar.chips.value == ["__all__"]
     assert view._grid_row_rate.visible
+    # 2026-12-01: Cycles = All draws 20 of the 31 cycles by default (both ends of every step kept); Show all draws every cycle
+    profile_default = _cycles_of(view._profiles_pane.object)
+    assert len(profile_default) == 20 and {1, 7, 8, 13, 14, 19, 20, 25, 26, 31} <= profile_default
+    view._toggle_show_all_cycles()
     profile_all = _cycles_of(view._profiles_pane.object)
     assert profile_all == set(range(1, 32))
 
@@ -88,7 +92,8 @@ def test_current_bar_offers_the_steps_and_narrows_every_plot(project) -> None:
     view.current_single_cycle = 2
     view._rerender_active_plots()
     assert _cycles_of(view._profiles_pane.object) == {9, 27}
-    # the side panel mirrors the bar
+    # the side panel mirrors the bar once it is shown (2026-12-01: its chips are set when a plot is expanded, not on every open)
+    view._flush_expanded_rate_options()
     assert view._cycling.current.chips.value == keys
 
     # "All" again: every cycle

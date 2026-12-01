@@ -233,6 +233,8 @@ def experiment_spec(view: Any, kind: str, with_provenance: bool = True) -> PlotS
         display["show_incomplete_cycles"] = bool(view.show_incomplete_cycles)
         display["show_earlier_cycles"] = bool(view.show_earlier_cycles)
         display["connect_steps"] = bool(getattr(view, "connect_steps", False))
+    if kind in ("profile", "dqdv"):  # 2026-12-01: Cycles = All draws every cycle only with "Show all"
+        display["show_all_cycles"] = bool(getattr(view, "show_all_cycles", False))
     display["show_grid"] = bool(view.show_grid)
     analysis["rate"] = _rate_analysis(view)
     analysis["cycle_origins"] = _origins_map(catalog, [eid])
@@ -411,6 +413,8 @@ def _apply_experiment(view: Any, spec: PlotSpec) -> None:
         view.dqdv_peak_prominence = float(spec.analysis.get("peak_prominence", view.dqdv_peak_prominence))
         view.dqdv_max_peaks = int(spec.analysis.get("max_peaks", view.dqdv_max_peaks))
     a, d = spec.analysis, spec.display
+    if spec.kind in ("profile", "dqdv"):  # 2026-12-01
+        view.show_all_cycles = bool(d.get("show_all_cycles", False))
     if spec.kind == "capacity_ce":
         view.show_ce = bool(d.get("show_ce", True))
         view.ce_autoscale = bool(d.get("ce_autoscale", False))
@@ -507,6 +511,8 @@ def compare_spec(view: Any, kind: str, with_provenance: bool = True) -> PlotSpec
         display["show_incomplete_cycles"] = bool(view.show_incomplete_cycles)
         display["show_earlier_cycles"] = bool(view.show_earlier_cycles)
         display["connect_steps"] = bool(getattr(view, "connect_steps", False))
+    if kind in ("profile", "dqdv"):  # 2026-12-01: Cycles = All draws every cycle only with "Show all"
+        display["show_all_cycles"] = bool(getattr(view, "show_all_cycles", False))
     display["show_grid"] = bool(view.show_grid)
     analysis["cycle_origins"] = _origins_map(catalog, [r.id for r in refs])
     display["color_by"] = str(getattr(view, "compare_color_by", "experiment") or "experiment")  # Compare's colour mode (review round)
@@ -551,6 +557,8 @@ def _apply_compare(view: Any, spec: PlotSpec) -> list[str]:
     view.direction_mode = to_view_enum("direction", spec.direction)
     view.show_grid = bool(spec.display.get("show_grid", False))
     a, d = spec.analysis, spec.display
+    if spec.kind in ("profile", "dqdv"):  # 2026-12-01
+        view.show_all_cycles = bool(d.get("show_all_cycles", False))
     if spec.kind == "dqdv":
         _apply_dqdv_settings(view, a)
         view.peak_prominence = float(a.get("peak_prominence", view.peak_prominence))

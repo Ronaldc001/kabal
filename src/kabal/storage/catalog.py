@@ -1120,6 +1120,24 @@ class CatalogManager:
             )  # fmt: skip
         return out
 
+    def dominant_currents(self, dataset_ids: list[str]) -> dict[str, float]:
+        """``{dataset_id: median |I| of its points under current}`` (``core.analysis.rate.dominant_current_A``) in one query, without
+        reading the files' rows into memory (2026-12-01: Edit → Files read every file of an experiment for it, 1.1 s for the mixed one).
+        A file without a point under current is absent."""
+        from kabal.core.analysis.rate import REST_THRESHOLD_A
+
+        if not dataset_ids:
+            return {}
+        rows = self.con.execute(
+            f"""
+            SELECT dataset_id, median(abs(CAST(current_A AS DOUBLE))) FROM timeseries
+            WHERE dataset_id IN ({", ".join("?" for _ in dataset_ids)}) AND abs(current_A) > ?
+            GROUP BY dataset_id
+            """,
+            [*dataset_ids, REST_THRESHOLD_A],
+        ).fetchall()
+        return {str(k): float(v) for k, v in rows if v is not None}
+
     def cycle_check(self, experiment_id: str, df: pd.DataFrame | None = None) -> Any:
         """``core.cycle_check.CycleCheck`` of the experiment's shown cycles (``df``: its timeseries, read when not given) against the
         cycles in its files' own cycle columns (ignored files left out)."""

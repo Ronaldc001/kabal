@@ -1783,7 +1783,7 @@ class MetadataEditor(param.Parameterized):
     def _file_role_context(self, exp_id: str, members: list[dict[str, Any]]) -> tuple[dict[str, str], dict[str, dict[str, Any]]]:
         """2026-11-30: (the stored role of each file, ``{dataset_id: {"options": ..., "flag": html}}``) for an experiment with two or more
         cycling files. The role is never read from the file name: the suggestion comes from the files' runs (header start times)."""
-        from kabal.core.analysis.rate import dominant_current_A, format_current
+        from kabal.core.analysis.rate import format_current
         from kabal.core.cycle_check import near_identical, suggest_file_roles
 
         if not self.catalog:
@@ -1797,13 +1797,14 @@ class MetadataEditor(param.Parameterized):
             return {}, {}
         suggested = suggest_file_roles(infos)
         near = near_identical([f.filename for f in infos])
+        try:
+            currents = self.catalog.dominant_currents([f.key for f in infos])  # one query, no rows read (2026-12-01)
+        except Exception:  # the files still get their role choice; logged
+            logger.exception("Could not read the currents of the files of %s", exp_id)
+            currents = {}
         out: dict[str, dict[str, Any]] = {}
         for f in infos:
-            try:
-                current = dominant_current_A(self.catalog.get_timeseries(f.key, apply_origin=False))
-            except Exception:  # a file without readable data still gets its role choice; logged
-                logger.exception("Could not read the current of %s", f.filename)
-                current = None
+            current = currents.get(f.key)
             rate_text = f"Rate step (current {format_current(current)})" if current else "Rate step"
             texts = {"rate": rate_text, "long": "Long cycling — source of the first current", "ignore": "Ignore"}
             options = {f"Suggested: {texts[suggested[f.key]]}": "auto", **{v: k for k, v in texts.items()}}

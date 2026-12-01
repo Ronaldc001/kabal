@@ -126,3 +126,43 @@ def capped_cycles(cycles: Sequence[int], cap: int = CAPPED_CYCLES) -> list[int]:
         return cs[:1]
     step = (len(cs) - 1) / (cap - 1)
     return sorted({cs[round(k * step)] for k in range(cap)})
+
+
+#: 2026-12-01: Cycles = All draws at most this many cycles of an experiment by default ("Showing 20 of 83 cycles · Show all"); "Show all"
+#: draws every cycle of a plausible count (an implausible one stays capped: thousands of traces froze Kabal).
+DEFAULT_SHOWN_CYCLES = CAPPED_CYCLES
+
+
+def default_cycle_subset(
+    cycles: Sequence[int], step_bounds: Sequence[tuple[int, int]] = (), limit: int = DEFAULT_SHOWN_CYCLES
+) -> list[int]:
+    """The cycles drawn by default when there are more than ``limit``: the first and the last, then the first and the last cycle of each
+    rate step (``step_bounds`` = ``(start_cycle, end_cycle)``, in order) while they fit, then evenly spaced cycles up to ``limit``.
+    ``cycles`` themselves when they fit. Sorted."""
+    cs = sorted({int(c) for c in cycles})
+    if len(cs) <= limit:
+        return cs
+    have = set(cs)
+    keep: list[int] = []
+
+    def add(c: int) -> None:
+        if c in have and c not in keep and len(keep) < limit:
+            keep.append(c)
+
+    add(cs[0])
+    add(cs[-1])
+    for a, _b in step_bounds:  # every step's first cycle before any step's last one: each current stays visible
+        inside = [c for c in cs if c >= a]
+        if inside:
+            add(inside[0])
+    for a, b in step_bounds:
+        inside = [c for c in cs if a <= c <= b]
+        if inside:
+            add(inside[-1])
+    room = limit - len(keep)
+    if room > 0:  # evenly spaced over the cycles not kept yet (the centre of each of ``room`` equal slices)
+        kept = set(keep)
+        rest = [c for c in cs if c not in kept]
+        for k in range(room):
+            add(rest[min(len(rest) - 1, int((k + 0.5) * len(rest) / room))])
+    return sorted(keep)

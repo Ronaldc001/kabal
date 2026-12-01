@@ -498,9 +498,11 @@ ANALYSIS_FIELDS: dict[str, dict[str, Field]] = {
     "xrd_phase_evol": {**_XRD_PROC, **_XRD_SCANS, "evolution": _f("group", fields=XRD_EVOL_FIELDS)},
 }
 DISPLAY_FIELDS: dict[str, dict[str, Field]] = {
-    "profile": {"color_by": _f("enum", "experiment", choices=COLOR_BY), **_GRID, **_LEGEND},
+    # 2026-12-01: "show_all_cycles" draws every cycle with Cycles = All (off: at most 20, first / last / each step's ends / evenly spaced)
+    "profile": {"color_by": _f("enum", "experiment", choices=COLOR_BY), "show_all_cycles": _f("bool", False), **_GRID, **_LEGEND},
     "dqdv": {
         "color_by": _f("enum", "experiment", choices=COLOR_BY),
+        "show_all_cycles": _f("bool", False),
         **_GRID,
         "show_peaks": _f("bool", False),
         **_LEGEND,
