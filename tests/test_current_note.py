@@ -188,6 +188,8 @@ def test_dashboard_panels_carry_the_note_too(project) -> None:
         if kind == "retention":  # 2026-11-17: the reference cycle of each experiment follows (and > 110 % is a warning)
             assert len(res.footnotes) == 2 and "retention vs cycle 1" in res.footnotes[1]
             assert all("check the reference cycle" in n for n in res.notes)
+        elif kind in ("profile", "dqdv"):  # 2026-12-01: Cycles = All draws 20 of the cell's 31 cycles by default, and says so
+            assert res.footnotes == [ALL_STEPS, "showing 20 of 31 cycles · Show all in the Cycles options."] and res.notes == []
         else:
             assert res.footnotes == [ALL_STEPS] and res.notes == []  # it is information, not a warning
     # a saved Current selection is what the note names
