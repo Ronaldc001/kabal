@@ -1312,6 +1312,81 @@ def _without_zero_size(fig: Any) -> Any:
 _MEASURED_SIZE_KEYS = ("width", "height", "autosize")
 
 
+#: 2026-11-30: the points a figure may send to the browser before its long line traces are thinned for display (the figure itself, its
+#: exports and every analysis keep all points). An experiment with 83 cycles sent 286 000 points (28 MB) for two plots.
+DISPLAY_POINT_BUDGET = 40_000
+#: a thinned trace keeps at least this many points (its first and last, and the minimum and maximum of every bucket)
+DISPLAY_MIN_POINTS = 300
+
+
+def _minmax_indices(y: Any, keep: int) -> Any:
+    """Indices of ``y`` that keep its shape with about ``keep`` points: the first and the last, and the minimum and the maximum of
+    each of ``keep // 2`` equal buckets (min-max decimation)."""
+    from itertools import pairwise
+
+    import numpy as np
+
+    n = len(y)
+    buckets = max(1, keep // 2)
+    edges = np.linspace(0, n, buckets + 1).astype(int)
+    idx = [0, n - 1]
+    for a, b in pairwise(edges):
+        if b > a:
+            seg = y[a:b]
+            idx.append(a + int(np.argmin(seg)))
+            idx.append(a + int(np.argmax(seg)))
+    return np.unique(np.asarray(idx, dtype=int))
+
+
+def _thin_value(value: Any, n: int, idx: Any) -> Any:
+    """``value`` restricted to ``idx`` when it is a per-point array of length ``n`` (dicts such as ``marker`` are walked)."""
+    import numpy as np
+
+    if isinstance(value, dict):
+        return {k: _thin_value(v, n, idx) for k, v in value.items()}
+    if isinstance(value, (list, tuple, np.ndarray)) and not isinstance(value, str) and len(value) == n:
+        arr = np.asarray(value, dtype=object) if not isinstance(value, np.ndarray) else value
+        picked = arr[idx]
+        return picked if isinstance(value, np.ndarray) else list(picked)
+    return value
+
+
+def display_budget(data: list[Any], budget: int = DISPLAY_POINT_BUDGET, min_points: int = DISPLAY_MIN_POINTS) -> list[Any]:
+    """The traces as sent to the browser: unchanged while their line points stay within ``budget``; above it each long line trace
+    (``mode`` without markers, numeric x / y without gaps) keeps its share of the budget (at least ``min_points``) by min-max
+    decimation, every per-point array thinned alike. Display only: the figure, exports and analyses keep every point."""
+    import numpy as np
+
+    def thinnable(t: Any) -> int:
+        if not isinstance(t, dict) or t.get("type", "scatter") not in ("scatter", "scattergl"):
+            return 0
+        if "markers" in str(t.get("mode") or "lines"):
+            return 0
+        x, y = t.get("x"), t.get("y")
+        if x is None or y is None or len(x) != len(y) or len(y) <= min_points:
+            return 0
+        try:
+            yy = np.asarray(y, dtype=float)
+            np.asarray(x, dtype=float)
+        except (TypeError, ValueError):
+            return 0
+        return len(yy) if np.isfinite(yy).all() else 0
+
+    sizes = [thinnable(t) for t in data]
+    total = sum(sizes)
+    if total <= budget:
+        return data
+    out = []
+    for t, n in zip(data, sizes, strict=True):
+        keep = max(min_points, int(n * budget / total))
+        if not n or keep >= n:
+            out.append(t)
+            continue
+        idx = _minmax_indices(np.asarray(t["y"], dtype=float), keep)
+        out.append({k: (_thin_value(v, n, idx) if k not in ("type", "mode", "name") else v) for k, v in t.items()})
+    return out
+
+
 class StyledPlotly(pn.pane.Plotly):
     """The Plotly pane of the app: shows a restyled copy of its figure (see the module docstring)."""
 
@@ -1593,6 +1668,7 @@ class StyledPlotly(pn.pane.Plotly):
         out = super()._plotly_json_wrapper(fig)
         if self.legend_edit:
             out["layout"] = _legend_click_edits(out.get("layout") or {})
+        out["data"] = display_budget(out.get("data") or [])
         return out
 
     # ---- "✎ Edit legend" mode (2026-11-19, the user's answer a)
