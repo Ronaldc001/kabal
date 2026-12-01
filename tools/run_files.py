@@ -18,8 +18,9 @@ Usage (from the repository root, Kabal closed):
 * No browser or Panel server is started here: only pytest processes (rule 16 of GEMINI.md).
 * psutil is optional (not a project dependency): without it the memory column says "n/a".
 * 2026-12-01: the free system memory is logged before each visual file, and after EVERY file the test processes left behind
-  (Playwright's Chromium and node driver, a Panel / Bokeh server, an orphaned pytest of this repository) are killed and listed in
-  the "leftovers" column (needs psutil).
+  (any process the file's pytest started that is still alive, found by pid; any Playwright Chromium / node driver or Panel / Bokeh
+  server) are killed and listed in the "leftovers" column (needs psutil). A pytest started by hand next to the runner is never
+  touched.
 """
 
 from __future__ import annotations
@@ -81,10 +82,11 @@ _BROWSER_NAMES = ("chrome", "chromium", "headless_shell", "chrome-headless-shell
 
 
 def _leftover_kind(info: dict[str, object]) -> str | None:
-    """What a left-behind test process is (``chromium`` / ``playwright-driver`` / ``panel-server`` / ``pytest``), None otherwise.
+    """What a test process left behind by ANY run is (``chromium`` / ``playwright-driver`` / ``panel-server``), None otherwise.
 
-    Only a path or command line naming Playwright, ``panel serve`` / ``bokeh serve`` or pytest under this repository matches: the
-    user's own Chrome never does."""
+    Only a path or command line naming Playwright or ``panel serve`` / ``bokeh serve`` matches: the user's own Chrome never does. A
+    pytest is never matched by name (a run started by hand next to this one is not a leftover): the survivors of this runner's own
+    file are found by their pids (``_descendants``)."""
     name = str(info.get("name") or "").lower().removesuffix(".exe")
     exe = str(info.get("exe") or "").lower()
     cmd = " ".join(str(c) for c in (info.get("cmdline") or [])).lower()  # type: ignore[union-attr]
@@ -94,23 +96,36 @@ def _leftover_kind(info: dict[str, object]) -> str | None:
         return "playwright-driver"
     if "panel serve" in cmd or "bokeh serve" in cmd:
         return "panel-server"
-    if "python" in name and "pytest" in cmd and str(ROOT).lower() in f"{cmd} {exe}":
-        return "pytest"
     return None
 
 
-def _kill_leftovers() -> list[str]:
-    """Kill the test processes still alive after a file (2026-12-01); ``"<kind> <name> pid <n>"`` for each one found."""
+def _descendants(pid: int) -> dict[int, float]:
+    """``{pid: create_time}`` of the process tree under ``pid`` (empty without psutil)."""
+    if psutil is None:
+        return {}
+    try:
+        return {q.pid: q.create_time() for q in psutil.Process(pid).children(recursive=True)}
+    except psutil.Error:
+        return {}
+
+
+def _kill_leftovers(started: dict[int, float] | None = None) -> list[str]:
+    """Kill the test processes still alive after a file (2026-12-01): the processes this file started (``started``: pid →
+    creation time, so a reused pid is never hit) and any Playwright browser / driver or Panel server; ``"<kind> <name> pid <n>"``
+    for each one found."""
     if psutil is None:
         return []
     me = psutil.Process()
     mine = {me.pid, *(q.pid for q in me.parents())}
+    started = started or {}
     found: list[str] = []
-    for proc in psutil.process_iter(["pid", "name", "exe", "cmdline"]):
+    for proc in psutil.process_iter(["pid", "name", "exe", "cmdline", "create_time"]):
         try:
             if proc.pid in mine:
                 continue
             kind = _leftover_kind(proc.info)
+            if kind is None and proc.pid in started and abs(float(proc.info.get("create_time") or 0) - started[proc.pid]) < 1e-3:
+                kind = "child"
             if kind is None:
                 continue
             found.append(f"{kind} {proc.info.get('name')} pid {proc.pid}")
@@ -138,6 +153,7 @@ def run_file(path: str, log: Path, deadline_s: float) -> dict[str, object]:
     t0 = time.monotonic()
     peak = 0
     status = "ok"
+    started: dict[int, float] = {}  # every process this file's pytest started (checked again after it ends)
     with log.open("w", encoding="utf-8", newline="\n") as fh:
         fh.write(f"$ {' '.join(cmd)}\n")
         fh.flush()
@@ -145,6 +161,7 @@ def run_file(path: str, log: Path, deadline_s: float) -> dict[str, object]:
         try:
             while proc.poll() is None:
                 peak = max(peak, _tree_rss(proc.pid))
+                started.update(_descendants(proc.pid))
                 if time.monotonic() - t0 > deadline_s:
                     status = "deadline"
                     _kill_tree(proc)
@@ -156,6 +173,7 @@ def run_file(path: str, log: Path, deadline_s: float) -> dict[str, object]:
     elapsed = time.monotonic() - t0
     text = log.read_text(encoding="utf-8", errors="replace")
     row: dict[str, object] = {"file": Path(path).name, **_counts(text), "time": elapsed, "peak": peak, "status": status}
+    row["started"] = started
     if status == "ok" and proc.returncode not in (0, None):
         row["status"] = f"exit {proc.returncode}"
     return row
@@ -216,7 +234,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[{done + 1}/{len(files)}] {f} ..." + (f" (free memory {free} MB)" if free is not None else ""), flush=True)
             row = run_file(f, log, a.deadline)
             row["free_before"] = free
-            row["leftovers"] = _kill_leftovers()  # after every file; a deadline stop has killed its tree already
+            row["leftovers"] = _kill_leftovers(row.pop("started", None))  # type: ignore[arg-type]  # after every file
             if row["leftovers"]:
                 print(f"    LEFTOVER processes killed: {'; '.join(row['leftovers'])}", flush=True)  # type: ignore[arg-type]
             rows.append(row)

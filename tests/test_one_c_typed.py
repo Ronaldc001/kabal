@@ -51,6 +51,9 @@ def test_typing_a_1c_changes_every_plot_of_the_experiment_and_clearing_returns_t
     catalog, rate_id, _other = project
     view = ExperimentView(catalog=catalog)
     view.set_active_experiment(rate_id)
+    # the "1C = … mA" field is in the side panel of an expanded plot; since 2026-12-01 that panel is filled when it opens (not on
+    # every experiment open), so the plot is expanded first, as the user does
+    view.expand_plot_for_edit("profiles")
     ctl = view._cycling.one_c
     row = ctl.rows[rate_id]
     assert row["input"].value == "" and "dictionary: LFP" in row["source"].object  # 170 mAh/g x 1.7 mg from the dictionary
