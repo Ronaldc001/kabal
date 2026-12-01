@@ -2155,8 +2155,6 @@ class ExperimentView:
             self._stepper_box,
             self._pick_input,
             self._branch_chip,
-            self._cycles_shown_pane,
-            self._show_all_btn,
             styles={"align-items": "center", "gap": "8px", "flex-wrap": "nowrap"},
             margin=0,
         )
@@ -2174,11 +2172,18 @@ class ExperimentView:
         )
         # 4. Current (Phase 12b): rate-step chips, Colour by, Cycles per step; shown only with two or more rate steps
         self._current_bar = CurrentControls(self, self._on_current_bar_change, compact=True, css="kabal-current-bar")
+        # 2026-12-01: "Showing 20 of N cycles · Show all" is its own group after Units, so it wraps to the next row instead of pushing
+        # Units off the first one (Cycles, Direction and Units keep one row)
+        cycles_shown_group = pn.Row(
+            self._cycles_shown_pane, self._show_all_btn,
+            styles={"align-items": "center", "gap": "8px", "flex-wrap": "nowrap"}, margin=0, css_classes=["kabal-cycles-shown-group"],
+        )  # fmt: skip
         self._control_bar_pane.extend(
             [
                 cycles_group,
                 direction_group,
                 units_group,
+                cycles_shown_group,
                 self._current_bar.box,
             ]
         )
