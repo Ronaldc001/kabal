@@ -17,6 +17,9 @@ Usage (from the repository root, Kabal closed):
   ``<tag>_remaining.txt``, which ``--from-file`` reads back.
 * No browser or Panel server is started here: only pytest processes (rule 16 of GEMINI.md).
 * psutil is optional (not a project dependency): without it the memory column says "n/a".
+* 2026-12-01: the free system memory is logged before each visual file, and after EVERY file the test processes left behind
+  (Playwright's Chromium and node driver, a Panel / Bokeh server, an orphaned pytest of this repository) are killed and listed in
+  the "leftovers" column (needs psutil).
 """
 
 from __future__ import annotations
@@ -67,6 +70,56 @@ def _kill_tree(proc: subprocess.Popen) -> None:
         pass
 
 
+def _free_mb() -> int | None:
+    """Free (available) system memory in MB, None without psutil."""
+    if psutil is None:
+        return None
+    return int(psutil.virtual_memory().available // 2**20)
+
+
+_BROWSER_NAMES = ("chrome", "chromium", "headless_shell", "chrome-headless-shell")
+
+
+def _leftover_kind(info: dict[str, object]) -> str | None:
+    """What a left-behind test process is (``chromium`` / ``playwright-driver`` / ``panel-server`` / ``pytest``), None otherwise.
+
+    Only a path or command line naming Playwright, ``panel serve`` / ``bokeh serve`` or pytest under this repository matches: the
+    user's own Chrome never does."""
+    name = str(info.get("name") or "").lower().removesuffix(".exe")
+    exe = str(info.get("exe") or "").lower()
+    cmd = " ".join(str(c) for c in (info.get("cmdline") or [])).lower()  # type: ignore[union-attr]
+    if name in _BROWSER_NAMES and ("ms-playwright" in exe or "playwright" in cmd):
+        return "chromium"
+    if name == "node" and "playwright" in cmd:
+        return "playwright-driver"
+    if "panel serve" in cmd or "bokeh serve" in cmd:
+        return "panel-server"
+    if "python" in name and "pytest" in cmd and str(ROOT).lower() in f"{cmd} {exe}":
+        return "pytest"
+    return None
+
+
+def _kill_leftovers() -> list[str]:
+    """Kill the test processes still alive after a file (2026-12-01); ``"<kind> <name> pid <n>"`` for each one found."""
+    if psutil is None:
+        return []
+    me = psutil.Process()
+    mine = {me.pid, *(q.pid for q in me.parents())}
+    found: list[str] = []
+    for proc in psutil.process_iter(["pid", "name", "exe", "cmdline"]):
+        try:
+            if proc.pid in mine:
+                continue
+            kind = _leftover_kind(proc.info)
+            if kind is None:
+                continue
+            found.append(f"{kind} {proc.info.get('name')} pid {proc.pid}")
+            proc.kill()
+        except psutil.Error:
+            continue
+    return found
+
+
 def _counts(text: str) -> dict[str, int]:
     out = {"passed": 0, "failed": 0, "skipped": 0, "errors": 0}
     tail = "\n".join(text.splitlines()[-5:])  # the pytest summary line
@@ -109,10 +162,15 @@ def run_file(path: str, log: Path, deadline_s: float) -> dict[str, object]:
 
 
 def _table(rows: list[dict[str, object]]) -> str:
-    head = "| file | passed | failed | skipped | errors | time (s) | peak memory (MB) | status |\n|---|---|---|---|---|---|---|---|\n"
+    head = (
+        "| file | passed | failed | skipped | errors | time (s) | peak memory (MB) | free before (MB) | leftovers | status |\n"
+        "|---|---|---|---|---|---|---|---|---|---|\n"
+    )
     body = "".join(
         f"| {r['file']} | {r['passed']} | {r['failed']} | {r['skipped']} | {r['errors']} | {float(r['time']):.1f} | "  # type: ignore[arg-type]
-        f"{(int(r['peak']) // 2**20) if r['peak'] else 'n/a'} | {r['status']} |\n"  # type: ignore[call-overload]
+        f"{(int(r['peak']) // 2**20) if r['peak'] else 'n/a'} | "  # type: ignore[call-overload]
+        f"{r.get('free_before') if r.get('free_before') is not None else ''} | "
+        f"{'; '.join(r.get('leftovers') or [])} | {r['status']} |\n"  # type: ignore[arg-type]
         for r in rows
     )
     tot = {k: sum(int(r[k]) for r in rows) for k in ("passed", "failed", "skipped", "errors")}  # type: ignore[call-overload]
@@ -153,8 +211,14 @@ def main(argv: list[str] | None = None) -> int:
     try:
         for f in files:
             log = log_dir / f"{a.tag}_{Path(f).stem}.log"
-            print(f"[{done + 1}/{len(files)}] {f} ...", flush=True)
+            visual = Path(f).name.startswith("test_visual_")
+            free = _free_mb() if visual else None
+            print(f"[{done + 1}/{len(files)}] {f} ..." + (f" (free memory {free} MB)" if free is not None else ""), flush=True)
             row = run_file(f, log, a.deadline)
+            row["free_before"] = free
+            row["leftovers"] = _kill_leftovers()  # after every file; a deadline stop has killed its tree already
+            if row["leftovers"]:
+                print(f"    LEFTOVER processes killed: {'; '.join(row['leftovers'])}", flush=True)  # type: ignore[arg-type]
             rows.append(row)
             done += 1
             peak = f"{int(row['peak']) // 2**20} MB" if row["peak"] else "n/a"  # type: ignore[call-overload]
