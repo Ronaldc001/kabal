@@ -62,6 +62,7 @@ def test_visual_cascade_vertical_scale_labels_and_padding(page: Page, real_serve
     assert one["bottom_min"] > one["range"][0], one  # the bottom trace is above the axis
     assert not one["notes"]
 
+    visual_wait.open_section(page, "kabal-xrd-cmp-sec-display")  # "Vertical scale ×" is in Display, closed by default
     page.locator(".kabal-xrd-yscale input").first.wait_for(state="visible", timeout=10000)
     _scale(page, "5")
     page.wait_for_timeout(800)

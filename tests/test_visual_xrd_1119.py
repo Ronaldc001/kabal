@@ -169,6 +169,11 @@ def test_visual_identify_peaks_in_the_cascade(page: Page, ux_server: str, tmp_pa
     ranked.wait_for(state="attached", timeout=5000)
     lines.append("ranked: " + " | ".join(r.inner_text().replace("\n", " ") for r in page.locator(".kabal-xrd-id-phase").all()))
     page.locator(".kabal-xrd-cmp-sec-refs").first.screenshot(path=str(ARTIFACTS / "xrd1119_identify_controls.png"))
+    # round 1128: the peaks table is closed by default under its one-line summary; open it, as the user does, before scrolling to it
+    toggle = page.locator(".kabal-xrd-peaks-toggle button:visible").first
+    if toggle.count() and "Show table" in toggle.inner_text():
+        toggle.click()
+        visual_wait.idle(page)
     page.locator(".kabal-xrd-id-ranked").first.scroll_into_view_if_needed()
     page.locator(".kabal-xrd-id").first.screenshot(path=str(ARTIFACTS / "xrd1119_identify_results.png"))
     page.locator(".kabal-one-plot").first.screenshot(path=str(ARTIFACTS / "xrd1119_identify_cascade.png"))

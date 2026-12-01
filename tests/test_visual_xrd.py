@@ -571,7 +571,8 @@ def test_visual_compare_without_baseline_tools_per_scan_data_difference_tracking
     ]
     assert page.locator(".kabal-xrd-cmp-scans").count() == 0  # the separate Scans picker is gone
     assert _plot_info(page, ".kabal-compare-main-container")["traces"] == 5
-    for title in ("VIEW", "PATTERNS", "AXIS & WINDOW", "DISPLAY"):
+    # round 1128 (9a9ed83) renamed "Axis & window" to "Axis ranges" when the window moved to the view toolbar on the plot
+    for title in ("VIEW", "PATTERNS", "AXIS RANGES", "DISPLAY"):
         assert title in _deep_text(page, ".kabal-xrd-compare-controls").upper()  # D1: titled sections
     ARTIFACTS.mkdir(exist_ok=True)
     page.screenshot(path=str(ARTIFACTS / "xrd_compare_per_scan_data.png"), full_page=True)

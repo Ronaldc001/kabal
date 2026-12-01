@@ -69,7 +69,8 @@ def test_visual_two_phases_on_the_cascade(page: Page, ux_server: str, tmp_path) 
     page.mouse.move(5, 5)
     page.locator(".kabal-one-plot").first.screenshot(path=str(ARTIFACTS / "xrd1123d_two_phases_cascade.png"))
     page.locator(".kabal-xrd-id-phase-toggles").first.scroll_into_view_if_needed()
-    page.locator(".kabal-xrd-cmp-sec-identify").first.screenshot(path=str(ARTIFACTS / "xrd1123d_identify_controls.png"))
+    # round 1128: Identify peaks lives under the plot (the side-panel section is gone)
+    page.locator(".kabal-xrd-cmp-below").first.screenshot(path=str(ARTIFACTS / "xrd1123d_identify_controls.png"))
     names = {m[0] for m in fig["marks"]}
     assert {"Alpha_1123d", "Beta_1123d"} <= names, fig
     assert "?" not in names, fig  # "Show unidentified peaks (?)" is off by default in Compare

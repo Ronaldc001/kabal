@@ -115,7 +115,8 @@ def test_visual_xrd_card_layout_follows_the_style_guide(page: Page, card_server:
     # the vertical order: tab bar, toolbar, active line, plot
     tabs, tb = _box(page, ".kabal-xrd-tabs"), _box(page, ".kabal-xrd-toolbar")
     active, plot = _box(page, ".kabal-xrd-active-processing"), _box(page, ".kabal-xrd-ws-main .js-plotly-plot")
-    assert title["y"] < tabs["y"] < tb["y"] < active["y"] < plot["y"], (title, tabs, tb, active, plot)
+    # round 1128 (9a9ed83): the status line ("Version: …") moved above the view toolbar, which is attached to the plot
+    assert title["y"] < tabs["y"] < active["y"] < tb["y"] < plot["y"], (title, tabs, tb, active, plot)
     # tab style: the active tab is bold with an accent underline, the others are not underlined; a hairline separates the bar
     style = page.locator(".kabal-xrd-tabs button").evaluate_all(
         "els => els.map(e => { const s = getComputedStyle(e); return [e.innerText.trim(), s.fontWeight, s.borderBottomColor, s.borderBottomWidth]; })"

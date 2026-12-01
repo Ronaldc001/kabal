@@ -135,7 +135,8 @@ def test_visual_no_overlap_with_identify_peaks(page: Page, ux_server: str, tmp_p
 def test_visual_identify_results_under_the_plot(page: Page, ux_server: str, tmp_path) -> None:
     """Part 2: the results are a full-width card under the plot, not in the side panel."""
     _identify_on(page, ux_server, tmp_path)
-    card = page.locator(".kabal-xrd-cmp-id-results").first
+    # round 1128: the results are the identify cards under the plot (Phases card, peaks line and table, Settings ⚙)
+    card = page.locator(".kabal-xrd-cmp-below").first
     card.scroll_into_view_if_needed()
     visual_wait.idle(page)
     plot = page.locator(".kabal-one-plot-card").first.bounding_box()
@@ -149,7 +150,7 @@ def test_visual_identify_results_under_the_plot(page: Page, ux_server: str, tmp_
     assert abs(res["x"] - plot["x"]) <= 3 and abs(res["width"] - plot["width"]) <= 3, info  # as wide as the plot card (borders differ)
     assert res["x"] >= side["x"] + side["width"], info  # right of the side panel
     assert in_side == 0, info
-    assert page.locator(".kabal-xrd-cmp-id-results .kabal-xrd-id-table").count() == 1
+    assert page.locator(".kabal-xrd-cmp-below .kabal-xrd-peaks-table").count() == 1  # round 1128: the peaks table (closed by default)
     card.screenshot(path=str(ARTIFACTS / "xrd1120_identify_results_below.png"))
     page.screenshot(path=str(ARTIFACTS / "xrd1120_identify_results_page_1280.png"))
 

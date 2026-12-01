@@ -112,7 +112,14 @@ def test_visual_scale_chip_sits_in_the_star_row_not_above_the_plot(page: Page, l
     assert page.locator(".kabal-one-plot-card .kabal-scale-chip").count() == 0  # not in the plot card: no extra row above the plot
     card = page.locator(".kabal-one-plot-card").first.bounding_box()
     wrapper = page.locator(".kabal-one-plot-card .kabal-one-plot-wrapper").first.bounding_box()
-    assert card and wrapper and wrapper["y"] - card["y"] <= 16, (card, wrapper)  # the plot starts at the card's padding
+    # round 1128 attached the XRD view toolbar to the top of an XRD plot (by design): the plot starts right under it, or at the card's
+    # padding without it; the scale chip adds no row of its own (2026-12-01: this test predates the toolbar)
+    bar = page.locator(".kabal-one-plot-card .kabal-xrd-cmp-toolbar:visible").first
+    top = card["y"] if card else 0.0
+    if bar.count():
+        bb = bar.bounding_box()
+        top = bb["y"] + bb["height"] if bb else top
+    assert card and wrapper and wrapper["y"] - top <= 16, (card, wrapper, top)  # the plot starts at the card's padding / under the bar
     cb = chip.bounding_box()
     assert cb and 20 <= cb["height"] <= 34, cb
     assert page.locator(".kabal-expanded-actions .kabal-scale-chip").count() == 1  # in the existing Close / ☆ row

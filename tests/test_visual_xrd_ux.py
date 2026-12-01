@@ -220,12 +220,12 @@ def test_visual_compare_plot_buttons_view_selector_pattern_rows_and_phase_picker
     )
     label_text = _deep_text(page, ".kabal-xrd-cmp-pattern-label")
     assert "BBB1" in label_text and "…" not in label_text, label_text  # the experiment name is readable, not cut
-    visual_wait.open_section(page, "kabal-xrd-cmp-sec-axis")
-    win = page.locator(".kabal-xrd-win-nav").first.bounding_box()
-    panel = page.locator(".kabal-xrd-compare-controls").first.bounding_box()
+    # round 1128 (9a9ed83): the window navigator is in the view toolbar attached to the plot, no longer in the side panel
+    win = page.locator(".kabal-xrd-cmp-toolbar .kabal-xrd-win-nav").first.bounding_box()
+    panel = page.locator(".kabal-xrd-cmp-toolbar").first.bounding_box()
     assert (
         win is not None and panel is not None and win["x"] + win["width"] <= panel["x"] + panel["width"] + 1
-    )  # the window navigator fits its panel
+    ), (win, panel)  # the window navigator fits its toolbar
     # B4: the phase picker has a search and a list; a ticked phase shows its colour and name
     visual_wait.open_section(page, "kabal-xrd-cmp-sec-refs")
     page.locator(".kabal-xrd-cmp-ref-search input").first.fill("si")

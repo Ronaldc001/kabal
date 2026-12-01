@@ -83,6 +83,9 @@ def _add_measured(page: Page, label: str) -> None:
 
 def _select_containing(page: Page, css: str, text: str) -> str:
     sel = page.locator(f"{css} select").first
+    if not sel.is_visible():  # round 1128: the internal standard is in the Identify card's Settings ⚙, closed by default
+        page.locator(".kabal-xrd-cmp-below .kabal-xrd-settings-toggle button").first.click()
+        _settle(page)
     labels = sel.evaluate("s => [...s.options].map(o => o.textContent)")
     label = next(t for t in labels if text in t)
     sel.select_option(label=label)
@@ -172,7 +175,7 @@ def test_visual_semiquant_share_on_the_users_series(page: Page, real_server: str
     sq_card.screenshot(path=str(ARTIFACTS / "xrd1120_sq_share_bars.png"))
     sq_card.screenshot(path=str(ARTIFACTS / "x1121_p1_share_nd.png"))
     page.screenshot(path=str(ARTIFACTS / "xrd1120_sq_page_1280.png"))
-    res = page.locator(".kabal-xrd-cmp-id-results").first
+    res = page.locator(".kabal-xrd-cmp-below").first  # round 1128: the identify cards under the plot
     res.scroll_into_view_if_needed()
     _settle(page, 300)
     res.screenshot(path=str(ARTIFACTS / "xrd1120_sq_identify_results.png"))
@@ -220,6 +223,6 @@ def test_visual_missing_cif_warning(page: Page, ux_server: str, tmp_path) -> Non
     assert text == "Load a CIF for Other_1120lay to explain its peaks first", text
     got = _measure(page)
     assert not got["overlaps"] and not got["outside"], got
-    sec = page.locator(".kabal-xrd-cmp-sec-identify").first
+    sec = page.locator(".kabal-xrd-cmp-below").first  # round 1128: Identify peaks lives under the plot
     msg.scroll_into_view_if_needed()
     sec.screenshot(path=str(ARTIFACTS / "xrd1120_sq_missing_cif_warning.png"))
