@@ -100,7 +100,8 @@ def build_kk_figure(
     """Re and Im Lin-KK residuals (%) against frequency (log), with +-threshold lines.
 
     Each item: ``label``, ``freq``, ``res_re``, ``res_im`` (percent) and optional ``color``.
-    Points outside the threshold in either component are drawn hollow.
+    Points outside the threshold in either component are drawn hollow; with an ``excluded`` mask (the "Exclude KK-flagged
+    points" option is on) the points excluded from the DRT input are the hollow ones instead.
     """
     fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.08)
     colors = _colors(items)
@@ -110,7 +111,10 @@ def build_kk_figure(
         f = np.asarray(it["freq"], dtype=float)
         re_, im_ = np.asarray(it["res_re"], dtype=float), np.asarray(it["res_im"], dtype=float)
         flagged = (np.abs(re_) > threshold_pct) | (np.abs(im_) > threshold_pct)
-        symbols = ["circle-open" if b else "circle" for b in flagged]
+        excluded = it.get("excluded")
+        hollow = flagged if excluded is None else np.asarray(excluded, dtype=bool)
+        symbols = ["circle-open" if b else "circle" for b in hollow]
+        excl_txt = "" if excluded is None else "<br>Excluded from DRT: %{customdata[2]}"
         order = np.argsort(f)
         f_txt = [format_measured_freq(v) for v in f]
         y_lim = max(y_lim, 1.08 * float(np.max(np.abs(np.concatenate([re_, im_])))))
@@ -129,10 +133,10 @@ def build_kk_figure(
                         "symbol": [symbols[i] for i in order],
                         "line": {"width": 1.2, "color": color},
                     },
-                    customdata=[(f_txt[i], "yes" if flagged[i] else "no") for i in order],
+                    customdata=[(f_txt[i], "yes" if flagged[i] else "no", "yes" if hollow[i] else "no") for i in order],
                     hovertemplate=(
                         f"<b>{it['label']}</b><br>f: %{{customdata[0]}}<br>{name} residual: %{{y:.3f}} %"
-                        "<br>KK-flagged: %{customdata[1]}<extra></extra>"
+                        "<br>KK-flagged: %{customdata[1]}" + excl_txt + "<extra></extra>"
                     ),
                     showlegend=(row == 1),
                 ),

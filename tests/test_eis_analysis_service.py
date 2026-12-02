@@ -71,14 +71,19 @@ def test_kk_flags_and_exclusion_for_plots(project) -> None:
 
     df, mask, _ = svc.points_for_plot("ds_0", opts)
     assert len(df) == len(F) and mask is not None and mask.sum() == flags.sum()
-    df_ex, mask_ex, _ = svc.points_for_plot("ds_0", KKOptions(threshold_pct=1.0, c0_mode="off", exclude_flagged=True))
-    assert mask_ex is None and len(df_ex) == len(F) - int(flags.sum())
+    # 2026-12-02: excluded points stay in the plot data, marked (hollow); "any" marks every flagged point
+    any_opts = KKOptions(threshold_pct=1.0, c0_mode="off", exclude_flagged=True, exclude_mode="any")
+    df_ex, mask_ex, _ = svc.points_for_plot("ds_0", any_opts)
+    assert len(df_ex) == len(F) and np.array_equal(mask_ex, flags)
+    # "ends" marks only the flagged runs at the two frequency ends: never the interior outlier at point 12
+    _, mask_ends, _ = svc.points_for_plot("ds_0", KKOptions(threshold_pct=1.0, c0_mode="off", exclude_flagged=True))
+    assert not mask_ends[12] and mask_ends.sum() <= flags.sum() and not (mask_ends & ~flags).any()
 
 
 def test_exclusion_changes_drt_input(project) -> None:
     svc, _ = project
     keep = KKOptions(c0_mode="off")
-    excl = KKOptions(c0_mode="off", exclude_flagged=True)
+    excl = KKOptions(c0_mode="off", exclude_flagged=True, exclude_mode="any")
     a, b = svc.drt_input("ds_0", keep), svc.drt_input("ds_0", excl)
     assert a.excluded_count == 0 and b.excluded_count > 0
     assert len(b.f) == a.n_total - b.excluded_count and a.digest != b.digest
@@ -111,7 +116,7 @@ def test_exclusion_gives_new_drt_key_and_provenance(project) -> None:
     svc, catalog = project
     opts = DRTOptions(lambda_mode="manual", lam=1e-3)
     a = svc.drt(["ds_0"], KKOptions(c0_mode="off"), opts)["ds_0"]
-    b = svc.drt(["ds_0"], KKOptions(c0_mode="off", exclude_flagged=True, threshold_pct=1.0), opts)["ds_0"]
+    b = svc.drt(["ds_0"], KKOptions(c0_mode="off", exclude_flagged=True, threshold_pct=1.0, exclude_mode="any"), opts)["ds_0"]
     assert a.excluded_count == 0 and a.kk_threshold_pct is None
     assert b.excluded_count > 0 and b.kk_threshold_pct == 1.0
     assert b.result.n_points == b.n_total - b.excluded_count

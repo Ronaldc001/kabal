@@ -108,9 +108,42 @@ class KKResult:
         """True where both |Re| and |Im| residuals are within the threshold (percent)."""
         return (np.abs(self.res_re_pct) <= threshold_pct) & (np.abs(self.res_im_pct) <= threshold_pct)
 
+    def flag_mask(self, threshold_pct: float) -> np.ndarray:
+        """True where the larger of |Re| and |Im| residual exceeds the threshold (percent): ``~pass_mask``."""
+        return ~self.pass_mask(threshold_pct)
+
     def count_above(self, threshold_pct: float) -> int:
         """Number of points whose magnitude residual exceeds the threshold."""
         return int(np.sum(self.res_mag_pct > threshold_pct))
+
+
+#: "Exclude KK-flagged points" modes (2026-12-02): ``ends`` removes only the flagged points that form a contiguous run from
+#: the high- or the low-frequency end; ``any`` removes every flagged point.
+EXCLUDE_MODES = ("ends", "any")
+
+
+def exclusion_mask(flags: np.ndarray, freq: np.ndarray, mode: str = "ends") -> np.ndarray:
+    """Points to exclude (True) from the KK ``flags`` (True = above the threshold), in the order of ``freq``.
+
+    ``mode="any"``: every flagged point. ``mode="ends"``: walking from the highest frequency down and from the lowest
+    frequency up, the flagged points met before the first unflagged one; an interior flagged point (one with an
+    unflagged point on each side in frequency) is never excluded. The frequency order is used, not the file order.
+    """
+    flags = np.asarray(flags, dtype=bool)
+    if mode == "any":
+        return flags.copy()
+    if mode != "ends":
+        raise ValueError(f"Unknown exclusion mode {mode!r} (expected one of {EXCLUDE_MODES})")
+    out = np.zeros(len(flags), dtype=bool)
+    if len(flags) == 0:
+        return out
+    order = np.argsort(np.asarray(freq, dtype=float), kind="stable")
+    for idx in (order, order[::-1]):  # from the low-frequency end, then from the high-frequency end
+        for i in idx:
+            if not flags[i]:
+                break
+            out[i] = True
+    return out
 
 
 def series_cap_shape(f_asc: np.ndarray, z_re: np.ndarray, z_im: np.ndarray) -> dict[str, Any]:

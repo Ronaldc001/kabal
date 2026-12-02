@@ -52,8 +52,13 @@ LAMBDA_MODE_LABELS = {
 }
 SAME_LAMBDA_TIP = (
     "Use one regularisation parameter (the median of the per-spectrum optima) for every shown spectrum. "
-    "Different lambdas smooth spectra differently, which creates apparent peak shifts between cycles."
+    "Different lambdas smooth spectra differently, which creates apparent peak shifts between cycles. "
+    "The KK exclusion (threshold and 'Remove' mode) is likewise one setting for every spectrum."
 )
+#: 2026-12-02: a change of the Lin-KK input (threshold, exclusion, its mode) marks a computed DRT outdated; it is never recomputed
+#: behind the user's back.
+OUTDATED_MSG = "DRT outdated: the Lin-KK input changed. Click Compute DRT to recompute."
+_EXCLUDE_MODE_TEXT = {"ends": "only from the ends", "any": "any point"}
 EMPTY_HINT = (
     "<div style='display:flex; align-items:center; justify-content:center; height:100%; color:#5b5e64; "
     "text-align:center; font-size:14px; padding:20px;'>{msg}</div>"
@@ -64,7 +69,8 @@ def drt_params_html(entry: DRTEntry, label: str) -> str:
     """All parameters of one DRT result (shown in the expanded view)."""
     r = entry.result
     kk_txt = (
-        f"excluded {entry.excluded_count} of {entry.n_total} points (Lin-KK threshold {entry.kk_threshold_pct:g} %)"
+        f"excluded {entry.excluded_count} of {entry.n_total} points (|KK residual| > {entry.kk_threshold_pct:g} %, "
+        f"{_EXCLUDE_MODE_TEXT.get(entry.kk_exclude_mode or 'any', 'any point')})"
         if entry.kk_threshold_pct is not None
         else "no points excluded"
     )
@@ -182,6 +188,7 @@ class DRTCard:
         self._token = 0
         self._computing = False
         self._has_computed = False
+        self._kk_outdated = False  # the Lin-KK input changed since the last computation (no cached result for it)
         self.active = False  # True while the DRT tab is shown (the plot and hint are only visible then)
 
         self.compute_btn = pn.widgets.Button(name="Compute DRT", button_type="primary", width=120, margin=(0, 0, 0, 0))
@@ -342,12 +349,12 @@ class DRTCard:
         shown = [s.spectrum_id for s in self.shown_specs()]
         if shown and self.entries and all(sid in self.entries for sid in shown):
             return "computed (cached)"
-        return "not computed"
+        return "outdated" if self._kk_outdated else "not computed"
 
     def on_kk_changed(self) -> None:
-        """Threshold or exclusion changed: the DRT input changed, so recompute (cache keyed by input hash)."""
+        """A Lin-KK option changed: a computed DRT is marked outdated unless the cache holds the new input (``refresh``)."""
         if self._has_computed and self.view.eis_spectra:
-            self.compute()
+            self._kk_outdated = True
 
     def kk_summary_text(self) -> str:
         """``N of M points used`` for the shown spectra (with the KK threshold)."""
@@ -362,13 +369,15 @@ class DRTCard:
                 n_pass = int(kk.pass_mask(opts.threshold_pct).sum())
                 total += kk.n_points
                 flagged += kk.n_points - n_pass
-                used += n_pass if opts.exclude_flagged else kk.n_points
+                used += kk.n_points - int(svc.excluded(sid, opts).sum())
         except Exception as exc:
             logger.exception("Lin-KK failed while counting points")
             return f"Lin-KK unavailable: {html.escape(str(exc))}"
         text = f"<b>{used} of {total} points used</b>"
         if not opts.exclude_flagged and flagged:
             text += f" ({flagged} KK-flagged, not excluded)"
+        elif opts.exclude_flagged and flagged > total - used:
+            text += f" ({flagged - (total - used)} interior KK-flagged point(s) kept)"
         return text + f" · threshold {opts.threshold_pct:g} %"
 
     def _apply_view_state(self) -> None:
@@ -485,8 +494,13 @@ class DRTCard:
             return
         if len(entries) == len(self.shown_ids) and entries:
             self.entries = entries
+            self._kk_outdated = False
             self._redraw()
             self._set(self.status, "object", f"{len(entries)} of {len(self.shown_ids)} computed (cached)")
+        elif self._kk_outdated:
+            self.entries = {}
+            self._show_empty(OUTDATED_MSG)
+            self._set(self.status, "object", f"<span style='color:#b45309;'>{OUTDATED_MSG}</span>")
         else:
             self.entries = {}
             self._show_empty(None)
@@ -548,6 +562,7 @@ class DRTCard:
             self.shown_ids = ids
             self.entries = {sid: e for sid, e in payload.items() if sid in ids}
             self._has_computed = True
+            self._kk_outdated = False
             self._redraw()
             self.status.object = f"{len(payload)} of {len(ids)} computed"
             self.view._update_eis_status()

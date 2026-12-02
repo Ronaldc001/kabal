@@ -37,7 +37,7 @@ from kabal.core.analysis.dqdv import (
 )
 from kabal.core.analysis.drt_tracking import FADE_ROBUST_SHARE, LINK_GATE_DECADES, MAX_GAP
 from kabal.core.analysis.engine import DEFAULT_KK_THRESHOLD_PCT
-from kabal.core.analysis.lin_kk import DEFAULT_C
+from kabal.core.analysis.lin_kk import DEFAULT_C, EXCLUDE_MODES
 from kabal.core.curve_colors import clean_overrides
 from kabal.core.plot_look import (
     clean_gradient,
@@ -239,6 +239,7 @@ _XRD_STACK_SCALE: dict[str, Field] = {
 KK_FIELDS: dict[str, Field] = {
     "threshold_pct": _f("float", DEFAULT_KK_THRESHOLD_PCT, lo=0.0, hi=100.0),
     "exclude_flagged": _f("bool", False),
+    "exclude_mode": _f("enum", "ends", choices=EXCLUDE_MODES),  # 2026-12-02: "ends" (flagged runs at the two ends) | "any"
     "c0_mode": _f("enum", "auto", choices=KK_C0_MODES),
     "c": _f("float", DEFAULT_C, lo=0.0, hi=1.0),
     "fit_type": _f("enum", "complex", choices=KK_FIT_TYPES),

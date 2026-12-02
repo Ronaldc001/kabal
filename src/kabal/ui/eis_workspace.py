@@ -276,8 +276,11 @@ class EISWorkspace:
 
     def _kk_threshold_summary(self) -> str:
         panel = self.view._kk_panel
-        text = f"Threshold: {panel.threshold_btn.value}"
-        return text + (" · exclusion on" if panel.exclude_chk.value else "")
+        opts = panel.opts
+        text = f"Threshold: {opts.threshold_pct:g} %"
+        if not opts.exclude_flagged:
+            return text
+        return text + (" · excluding at the ends" if opts.exclude_mode == "ends" else " · excluding any point")
 
     @staticmethod
     def _wrapper_styles(real_size: bool) -> dict[str, str]:

@@ -3756,7 +3756,7 @@ class ExperimentView:
             f"{self.eis_filter}:{self._ws_active()}:{self._eis_follow_key}:"
             f"{self.eis_freq_marker_mode}:{self.eis_freq_label_on}:{self.eis_max_z_re}:"
             f"{self.eis_equal_axes}:{self.eis_exclude_negative_z_re}:"
-            f"{kk_opts.threshold_pct}:{kk_opts.exclude_flagged}:{kk_opts.fit_type}:{kk_opts.c}:{kk_opts.c0_mode}"
+            f"{kk_opts.threshold_pct}:{kk_opts.exclude_flagged}:{kk_opts.exclude_mode}:{kk_opts.fit_type}:{kk_opts.c}:{kk_opts.c0_mode}"
         )
         uirevision = f"{self.active_experiment_id}|eis|{cycle_key}|{self.eis_normalize_area}"
         card_px = self._inner_px.get("card")
@@ -3827,6 +3827,7 @@ class ExperimentView:
             self._kk_summary_pane.object = kk_summary_html(kk_rows, kk_opts.threshold_pct, kk_opts.exclude_flagged)
             self._kk_summary_pane.visible = bool(kk_rows)
             self._kk_panel.set_evidence(kk_evidence)
+            self._kk_panel.set_counts(kk_rows)
 
         _safe_execute(_apply)
         self._update_eis_status()
@@ -3848,9 +3849,10 @@ class ExperimentView:
     def _on_kk_options_changed(self) -> None:
         """Lin-KK options changed: re-render EIS (and anything derived from the DRT input)."""
 
+        self._drt_card.on_kk_changed()  # before the re-render: a DRT whose input changed is marked outdated, not recomputed
+
         def _task() -> None:
             self._render_eis_plot()
-            self._drt_card.on_kk_changed()  # the DRT input changed: recompute (cached per input hash)
 
         run_busy(_task, label="Updating Lin-KK…")
 
@@ -3880,11 +3882,14 @@ class ExperimentView:
             if flags is not None:
                 item["flag_mask"] = flags
             passed = kk.pass_mask(kk_opts.threshold_pct)
+            n_excl = int(flags.sum()) if kk_opts.exclude_flagged and flags is not None else 0
             kk_rows.append(
-                {"label": label, "n_pass": int(passed.sum()), "n_total": kk.n_points, "m": kk.m, "mu": kk.mu}
-            )
+                {"label": label, "n_pass": int(passed.sum()), "n_total": kk.n_points, "m": kk.m, "mu": kk.mu,
+                 "n_excluded": n_excl}
+            )  # fmt: skip
             kk_items.append(
                 {"label": label, "freq": svc.arrays(sid)[0], "res_re": kk.res_re_pct, "res_im": kk.res_im_pct}
+                | ({"excluded": flags} if kk_opts.exclude_flagged else {})
             )
             evidence.append((label, c0_evidence_text(kk.c0_info)))
         return kk_items, kk_rows, evidence

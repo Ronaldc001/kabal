@@ -107,10 +107,12 @@ def test_kk_exclusion_option_changes_input(tmp_path: Path) -> None:
         catalog.set_kk_threshold_pct(5.0)
         svc = card.service()
         svc.invalidate()
+        card.mode_btn.value = "Any point"  # the outlier (point 10) is interior: "Only from the ends" keeps it
         card.exclude_chk.value = True
+        assert card.threshold_input.value == "5.0" and card.kk_options().threshold_pct == 5.0
         card.compute()
         entry = card.entries[sid]
-        assert entry.excluded_count >= 1 and entry.kk_threshold_pct == 5.0
+        assert entry.excluded_count >= 1 and entry.kk_threshold_pct == 5.0 and entry.kk_exclude_mode == "any"
     finally:
         db.close()
 

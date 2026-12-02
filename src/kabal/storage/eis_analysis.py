@@ -4,7 +4,8 @@ UI-independent. All spectrum data comes from ``CatalogManager.get_eis_points`` t
 ``engine.spectrum_arrays`` (float64), so the UI, the exports and the tests analyse identical arrays.
 
 * Lin-KK is computed on read (never stored) and memoised in memory per options.
-* The user's KK threshold may *exclude* flagged points from every downstream input (plots and DRT).
+* The user's KK threshold may *exclude* flagged points from the DRT input (2026-12-02: only the flagged runs at the
+  high- and low-frequency ends by default, or any flagged point); the plots draw the excluded points hollow.
 * DRT results are cached in ``drt_results`` keyed by ``(spectrum_id, method, param_hash)``; the hash
   covers the exact arrays analysed (so changing the KK threshold or the exclusion toggle changes
   the DRT input and therefore the key), the series-C0 mode, the lambda settings and the engine
@@ -27,7 +28,7 @@ import pandas as pd
 
 from kabal.core.analysis import engine
 from kabal.core.analysis.drt import DEFAULT_N_LAMBDAS, DRTResult
-from kabal.core.analysis.lin_kk import DEFAULT_C, KKResult
+from kabal.core.analysis.lin_kk import DEFAULT_C, EXCLUDE_MODES, KKResult, exclusion_mask
 from kabal.core.analysis.memo import LRUMemo
 from kabal.storage.catalog import CatalogManager
 
@@ -54,13 +55,24 @@ LAMBDA_MODES = ("gcv", "gcvtol", "mgcv", "rgcv", "lcurve", "manual")
 
 @dataclass(frozen=True)
 class KKOptions:
-    """Lin-KK settings plus the user's validity threshold."""
+    """Lin-KK settings plus the user's validity threshold and exclusion rule.
+
+    A point is KK-flagged when the larger of its |Re| and |Im| residuals exceeds ``threshold_pct``. With
+    ``exclude_flagged``, ``exclude_mode`` says which flagged points leave the DRT input: ``"ends"`` (default) only the
+    contiguous flagged runs at the high- and low-frequency ends, ``"any"`` every flagged point. One setting for every
+    spectrum.
+    """
 
     fit_type: str = "complex"
     c: float = DEFAULT_C
     c0_mode: str = "auto"
     threshold_pct: float = engine.DEFAULT_KK_THRESHOLD_PCT
     exclude_flagged: bool = False
+    exclude_mode: str = "ends"
+
+    def __post_init__(self) -> None:
+        if self.exclude_mode not in EXCLUDE_MODES:
+            raise ValueError(f"Unknown KK exclusion mode {self.exclude_mode!r}")
 
     def kk_key(self) -> tuple[str, float, str]:
         """Key of the Lin-KK computation (threshold and exclusion do not change the fit)."""
@@ -100,6 +112,7 @@ class DRTEntry:
     n_total: int = 0
     kk_threshold_pct: float | None = None
     params: dict = field(default_factory=dict)
+    kk_exclude_mode: str | None = None  # "ends" / "any" when the KK exclusion was on (None: off)
 
 
 #: Lin-KK results shared by every service of the process (the Experiment view and the Compare view each own one):
@@ -186,28 +199,36 @@ class EISAnalysisService:
         """True where a point fails the KK threshold (|Re| or |Im| residual above it)."""
         return ~self.kk(spectrum_id, opts).pass_mask(opts.threshold_pct)
 
-    def points_for_plot(self, spectrum_id: str, opts: KKOptions):
-        """``(points_df, flag_mask, kk)`` for Nyquist/Bode, honouring the exclusion toggle.
+    def excluded(self, spectrum_id: str, opts: KKOptions) -> np.ndarray:
+        """True where a point leaves the DRT input under ``opts`` (all False when the exclusion is off)."""
+        flags = self.flagged(spectrum_id, opts)
+        if not opts.exclude_flagged:
+            return np.zeros(len(flags), dtype=bool)
+        return exclusion_mask(flags, self.arrays(spectrum_id)[0], opts.exclude_mode)
 
-        ``flag_mask`` is None when flagged points were removed. Raises on a failed Lin-KK.
+    def points_for_plot(self, spectrum_id: str, opts: KKOptions):
+        """``(points_df, hollow_mask, kk)`` for Nyquist/Bode: every point, with the hollow ones marked.
+
+        Hollow = KK-flagged when the exclusion is off; = excluded from the DRT input when it is on (2026-12-02: excluded
+        points are drawn hollow instead of being removed from the plots). Raises on a failed Lin-KK.
         """
         df = self.points(spectrum_id)
         kk = self.kk(spectrum_id, opts)
-        flags = ~kk.pass_mask(opts.threshold_pct)
+        flags = kk.flag_mask(opts.threshold_pct)
         if len(flags) != len(df):
             raise RuntimeError(f"Lin-KK length mismatch for {spectrum_id}: {len(flags)} != {len(df)}")
         if opts.exclude_flagged:
-            return df.loc[~flags].reset_index(drop=True), None, kk
+            return df, self.excluded(spectrum_id, opts), kk
         return df, flags, kk
 
     # ------------------------------------------------------------------ DRT
 
     def drt_input(self, spectrum_id: str, kk_opts: KKOptions) -> DRTInput:
-        """Arrays fed to the DRT: all points, or only KK-passing ones when excluding."""
+        """Arrays fed to the DRT: all points, or without the excluded ones (``KKOptions.exclude_mode``) when excluding."""
         f, z_re, z_im = self.arrays(spectrum_id)
         n_total = len(f)
         if kk_opts.exclude_flagged:
-            keep = self.kk(spectrum_id, kk_opts).pass_mask(kk_opts.threshold_pct)
+            keep = ~self.excluded(spectrum_id, kk_opts)
             f, z_re, z_im = f[keep], z_re[keep], z_im[keep]
         return DRTInput(f, z_re, z_im, n_total, n_total - len(f), engine.arrays_digest(f, z_re, z_im))
 
@@ -296,6 +317,7 @@ class EISAnalysisService:
             raise ValueError(f"Unknown lambda mode {d_opts.lambda_mode!r}")
         inputs = {sid: self.drt_input(sid, kk_opts) for sid in spectrum_ids}
         thr = kk_opts.threshold_pct if kk_opts.exclude_flagged else None
+        mode = kk_opts.exclude_mode if kk_opts.exclude_flagged else None
         out: dict[str, DRTEntry] = {}
         errors: list[str] = []
         two_passes = d_opts.lambda_mode != "manual" and d_opts.same_lambda and len(spectrum_ids) > 1
@@ -326,7 +348,7 @@ class EISAnalysisService:
                 finally:
                     _after("")
                 if res is not None:
-                    out[sid] = DRTEntry(res, None, di.excluded_count, di.n_total, thr, params)
+                    out[sid] = DRTEntry(res, None, di.excluded_count, di.n_total, thr, params, mode)
         else:
             searched: dict[str, tuple[DRTResult, dict]] = {}
             for sid, di in inputs.items():
@@ -351,11 +373,11 @@ class EISAnalysisService:
                     res, params = self._one(sid, di, kk_opts, d_opts, "manual", lam_common, compute=compute)
                     _after("common λ")
                     if res is not None:
-                        out[sid] = DRTEntry(res, searched[sid][0], di.excluded_count, di.n_total, thr, params)
+                        out[sid] = DRTEntry(res, searched[sid][0], di.excluded_count, di.n_total, thr, params, mode)
             elif not use_common:
                 for sid, (res, params) in searched.items():
                     di = inputs[sid]
-                    out[sid] = DRTEntry(res, res, di.excluded_count, di.n_total, thr, params)
+                    out[sid] = DRTEntry(res, res, di.excluded_count, di.n_total, thr, params, mode)
         if errors and compute:
             raise ValueError("; ".join(errors))
         return out

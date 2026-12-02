@@ -48,6 +48,7 @@ def kk_options_of(spec: PlotSpec) -> KKOptions:
     return KKOptions(
         fit_type=str(kk["fit_type"]), c=float(kk["c"]), c0_mode=str(kk["c0_mode"]),
         threshold_pct=float(kk["threshold_pct"]), exclude_flagged=bool(kk["exclude_flagged"]),
+        exclude_mode=str(kk.get("exclude_mode") or "ends"),
     )  # fmt: skip
 
 
@@ -248,6 +249,7 @@ def render_eis_spec(
             item["flag_mask"] = flags
         kk_items.append(
             {"label": item["label"], "freq": service.arrays(sid)[0], "res_re": kk.res_re_pct, "res_im": kk.res_im_pct}
+            | ({"excluded": flags} if kk_opts.exclude_flagged else {})
         )
     d = {**ps.default_display(spec.kind), **spec.display}
     uirev = f"{','.join(ids)}|{spec.kind}|{spec.spectra}|{kk_opts}"
@@ -285,5 +287,7 @@ def render_eis_spec(
         )
     n_flagged = sum(int(it["flag_mask"].sum()) for it in items if it.get("flag_mask") is not None)
     if n_flagged and spec.kind in ("nyquist", "bode"):
-        result.notes.append(f"{n_flagged} point(s) fail the Lin-KK threshold of {kk_opts.threshold_pct:g} % (hollow).")
+        what = "are excluded from the DRT" if kk_opts.exclude_flagged else "fail the Lin-KK threshold of"
+        thr = f" (|KK residual| > {kk_opts.threshold_pct:g} %)" if kk_opts.exclude_flagged else f" {kk_opts.threshold_pct:g} %"
+        result.notes.append(f"{n_flagged} point(s) {what}{thr} (hollow).")
     result.figure = fig

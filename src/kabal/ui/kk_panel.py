@@ -20,6 +20,15 @@ logger = logging.getLogger(__name__)
 FIT_TYPE_LABELS = {"complex (default)": "complex", "imag (stricter)": "imag"}
 C0_LABELS = {"Auto": "auto", "On": "on", "Off": "off"}
 THRESHOLD_LABELS = [f"{t:g} %" for t in KK_THRESHOLD_CHOICES] + ["Custom"]
+#: "Remove:" choices of "Exclude KK-flagged points" (2026-12-02), shown label -> ``KKOptions.exclude_mode``
+EXCLUDE_MODE_LABELS = {"Only from the ends": "ends", "Any point": "any"}
+THRESHOLD_TIP = (
+    "A point is KK-flagged when the LARGER of its two Lin-KK residuals, |Re residual| or |Im residual| (in % of |Z|), "
+    "is above this threshold. The KK tab hover shows both residuals of every point. "
+    "With 'Exclude KK-flagged points' on, 'Only from the ends' removes only the flagged points that form a run from the "
+    "highest or the lowest frequency inwards (an interior flagged point is kept); 'Any point' removes every flagged point. "
+    "Excluded points are drawn hollow and left out of the DRT. One setting for every spectrum."
+)
 #: The active button of a toggle group gets a check mark, which widens it: let the buttons shrink so the group fits its panel.
 COMPACT_BUTTONS_CSS = """
 .bk-btn-group button, .bk-btn-group .bk-btn { padding-left: 4px !important; padding-right: 4px !important; min-width: 0 !important; flex: 1 1 auto !important; }
@@ -45,6 +54,33 @@ def c0_evidence_text(info: dict[str, Any]) -> str:
     return f"{state} — " + "; ".join(parts)
 
 
+def format_threshold(value: float) -> str:
+    """The threshold field's text: one decimal for 0.5-step values ("1.0", "0.5"), else as typed ("2.25")."""
+    return f"{value:.1f}" if abs(value * 10 - round(value * 10)) < 1e-9 else f"{value:g}"
+
+
+def exclusion_counts_html(rows: list[dict[str, Any]]) -> str:
+    """"Excluded 4 of 61 points" for one spectrum; a compact list (one line per spectrum) for several.
+
+    Each row: ``label``, ``n_excluded``, ``n_total`` (rows with an ``error`` are listed as unavailable).
+    """
+    ok = [r for r in rows if not r.get("error")]
+    if not rows:
+        return ""
+    if len(rows) == 1 and ok:
+        r = ok[0]
+        return f"Excluded {r['n_excluded']} of {r['n_total']} points"
+    lines = []
+    for r in rows[:12]:
+        lbl = html.escape(str(r.get("label", "")))
+        if r.get("error"):
+            lines.append(f"<div>{lbl}: Lin-KK unavailable</div>")
+        else:
+            lines.append(f"<div>{lbl}: excluded {r['n_excluded']} of {r['n_total']}</div>")
+    more = f"<div>… {len(rows) - 12} more</div>" if len(rows) > 12 else ""
+    return "".join(lines) + more
+
+
 def kk_summary_html(rows: list[dict[str, Any]], threshold_pct: float, excluded: bool) -> str:
     """Summary lines: ``N of M points pass`` per spectrum (+ total when several)."""
     if not rows:
@@ -65,7 +101,7 @@ def kk_summary_html(rows: list[dict[str, Any]], threshold_pct: float, excluded: 
     if len(rows) > 1 and tot_all:
         head = f"<div style='font-weight:600;'>{tot_pass} of {tot_all} points pass in total</div>"
     tail = (
-        "<div style='color:#64748b;'>Flagged points are excluded from the plots and the DRT.</div>" if excluded else ""
+        "<div style='color:#64748b;'>Points excluded by the rule are drawn hollow and left out of the DRT.</div>" if excluded else ""
     )
     return head + "".join(lines[:12]) + (f"<div>… {len(lines) - 12} more</div>" if len(lines) > 12 else "") + tail
 
@@ -83,8 +119,21 @@ class KKOptionsPanel:
             name="KK threshold", options=THRESHOLD_LABELS, value="1 %", button_type="default",
             stylesheets=[TOGGLE_BUTTON_GROUP_CSS, COMPACT_BUTTONS_CSS], sizing_mode="stretch_width",
         )  # fmt: skip
-        self.custom_input = pn.widgets.TextInput(placeholder="e.g. 3", width=70, visible=False, margin=0)
+        # the threshold itself, always editable (2026-12-02); the preset buttons above fill it in
+        self.custom_input = pn.widgets.TextInput(
+            value=format_threshold(self.opts.threshold_pct), width=64, margin=0, css_classes=["kabal-kk-threshold"]
+        )
+        self.threshold_tip = pn.widgets.TooltipIcon(value=THRESHOLD_TIP, margin=(0, 0, 0, 4))
         self.exclude_chk = pn.widgets.Checkbox(name="Exclude KK-flagged points", value=False, margin=(4, 0, 0, 0))
+        self.mode_btn = pn.widgets.RadioButtonGroup(
+            name="Remove", options=list(EXCLUDE_MODE_LABELS), value="Only from the ends", button_type="default",
+            stylesheets=[TOGGLE_BUTTON_GROUP_CSS, COMPACT_BUTTONS_CSS], sizing_mode="stretch_width",
+            css_classes=["kabal-kk-exclude-mode"], margin=0,
+        )  # fmt: skip
+        self.count_pane = pn.pane.HTML(
+            "", margin=(4, 0, 0, 0), visible=False, css_classes=["kabal-kk-excluded-count"],
+            styles={"font-size": "12px", "color": "#5b5e64"},
+        )  # fmt: skip
         self.fit_sel = pn.widgets.Select(
             name="Fit type",
             options=list(FIT_TYPE_LABELS),
@@ -104,16 +153,26 @@ class KKOptionsPanel:
         )
         self.error = pn.pane.HTML("", margin=0, visible=False, styles={"color": "#b91c1c", "font-size": "12px"})
 
-        for w in (self.threshold_btn, self.custom_input, self.exclude_chk, self.fit_sel, self.c_input, self.c0_btn):
+        for w in (self.custom_input, self.exclude_chk, self.mode_btn, self.fit_sel, self.c_input, self.c0_btn):
             w.param.watch(self._changed, "value")
+        self.threshold_btn.param.watch(self._on_preset, "value")
 
         label = "font-size:12px; font-weight:600; color:#1c1d1f;"
+        self.mode_row = pn.Row(
+            pn.pane.HTML("<span style='font-size:12px;'>Remove:</span>", margin=0), self.mode_btn,
+            sizing_mode="stretch_width", visible=False, styles={"align-items": "center", "gap": "6px"}, margin=0,
+        )  # fmt: skip
         # shared controls (threshold, exclusion) live in the workspace's shared section ...
         self.shared_box = pn.Column(
             pn.pane.HTML(f"<div style='{label}'>Lin-KK threshold</div>", margin=0),
             self.threshold_btn,
-            self.custom_input,
-            self.exclude_chk,
+            pn.Row(
+                pn.pane.HTML("<span style='font-size:12px;'>|KK residual| &gt;</span>", margin=0), self.custom_input,
+                pn.pane.HTML("<span style='font-size:12px;'>%</span>", margin=0), self.threshold_tip,
+                styles={"align-items": "center", "gap": "6px"}, margin=0,
+            ),
+            pn.Row(self.exclude_chk, self.count_pane, styles={"align-items": "center", "gap": "8px", "flex-wrap": "wrap"}, margin=0),
+            self.mode_row,
             self.error,
             sizing_mode="stretch_width",
             css_classes=["kabal-kk-shared"],
@@ -152,29 +211,38 @@ class KKOptionsPanel:
         self._silent = True
         try:
             label = f"{value:g} %"
-            if label in THRESHOLD_LABELS:
-                self.threshold_btn.value = label
-                self.custom_input.visible = False
-            else:
-                self.threshold_btn.value = "Custom"
-                self.custom_input.value = f"{value:g}"
-                self.custom_input.visible = True
+            self.threshold_btn.value = label if label in THRESHOLD_LABELS else "Custom"
+            self.custom_input.value = format_threshold(value)
             self.opts = replace(self.opts, threshold_pct=float(value))
         finally:
             self._silent = False
+
+    def _on_preset(self, _event: Any = None) -> None:
+        """A preset button fills the threshold field in ("Custom" keeps the field's value for editing)."""
+        if self._silent or self.threshold_btn.value == "Custom":
+            return
+        value = float(self.threshold_btn.value.replace("%", "").strip())
+        self._silent = True
+        try:
+            self.custom_input.value = format_threshold(value)
+        finally:
+            self._silent = False
+        self._changed()
+
+    def set_counts(self, rows: list[dict[str, Any]]) -> None:
+        """Show how many points the exclusion removes per shown spectrum (only while it is on)."""
+        on = bool(self.opts.exclude_flagged) and bool(rows)
+        self.count_pane.object = exclusion_counts_html(rows) if on else ""
+        self.count_pane.visible = on
 
     def _changed(self, _event: Any = None) -> None:
         if self._silent:
             return
         self.error.visible = False
+        self.mode_row.visible = bool(self.exclude_chk.value)
         try:
-            if self.threshold_btn.value == "Custom":
-                self.custom_input.visible = True
-                raw = self.custom_input.value.strip()
-                thr = float(raw) if raw else self.opts.threshold_pct
-            else:
-                self.custom_input.visible = False
-                thr = float(self.threshold_btn.value.replace("%", "").strip())
+            raw = self.custom_input.value.strip().replace(",", ".")
+            thr = float(raw) if raw else self.opts.threshold_pct
             if not 0 < thr <= 100:
                 raise ValueError("threshold must be between 0 and 100 %")
             c_val = float(self.c_input.value)
@@ -191,7 +259,16 @@ class KKOptionsPanel:
             c0_mode=C0_LABELS[self.c0_btn.value],
             threshold_pct=thr,
             exclude_flagged=bool(self.exclude_chk.value),
+            exclude_mode=EXCLUDE_MODE_LABELS[self.mode_btn.value],
         )
+        preset = f"{thr:g} %"
+        want = preset if preset in THRESHOLD_LABELS else "Custom"
+        if self.threshold_btn.value != want:  # the field typed a preset value (or left one): the buttons follow
+            self._silent = True
+            try:
+                self.threshold_btn.value = want
+            finally:
+                self._silent = False
         if thr != self.opts.threshold_pct and self._catalog is not None:
             try:
                 self._catalog.set_kk_threshold_pct(thr)

@@ -307,6 +307,7 @@ def experiment_eis_spec(view: Any, kind: str, source: str, with_provenance: bool
         "kk": {
             "threshold_pct": float(opts.threshold_pct),
             "exclude_flagged": bool(opts.exclude_flagged),
+            "exclude_mode": str(opts.exclude_mode),
             "c0_mode": str(opts.c0_mode),
             "c": float(opts.c),
             "fit_type": str(opts.fit_type),

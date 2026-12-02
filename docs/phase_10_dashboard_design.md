@@ -37,7 +37,7 @@ Contents: 1 Summary · 2 What the current code does · 3 PlotSpec · 4 Storage (
 |---|---|
 | Top-level mode switch is `RadioButtonGroup` with options `["Experiment", "Compare"]`; `_on_mode_switched` swaps `_canvas_container.objects`; the session stores `"mode"` in `session_state.json`. | `ui/app.py` (`mode_switch`, `_on_mode_switched`, `_save_current_session`) |
 | `ExperimentView` holds the cycling state as plain attributes: `capacity_mode` (`nominal/specific/areal`), `cycle_mode` (`All/One/Pick...`), `current_single_cycle`, `pick_cycle_spec`, `direction_mode` (default `Both`), `show_grid`, `show_dqdv_peaks`, `dqdv_peak_prominence`, `dqdv_max_peaks`. | `ui/experiment_view.py` (`__init__`) |
-| EIS state in `ExperimentView`: `eis_tab`, `eis_spectrum_mode` (`All/One/Pick...`), `eis_current_single_idx`, `eis_pick_spec`, `eis_filter: SpectrumFilter(mode, target_V, tol_V)`, `eis_normalize_area`, `eis_freq_marker_mode`, `eis_freq_custom_list`, `eis_freq_label_on`, `eis_max_z_re`, `eis_equal_axes`, `eis_exclude_negative_z_re`; KK options in `KKOptionsPanel.opts: KKOptions(fit_type, c, c0_mode, threshold_pct, exclude_flagged)`. The compact EIS card has no selector of its own: it follows Cycles / Direction. | `ui/experiment_view.py`, `ui/kk_panel.py`, `core/analysis/eis_select.py`, `storage/eis_analysis.py` |
+| EIS state in `ExperimentView`: `eis_tab`, `eis_spectrum_mode` (`All/One/Pick...`), `eis_current_single_idx`, `eis_pick_spec`, `eis_filter: SpectrumFilter(mode, target_V, tol_V)`, `eis_normalize_area`, `eis_freq_marker_mode`, `eis_freq_custom_list`, `eis_freq_label_on`, `eis_max_z_re`, `eis_equal_axes`, `eis_exclude_negative_z_re`; KK options in `KKOptionsPanel.opts: KKOptions(fit_type, c, c0_mode, threshold_pct, exclude_flagged, exclude_mode)`. The compact EIS card has no selector of its own: it follows Cycles / Direction. | `ui/experiment_view.py`, `ui/kk_panel.py`, `core/analysis/eis_select.py`, `storage/eis_analysis.py` |
 | DRT options: `DRTOptions(lambda_mode, lam, same_lambda, method="tr_rbf")`, `LAMBDA_MODES = (gcv, gcvtol, mgcv, rgcv, lcurve, manual)`. DRT display state (view, cascade offset / normalise / τ range, heatmap x mode / colour scale / true spacing, tracking y / x mode / fade / gate / gap, include "before cycling") lives in **widgets** of `EvolutionControls`, with a `params()` method returning only the tracking parameters. | `storage/eis_analysis.py`, `ui/drt_evolution.py` |
 | `CompareView` has the same cycling attributes (default direction `Discharge`), plus `smoothing_window_mv`, `savgol_order`, `delta_v_mv`, `peak_prominence`, `dqdv_max_peaks`, `ce_autoscale`, `ce_range_min/max`, `show_ce`, `show_incomplete_cycles`, `retention_basis`, `retention_ref_cycle`, `figure_shape`, `layout_mode` (`Dashboard`/`One plot`), `active_one_plot_type`, and EIS display flags. Colours follow the **order** of `selected_experiment_ids`. | `ui/compare_view.py` (`__init__`) |
 | **Compare EIS selection is not the workspace filter**: `_eis_overlay_entries` picks spectra per experiment from the shared Cycles selection (falls back to the first spectrum when none match). A spec must therefore be able to express two selection mechanisms: "by cycles" and "by filter + All/One/Pick". | `ui/compare_view.py` (`_eis_overlay_entries`) |
@@ -107,7 +107,7 @@ Design rules:
 | `drt_heatmap` | `kk`, `drt` (same λ forced, as in the view) | `x_mode`, `true_spacing`, `color_scale`, `normalize_per_spectrum`, `tau_min`, `tau_max`, `include_before`, `show_peaks`, `show_grid` | `build_heatmap_figure` |
 | `drt_tracking` | `kk`, `drt`, `tracking` `{gate_decades, max_gap, fade_share, include_before}` | `y_mode`, `x_mode`, `track_match` (`by_name` / `per_experiment`, Compare only), `show_grid` | `build_tracking_figure` / `build_tracking_by_name_figure` |
 
-`kk` = `{"threshold_pct": 1.0, "exclude_flagged": false, "c0_mode": "auto", "c": <DEFAULT_C>, "fit_type": "complex"}`
+`kk` = `{"threshold_pct": 1.0, "exclude_flagged": false, "exclude_mode": "ends", "c0_mode": "auto", "c": <DEFAULT_C>, "fit_type": "complex"}`
 (fields of `KKOptions`). It is part of `analysis` for every EIS kind because exclusion changes the plotted points and the
 DRT input.
 
@@ -164,7 +164,7 @@ Values are illustrative inputs (ids, thresholds), not results. `"provenance"` om
 {"spec_version":1,"kind":"nyquist","experiments":[{"id":"EXP-0003","name":"B23 · T02"}],
  "cycles":{"mode":"all","one":1,"pick":""},"direction":"both","units":{"capacity_mode":"nominal"},
  "spectra":{"by":"filter","filter":{"mode":"potential_window","target_V":2.1,"tol_V":0.05},"select":{"mode":"all","one":1,"pick":""}},
- "analysis":{"kk":{"threshold_pct":1.0,"exclude_flagged":false,"c0_mode":"auto","c":0.85,"fit_type":"complex"}},
+ "analysis":{"kk":{"threshold_pct":1.0,"exclude_flagged":false,"exclude_mode":"ends","c0_mode":"auto","c":0.85,"fit_type":"complex"}},
  "display":{"normalize_area":false,"equal_axes":true,"exclude_negative_z_re":false,"max_z_re":null,
    "frequency_markers":{"mode":"none","custom":"1 MHz, 100 kHz, 1 kHz, 1 Hz, 0.1 Hz","label_on":"first_spectrum_only"},
    "show_grid":false,"legend_position":"auto"}}
@@ -172,21 +172,21 @@ Values are illustrative inputs (ids, thresholds), not results. `"provenance"` om
 // 6 bode (Compare-style: follows cycles)
 {"spec_version":1,"kind":"bode","experiments":[{"id":"EXP-0003","name":"B23 · T02"},{"id":"EXP-0005","name":"B22 · ZQ6"}],
  "cycles":{"mode":"pick","one":1,"pick":"1, 10"},"direction":"discharge","units":{"capacity_mode":"nominal"},
- "spectra":{"by":"cycles"},"analysis":{"kk":{"threshold_pct":1.0,"exclude_flagged":true,"c0_mode":"auto","c":0.85,"fit_type":"complex"}},
+ "spectra":{"by":"cycles"},"analysis":{"kk":{"threshold_pct":1.0,"exclude_flagged":true,"exclude_mode":"ends","c0_mode":"auto","c":0.85,"fit_type":"complex"}},
  "display":{"normalize_area":true,"show_grid":false}}
 
 // 7 kk
 {"spec_version":1,"kind":"kk","experiments":[{"id":"EXP-0005","name":"B22 · ZQ6"}],
  "cycles":{"mode":"all","one":1,"pick":""},"direction":"both","units":{"capacity_mode":"nominal"},
  "spectra":{"by":"filter","filter":{"mode":"after_discharge","target_V":null,"tol_V":0.05},"select":{"mode":"one","one":2,"pick":""}},
- "analysis":{"kk":{"threshold_pct":2.0,"exclude_flagged":false,"c0_mode":"on","c":0.85,"fit_type":"complex"}},
+ "analysis":{"kk":{"threshold_pct":2.0,"exclude_flagged":false,"exclude_mode":"ends","c0_mode":"on","c":0.85,"fit_type":"complex"}},
  "display":{"show_grid":false,"legend_position":"auto"}}
 
 // 8 drt_overlay
 {"spec_version":1,"kind":"drt_overlay","experiments":[{"id":"EXP-0005","name":"B22 · ZQ6"}],
  "cycles":{"mode":"all","one":1,"pick":""},"direction":"both","units":{"capacity_mode":"nominal"},
  "spectra":{"by":"filter","filter":{"mode":"after_discharge","target_V":null,"tol_V":0.05},"select":{"mode":"all","one":1,"pick":""}},
- "analysis":{"kk":{"threshold_pct":1.0,"exclude_flagged":false,"c0_mode":"auto","c":0.85,"fit_type":"complex"},
+ "analysis":{"kk":{"threshold_pct":1.0,"exclude_flagged":false,"exclude_mode":"ends","c0_mode":"auto","c":0.85,"fit_type":"complex"},
              "drt":{"method":"tr_rbf","lambda_mode":"gcvtol","lam":null,"same_lambda":true}},
  "display":{"show_sensitivity":false,"show_peaks":true,"show_grid":false,"legend_position":"auto"}}
 
@@ -194,7 +194,7 @@ Values are illustrative inputs (ids, thresholds), not results. `"provenance"` om
 {"spec_version":1,"kind":"drt_cascade","experiments":[{"id":"EXP-0005","name":"B22 · ZQ6"}],
  "cycles":{"mode":"all","one":1,"pick":""},"direction":"both","units":{"capacity_mode":"nominal"},
  "spectra":{"by":"filter","filter":{"mode":"all","target_V":null,"tol_V":0.05},"select":{"mode":"all","one":1,"pick":""}},
- "analysis":{"kk":{"threshold_pct":1.0,"exclude_flagged":false,"c0_mode":"auto","c":0.85,"fit_type":"complex"},
+ "analysis":{"kk":{"threshold_pct":1.0,"exclude_flagged":false,"exclude_mode":"ends","c0_mode":"auto","c":0.85,"fit_type":"complex"},
              "drt":{"method":"tr_rbf","lambda_mode":"gcvtol","lam":null,"same_lambda":true}},
  "display":{"offset":null,"normalize":false,"tau_min":null,"tau_max":null,"show_peaks":true,"show_grid":false}}
 
@@ -202,7 +202,7 @@ Values are illustrative inputs (ids, thresholds), not results. `"provenance"` om
 {"spec_version":1,"kind":"drt_heatmap","experiments":[{"id":"EXP-0005","name":"B22 · ZQ6"}],
  "cycles":{"mode":"all","one":1,"pick":""},"direction":"both","units":{"capacity_mode":"nominal"},
  "spectra":{"by":"filter","filter":{"mode":"all","target_V":null,"tol_V":0.05},"select":{"mode":"all","one":1,"pick":""}},
- "analysis":{"kk":{"threshold_pct":1.0,"exclude_flagged":false,"c0_mode":"auto","c":0.85,"fit_type":"complex"},
+ "analysis":{"kk":{"threshold_pct":1.0,"exclude_flagged":false,"exclude_mode":"ends","c0_mode":"auto","c":0.85,"fit_type":"complex"},
              "drt":{"method":"tr_rbf","lambda_mode":"gcvtol","lam":null,"same_lambda":true}},
  "display":{"x_mode":"cycle","true_spacing":false,"color_scale":"sqrt","normalize_per_spectrum":false,
             "tau_min":null,"tau_max":null,"include_before":true,"show_peaks":false,"show_grid":false}}
@@ -211,7 +211,7 @@ Values are illustrative inputs (ids, thresholds), not results. `"provenance"` om
 {"spec_version":1,"kind":"drt_tracking","experiments":[{"id":"EXP-0003","name":"B23 · T02"},{"id":"EXP-0005","name":"B22 · ZQ6"}],
  "cycles":{"mode":"all","one":1,"pick":""},"direction":"both","units":{"capacity_mode":"nominal"},
  "spectra":{"by":"cycles"},
- "analysis":{"kk":{"threshold_pct":1.0,"exclude_flagged":false,"c0_mode":"auto","c":0.85,"fit_type":"complex"},
+ "analysis":{"kk":{"threshold_pct":1.0,"exclude_flagged":false,"exclude_mode":"ends","c0_mode":"auto","c":0.85,"fit_type":"complex"},
              "drt":{"method":"tr_rbf","lambda_mode":"gcvtol","lam":null,"same_lambda":true},
              "tracking":{"gate_decades":0.25,"max_gap":1,"fade_share":0.5,"include_before":false}},
  "display":{"y_mode":"tau","x_mode":"cycle","track_match":"by_name","show_grid":false}}

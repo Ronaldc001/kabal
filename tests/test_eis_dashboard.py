@@ -58,7 +58,7 @@ def _curves(fig: Any) -> list[tuple[str, list[float], list[float], tuple[Any, ..
 def test_card_capture_follows_cycles_and_direction_and_the_kk_options(project) -> None:
     view = _view(project)
     view._kk_panel.opts = type(view._kk_panel.opts)(
-        threshold_pct=2.5, exclude_flagged=True, c0_mode="auto", fit_type="complex", c=0.8
+        threshold_pct=2.5, exclude_flagged=True, c0_mode="auto", fit_type="complex", c=0.8, exclude_mode="any"
     )
     view.eis_normalize_area = True
     view.eis_max_z_re = 120.0
@@ -75,6 +75,7 @@ def test_card_capture_follows_cycles_and_direction_and_the_kk_options(project) -
     assert spec.analysis["kk"] == {
         "threshold_pct": 2.5,
         "exclude_flagged": True,
+        "exclude_mode": "any",
         "c0_mode": "auto",
         "c": 0.8,
         "fit_type": "complex",
@@ -204,14 +205,14 @@ def test_kk_options_reach_the_figure_like_the_card(project) -> None:
     view = _view(project)
     view.refresh()
     loose = _curves(panel_render.render_spec(view.to_plot_spec("nyquist"), project, is_dashboard=False).figure)
-    view._kk_panel.opts = type(view._kk_panel.opts)(threshold_pct=0.0001, exclude_flagged=True)
+    view._kk_panel.opts = type(view._kk_panel.opts)(threshold_pct=0.0001, exclude_flagged=True, exclude_mode="any")
     view.refresh()
     strict_card = _curves(view._eis_pane.object)
     strict_panel = _curves(panel_render.render_spec(view.to_plot_spec("nyquist"), project, is_dashboard=False).figure)
     assert strict_panel == strict_card
-    assert sum(len(c[1]) for c in strict_panel) < sum(
-        len(c[1]) for c in loose
-    )  # excluding the flagged points removes some
+    # 2026-12-02: the excluded points stay in the plot, drawn hollow
+    assert sum(len(c[1]) for c in strict_panel) == sum(len(c[1]) for c in loose)
+    assert sum(c[3].count("circle-open") for c in strict_panel) > sum(c[3].count("circle-open") for c in loose)
 
 
 def test_bode_and_kk_panels_draw_one_curve_per_spectrum(project) -> None:

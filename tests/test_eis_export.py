@@ -127,6 +127,7 @@ def test_exported_spectrum_is_the_drt_input_after_kk_exclusion(tmp_path: Path) -
     card = view._drt_card
     try:
         view._kk_panel.threshold_btn.value = "5 %"
+        view._kk_panel.mode_btn.value = "Any point"  # the outlier (point 10) is interior
         view._kk_panel.exclude_chk.value = True
         card.compute()
         entry = next(iter(card.entries.values()))
@@ -135,7 +136,7 @@ def test_exported_spectrum_is_the_drt_input_after_kk_exclusion(tmp_path: Path) -
         assert len(next(iter(csvs.values())).strip().split("\n")) - 1 == 51 - entry.excluded_count
         meta = next(iter(metas.values()))
         assert f"excluded_points: {entry.excluded_count}" in meta
-        assert "kk_exclusion_threshold_pct: 5" in meta
+        assert "kk_exclusion_threshold_pct: 5" in meta and "removed every flagged point" in meta
         drt_comments, _, _ = _split(card.exports.drt_btn.callback().read().decode("utf-8"))
         assert any(f"excluded_points: {entry.excluded_count}" in c for c in drt_comments)
         assert any("kk_exclusion_threshold_pct: 5" in c for c in drt_comments)

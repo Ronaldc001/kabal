@@ -487,14 +487,24 @@ def test_visual_kk_tab_residuals_summary_options_and_exclusion(page: Page, drt_s
     page.screenshot(path=str(ARTIFACTS / "kk_view.png"))
     side.screenshot(path=str(ARTIFACTS / "kk_options.png"))
 
-    # Exclude flagged points: the Nyquist tab loses the flagged point(s)
+    # Exclude flagged points (2026-12-02): the points stay in the Nyquist tab, the excluded ones drawn hollow, and the count
+    # next to the checkbox ("Excluded N of M points") matches the hollow markers
     _tab(page, "Nyquist")
     n_before = _ws_plot(page).evaluate("gd => gd.data[0].x.length")
     page.locator(".kabal-kk-shared input[type='checkbox']").first.check()
     _wait_idle(page)
+    page.locator(".kabal-kk-exclude-mode button:has-text('Any point')").first.click()
+    _wait_idle(page)
     page.wait_for_timeout(500)
     n_after = _ws_plot(page).evaluate("gd => gd.data[0].x.length")
-    assert n_after < n_before, f"exclusion did not remove points ({n_before} -> {n_after})"
+    assert n_after == n_before, f"exclusion removed points ({n_before} -> {n_after})"
+    n_hollow = _ws_plot(page).evaluate(
+        "gd => { const s = gd.data[0].marker.symbol; return Array.isArray(s) ? s.filter(v => v === 'circle-open').length : 0; }"
+    )
+    count = page.locator(".kabal-kk-excluded-count").first.inner_text()
+    assert f"Excluded {n_hollow} of {n_after} points" in count or f"excluded {n_hollow} of {n_after}" in count, (count, n_hollow)
+    ARTIFACTS.mkdir(parents=True, exist_ok=True)
+    side.screenshot(path=str(ARTIFACTS / "kk_exclusion_rule.png"))
     _close_with_escape(page)
 
 
@@ -916,8 +926,10 @@ def test_visual_shared_state_kk_threshold_updates_the_drt_tab(page: Page, drt_se
     assert "threshold 5 %" in txt_5, txt_5
     m1 = re.search(r"(\d+) of (\d+) points used", txt_5)
     assert m1, txt_5
-    # excluding the KK-flagged points (shared checkbox) lowers the number of points used, here and in the DRT plot input
+    # excluding the KK-flagged points (shared checkbox, "Any point") lowers the number of points used, here and in the DRT input
     page.locator(".kabal-kk-shared input[type='checkbox']").first.check()
+    _wait_idle(page)
+    page.locator(".kabal-kk-exclude-mode button:has-text('Any point')").first.click()
     _wait_idle(page)
     page.wait_for_timeout(1500)
     _wait_idle(page)

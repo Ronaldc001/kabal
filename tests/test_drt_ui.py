@@ -185,8 +185,12 @@ def test_kk_exclusion_changes_the_drt_input_and_cache_key(tmp_path: Path, count_
         entry = card.entries[spectra[0].spectrum_id]
         assert entry.excluded_count == 0 and entry.result.n_points == 51
         n = len(count_runs)
-        view._kk_panel.exclude_chk.value = True  # DRT input changes -> recomputed automatically (new input hash)
-        assert card.pane.visible and not card.hint.visible
+        view._kk_panel.mode_btn.value = "Any point"  # the outlier (point 10) is interior: "Only from the ends" keeps it
+        view._kk_panel.exclude_chk.value = True  # DRT input changes -> marked outdated (2026-12-02), not recomputed
+        assert len(count_runs) == n and not card.entries and card.hint.visible
+        assert "outdated" in card.status.object and card.status_text() == "outdated"
+        card.compute()
+        assert card.pane.visible and not card.hint.visible and "outdated" not in card.status.object
         entry2 = card.entries[spectra[0].spectrum_id]
         assert entry2.excluded_count >= 1 and entry2.result.n_points == 51 - entry2.excluded_count
         assert entry2.kk_threshold_pct == 5.0 and len(count_runs) > n
@@ -227,11 +231,12 @@ def test_params_table_reports_near_limit_and_exclusion(tmp_path: Path) -> None:
     card = view._drt_card
     try:
         view._kk_panel.threshold_btn.value = "5 %"
+        view._kk_panel.mode_btn.value = "Any point"
         view._kk_panel.exclude_chk.value = True
         card.compute()
         entry = card.entries[spectra[0].spectrum_id]
         txt = drt_params_html(entry, "label")
-        assert f"excluded {entry.excluded_count} of 51 points" in txt and "5 %" in txt
+        assert f"excluded {entry.excluded_count} of 51 points" in txt and "5 %" in txt and "any point" in txt
     finally:
         db.close()
 
@@ -306,9 +311,12 @@ def test_kk_controls_are_one_shared_state_across_tabs(tmp_path: Path, count_runs
         n_runs = len(count_runs)
         assert card._has_computed and n_runs >= 1
 
-        # excluding: the DRT is recomputed (new input hash)
+        # excluding: the DRT is marked outdated, then recomputed on request (new input hash)
+        panel.mode_btn.value = "Any point"
         panel.exclude_chk.value = True
-        assert panel.opts.exclude_flagged
+        assert panel.opts.exclude_flagged and panel.opts.exclude_mode == "any"
+        assert "outdated" in card.status.object and len(count_runs) == n_runs
+        card.compute()
         entry = card.entries[spectra[0].spectrum_id]
         assert entry.excluded_count >= 1 and len(count_runs) > n_runs
         assert f"{51 - entry.excluded_count} of 51 points used" in card.kk_used.object

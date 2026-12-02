@@ -119,6 +119,8 @@ def drt_csv(
         f"# excluded_points: {entry.excluded_count}",
         "# kk_exclusion_threshold_pct: "
         + (_fmt(entry.kk_threshold_pct) if entry.kk_threshold_pct is not None else "none (no exclusion)"),
+        "# kk_exclusion_rule: larger of |Re| and |Im| residual above the threshold; removed "
+        + _MODE_TEXT.get(entry.kk_exclude_mode or "", "none"),
         f"# kk_settings: c = {_fmt(kk_opts.c)}, fit_type = {kk_opts.fit_type}, series_c0_mode = {kk_opts.c0_mode}",
         f"# frequency_range_Hz: {_fmt(r.f_min_hz)} - {_fmt(r.f_max_hz)}",
         f"# engine: {r.engine} {r.engine_version}",
@@ -158,6 +160,13 @@ def spectrum_csv(f: np.ndarray, z_re: np.ndarray, z_im: np.ndarray) -> str:
     return "\n".join(lines) + "\n"
 
 
+#: How the excluded points were chosen (``KKOptions.exclude_mode``), for the provenance lines.
+_MODE_TEXT = {
+    "ends": "only the flagged runs at the high- and low-frequency ends",
+    "any": "every flagged point",
+}
+
+
 def spectrum_meta(
     *,
     csv_name: str,
@@ -169,6 +178,7 @@ def spectrum_meta(
     excluded_count: int,
     n_total: int,
     kk_threshold_pct: float | None,
+    kk_exclude_mode: str | None = None,
 ) -> str:
     """Sidecar text describing a spectrum csv (sign convention, source, exclusions)."""
     lines = [
@@ -182,6 +192,8 @@ def spectrum_meta(
         f"points: {n_points} of {n_total}; excluded_points: {excluded_count}",
         "kk_exclusion_threshold_pct: "
         + (_fmt(kk_threshold_pct) if kk_threshold_pct is not None else "none (no exclusion)"),
+        "kk_exclusion_rule: larger of |Re| and |Im| residual above the threshold; removed "
+        + _MODE_TEXT.get(kk_exclude_mode or "", "none"),
     ]
     return "\n".join(lines) + "\n"
 
@@ -273,6 +285,7 @@ def build_export(
                 csv_name=names[sid], n_points=len(di.f), label=sel["label"], spectrum_id=sid,
                 source_filename=src_name, source_sha256=src_hash, excluded_count=di.excluded_count,
                 n_total=di.n_total, kk_threshold_pct=kk_opts.threshold_pct if kk_opts.exclude_flagged else None,
+                kk_exclude_mode=kk_opts.exclude_mode if kk_opts.exclude_flagged else None,
             )  # fmt: skip
     if not files:
         raise ValueError("Nothing to export: compute the DRT first.")

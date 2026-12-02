@@ -116,13 +116,25 @@ def test_flagged_points_hollow_then_excluded(tmp_path: Path) -> None:
         n_hollow = syms.count("circle-open")
         assert n_hollow >= 1 and len(syms) == 51
         assert _marker_symbols(fig, 1) == []  # clean spectrum: plain filled markers
+        # 2026-12-02: excluded points stay in the plots, drawn hollow; the outlier (point 10) is interior, so the default
+        # "Only from the ends" keeps it (filled), "Any point" excludes it (hollow)
         view._kk_panel.exclude_chk.value = True
+        assert view._kk_panel.mode_row.visible and view._kk_panel.opts.exclude_mode == "ends"
         fig2 = view._eis_pane.object
-        assert len(fig2.data[0].x) == 51 - n_hollow
-        assert _marker_symbols(fig2, 0) == [] and len(fig2.data[1].x) == 51
+        assert len(fig2.data[0].x) == 51 and _marker_symbols(fig2, 0).count("circle-open") == 0
+        assert view._kk_panel.count_pane.visible and "excluded 0 of 51" in view._kk_panel.count_pane.object
+        view._kk_panel.mode_btn.value = "Any point"
+        fig3 = view._eis_pane.object
+        assert len(fig3.data[0].x) == 51 and _marker_symbols(fig3, 0).count("circle-open") == n_hollow
+        assert _marker_symbols(fig3, 1) == [] and len(fig3.data[1].x) == 51
+        assert f"excluded {n_hollow} of 51" in view._kk_panel.count_pane.object
         assert "excluded" in view._kk_summary_pane.object or not view._kk_summary_pane.visible
         view._eis_ws.open("Bode")
-        assert len(view._eis_ws.pane.object.data[0].x) == 51 - n_hollow  # exclusion applies to Bode too
+        bode = view._eis_ws.pane.object.data[0]
+        assert len(bode.x) == 51 and list(bode.marker.symbol).count("circle-open") == n_hollow  # Bode too
+        view._eis_ws.select_tab("KK")
+        kk_fig = view._eis_ws.pane.object
+        assert list(kk_fig.data[0].marker.symbol).count("circle-open") == n_hollow  # and the KK residuals
         view._kk_panel.exclude_chk.value = False
         assert len(view._eis_pane.object.data[0].x) == 51
     finally:

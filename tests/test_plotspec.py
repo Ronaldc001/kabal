@@ -117,7 +117,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "select": {"mode": "all", "one": 1, "pick": ""},
         },
         "analysis": {
-            "kk": {"threshold_pct": 1.0, "exclude_flagged": False, "c0_mode": "auto", "c": 0.85, "fit_type": "complex"}
+            "kk": {"threshold_pct": 1.0, "exclude_flagged": False, "exclude_mode": "ends", "c0_mode": "auto", "c": 0.85, "fit_type": "complex"}
         },
         "display": {
             "normalize_area": False,
@@ -144,7 +144,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "select": {"mode": "all", "one": 1, "pick": ""},
         },
         "analysis": {
-            "kk": {"threshold_pct": 1.0, "exclude_flagged": True, "c0_mode": "auto", "c": 0.85, "fit_type": "complex"}
+            "kk": {"threshold_pct": 1.0, "exclude_flagged": True, "exclude_mode": "ends", "c0_mode": "auto", "c": 0.85, "fit_type": "complex"}
         },
         "display": {"normalize_area": True, "show_grid": False},
     },
@@ -159,7 +159,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "select": {"mode": "one", "one": 2, "pick": ""},
         },
         "analysis": {
-            "kk": {"threshold_pct": 2.0, "exclude_flagged": False, "c0_mode": "on", "c": 0.85, "fit_type": "complex"}
+            "kk": {"threshold_pct": 2.0, "exclude_flagged": False, "exclude_mode": "ends", "c0_mode": "on", "c": 0.85, "fit_type": "complex"}
         },
         "display": {"show_grid": False, "legend_position": "auto"},
     },
@@ -174,7 +174,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "select": {"mode": "all", "one": 1, "pick": ""},
         },
         "analysis": {
-            "kk": {"threshold_pct": 1.0, "exclude_flagged": False, "c0_mode": "auto", "c": 0.85, "fit_type": "complex"},
+            "kk": {"threshold_pct": 1.0, "exclude_flagged": False, "exclude_mode": "ends", "c0_mode": "auto", "c": 0.85, "fit_type": "complex"},
             "drt": {"method": "tr_rbf", "lambda_mode": "gcvtol", "lam": None, "same_lambda": True},
         },
         "display": {"show_sensitivity": False, "show_peaks": True, "show_grid": False, "legend_position": "auto"},
@@ -190,7 +190,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "select": {"mode": "all", "one": 1, "pick": ""},
         },
         "analysis": {
-            "kk": {"threshold_pct": 1.0, "exclude_flagged": False, "c0_mode": "auto", "c": 0.85, "fit_type": "complex"},
+            "kk": {"threshold_pct": 1.0, "exclude_flagged": False, "exclude_mode": "ends", "c0_mode": "auto", "c": 0.85, "fit_type": "complex"},
             "drt": {"method": "tr_rbf", "lambda_mode": "gcvtol", "lam": None, "same_lambda": True},
         },
         "display": {
@@ -213,7 +213,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "select": {"mode": "all", "one": 1, "pick": ""},
         },
         "analysis": {
-            "kk": {"threshold_pct": 1.0, "exclude_flagged": False, "c0_mode": "auto", "c": 0.85, "fit_type": "complex"},
+            "kk": {"threshold_pct": 1.0, "exclude_flagged": False, "exclude_mode": "ends", "c0_mode": "auto", "c": 0.85, "fit_type": "complex"},
             "drt": {"method": "tr_rbf", "lambda_mode": "gcvtol", "lam": None, "same_lambda": True},
         },
         "display": {
@@ -239,7 +239,7 @@ EXAMPLES: dict[str, dict[str, Any]] = {
             "select": {"mode": "all", "one": 1, "pick": ""},
         },
         "analysis": {
-            "kk": {"threshold_pct": 1.0, "exclude_flagged": False, "c0_mode": "auto", "c": 0.85, "fit_type": "complex"},
+            "kk": {"threshold_pct": 1.0, "exclude_flagged": False, "exclude_mode": "ends", "c0_mode": "auto", "c": 0.85, "fit_type": "complex"},
             "drt": {"method": "tr_rbf", "lambda_mode": "gcvtol", "lam": None, "same_lambda": True},
             "tracking": {"gate_decades": 0.25, "max_gap": 1, "fade_share": 0.5, "include_before": False},
         },

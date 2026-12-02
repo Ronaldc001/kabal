@@ -18,10 +18,18 @@ from kabal.core.analysis.drt_tracking import EvoGroup, TrackName
 from kabal.storage.eis_analysis import DRTOptions, EISAnalysisService, KKOptions
 from kabal.ui.app_style import StyledPlotly
 from kabal.ui.busy import _safe_execute, run_busy
-from kabal.ui.drt_card import EMPTY_HINT, LAMBDA_MODE_LABELS, SAME_LAMBDA_TIP, ExportButtons
+from kabal.ui.drt_card import EMPTY_HINT, LAMBDA_MODE_LABELS, OUTDATED_MSG, SAME_LAMBDA_TIP, ExportButtons
 from kabal.ui.drt_evolution import KIND_OF_VIEW, EvolutionControls, build_series, group_meta
 from kabal.ui.drt_progress import cancelled_message, compute_drt_task
 from kabal.ui.eis_analysis_plots import build_drt_figure, lambda_readout
+from kabal.ui.kk_panel import (
+    COMPACT_BUTTONS_CSS,
+    EXCLUDE_MODE_LABELS,
+    THRESHOLD_TIP,
+    exclusion_counts_html,
+    format_threshold,
+)
+from kabal.ui.properties_sidebar import TOGGLE_BUTTON_GROUP_CSS
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +57,10 @@ class CompareDRTCard:
         self.evo_fig: Any = None  # the last Cascade / Heatmap / Peak tracking figure (One plot only)
         self._notify = True
         self.where = "dash"
+        self._has_computed = False
+        self._kk_outdated = False  # the Lin-KK exclusion changed since the last computation (no cached result for it)
+        self._thr = 1.0  # the last valid threshold of the field (the project's KK threshold)
+        self._silent = False
 
         self.compute_btn = pn.widgets.Button(name="Compute DRT", button_type="primary", width=120, margin=(0, 0, 0, 0))
         self.method_sel = pn.widgets.Select(
@@ -71,6 +83,21 @@ class CompareDRTCard:
         )
         self.same_lambda_tip = pn.widgets.TooltipIcon(value=SAME_LAMBDA_TIP, margin=(4, 0, 0, 0))
         self.exclude_chk = pn.widgets.Checkbox(name="Exclude KK-flagged points", value=False, margin=(4, 0, 0, 0))
+        # 2026-12-02: the exclusion criterion, explicit and editable (the project's KK threshold, shared with the Experiment view)
+        self.threshold_input = pn.widgets.TextInput(
+            value=format_threshold(self._thr), width=64, margin=0, css_classes=["kabal-kk-threshold"]
+        )
+        self.threshold_tip = pn.widgets.TooltipIcon(value=THRESHOLD_TIP, margin=(0, 0, 0, 4))
+        self.mode_btn = pn.widgets.RadioButtonGroup(
+            name="Remove", options=list(EXCLUDE_MODE_LABELS), value="Only from the ends", button_type="default",
+            stylesheets=[TOGGLE_BUTTON_GROUP_CSS, COMPACT_BUTTONS_CSS], sizing_mode="stretch_width",
+            css_classes=["kabal-kk-exclude-mode"], margin=0,
+        )  # fmt: skip
+        self.kk_error = pn.pane.HTML("", margin=0, visible=False, styles={"color": "#b91c1c", "font-size": "12px"})
+        self.count_pane = pn.pane.HTML(
+            "", margin=0, visible=False, css_classes=["kabal-kk-excluded-count"],
+            styles={"font-size": "12px", "color": "#5b5e64"},
+        )  # fmt: skip
         self.peaks_chk = pn.widgets.Checkbox(name="Peaks", value=False, margin=(4, 0, 0, 0))
         self.readout = pn.pane.HTML("", margin=(6, 0, 0, 0), styles={"font-size": "12px", "color": "#1c1d1f"})
 
@@ -100,6 +127,20 @@ class CompareDRTCard:
                     "position": "relative", "overflow": "hidden", "box-sizing": "border-box", "flex-shrink": "0"},
             margin=0,
         )  # fmt: skip
+        self.mode_row = pn.Row(
+            pn.pane.HTML("<span style='font-size:12px;'>Remove:</span>", margin=0), self.mode_btn,
+            sizing_mode="stretch_width", visible=False, styles={"align-items": "center", "gap": "6px", "min-width": "0"}, margin=0,
+        )  # fmt: skip
+        self.kk_rule_box = pn.Column(
+            pn.Row(
+                pn.pane.HTML("<span style='font-size:12px;'>|KK residual| &gt;</span>", margin=0), self.threshold_input,
+                pn.pane.HTML("<span style='font-size:12px;'>%</span>", margin=0), self.threshold_tip,
+                styles={"align-items": "center", "gap": "6px"}, margin=0,
+            ),
+            self.mode_row,
+            self.kk_error,
+            sizing_mode="stretch_width", css_classes=["kabal-kk-rule"], styles={"gap": "6px"}, margin=0,
+        )  # fmt: skip
         # the order and widths of the DRT section of the Experiment EIS workspace (DRTCard._build_controls)
         self.controls = pn.Column(
             pn.Row(self.compute_btn, self.status, styles={"align-items": "center", "gap": "8px", "flex-wrap": "wrap", "min-width": "0"}, margin=0),
@@ -109,6 +150,8 @@ class CompareDRTCard:
             self.lambda_input,
             pn.Row(self.same_lambda_chk, self.same_lambda_tip, styles={"align-items": "center", "gap": "4px", "min-width": "0"}, margin=0),
             self.exclude_chk,
+            self.count_pane,
+            self.kk_rule_box,
             self.peaks_chk,
             self.readout,
             sizing_mode="stretch_width", css_classes=["kabal-drt-controls"], styles={"gap": "10px", "min-width": "0"}, margin=0,
@@ -132,8 +175,10 @@ class CompareDRTCard:
 
         self.compute_btn.on_click(lambda _e: self.compute())
         self.lambda_sel.param.watch(self._on_lambda_mode, "value")
-        for w in (self.lambda_input, self.same_lambda_chk, self.exclude_chk):
+        for w in (self.lambda_input, self.same_lambda_chk):
             w.param.watch(lambda _e: self.refresh(), "value")
+        for w in (self.exclude_chk, self.threshold_input, self.mode_btn):
+            w.param.watch(self._on_kk_change, "value")
         self.peaks_chk.param.watch(lambda _e: self._redraw(), "value")
 
     # ------------------------------------------------------------------ helpers
@@ -266,9 +311,104 @@ class CompareDRTCard:
         }
 
     def kk_options(self) -> KKOptions:
-        """KK options for the DRT input (project threshold; exclusion as chosen here)."""
-        thr = self.view.catalog.get_kk_threshold_pct() if self.view.catalog else 1.0
-        return KKOptions(threshold_pct=thr, exclude_flagged=bool(self.exclude_chk.value))
+        """KK options for the DRT input: the threshold field (the project's KK threshold), the exclusion and its mode.
+
+        One setting for every spectrum (with or without "Same λ for all spectra").
+        """
+        return KKOptions(
+            threshold_pct=self._thr, exclude_flagged=bool(self.exclude_chk.value),
+            exclude_mode=EXCLUDE_MODE_LABELS[self.mode_btn.value],
+        )  # fmt: skip
+
+    def _sync_threshold(self) -> None:
+        """Show the project's KK threshold (it may have been changed in the Experiment view)."""
+        catalog = self.view.catalog
+        if catalog is None:
+            return
+        try:
+            thr = float(catalog.get_kk_threshold_pct())
+        except Exception:
+            logger.exception("Could not read the KK threshold")
+            return
+        if thr != self._thr:
+            self._thr = thr
+            if self.exclude_chk.value and (self._has_computed or self.entries):
+                self._kk_outdated = True
+            self._silent = True
+            try:
+                _safe_execute(lambda: setattr(self.threshold_input, "value", format_threshold(thr)))
+            finally:
+                self._silent = False
+
+    def _on_kk_change(self, _event: Any = None) -> None:
+        """Threshold, exclusion or its mode changed: validate, store the threshold, mark a computed DRT outdated."""
+        if self._silent:
+            return
+        self.mode_row.visible = bool(self.exclude_chk.value)
+        raw = str(self.threshold_input.value).strip().replace(",", ".")
+        try:
+            thr = float(raw)
+            if not 0 < thr <= 100:
+                raise ValueError("threshold must be between 0 and 100 %")
+        except ValueError as exc:
+            msg = str(exc) if "between" in str(exc) else f"not a number: {raw!r}"
+            self.kk_error.object = f"Invalid KK threshold: {html.escape(msg)}"
+            self.kk_error.visible = True
+            logger.warning("Invalid KK threshold in Compare: %s", msg)
+            return
+        self.kk_error.visible = False
+        if thr != self._thr:
+            self._thr = thr
+            if self.view.catalog is not None:
+                try:
+                    self.view.catalog.set_kk_threshold_pct(thr)
+                except Exception:
+                    logger.exception("Could not save the KK threshold")
+        if self._has_computed or self.entries:
+            self._kk_outdated = True
+        self.refresh()
+        hook = getattr(self.view, "_on_kk_exclusion_changed", None)
+        if hook is not None:
+            hook()  # the Compare Nyquist / Bode draw the excluded points hollow
+
+    def excluded_masks(self, spectrum_ids: list[str]) -> dict[str, Any]:
+        """Excluded-point mask per spectrum while the exclusion is on (empty when off; a failed Lin-KK is logged and left out)."""
+        svc = self.service()
+        opts = self.kk_options()
+        if svc is None or not opts.exclude_flagged:
+            return {}
+        out: dict[str, Any] = {}
+        for sid in spectrum_ids:
+            try:
+                out[sid] = svc.excluded(sid, opts)
+            except Exception:
+                logger.exception("Lin-KK failed for spectrum %s", sid)
+        return out
+
+    def _update_counts(self) -> None:
+        """"Excluded 4 of 61 points" (one spectrum) or a compact list per spectrum, while the exclusion is on."""
+        if not self.exclude_chk.value or not self.selection:
+            _safe_execute(lambda: setattr(self.count_pane, "visible", False))
+            return
+        svc = self.service()
+        if svc is None:
+            return
+        opts = self.kk_options()
+        rows: list[dict[str, Any]] = []
+        for sel in self.selection:
+            try:
+                mask = svc.excluded(sel["spectrum_id"], opts)
+                rows.append({"label": sel["label"], "n_excluded": int(mask.sum()), "n_total": len(mask)})
+            except Exception as exc:
+                logger.exception("Lin-KK failed for spectrum %s", sel["spectrum_id"])
+                rows.append({"label": sel["label"], "error": str(exc)})
+        text = exclusion_counts_html(rows)
+
+        def _ui() -> None:
+            self.count_pane.object = text
+            self.count_pane.visible = bool(text)
+
+        _safe_execute(_ui)
 
     def options(self) -> DRTOptions:
         """Current DRT options; raises ValueError for an invalid manual lambda."""
@@ -304,6 +444,8 @@ class CompareDRTCard:
         self.selection = self.view._eis_overlay_entries()
         has = bool(self.selection)
         _safe_execute(lambda: setattr(self.card, "visible", has))
+        self._sync_threshold()
+        self._update_counts()
         if not has or self._computing:
             return
         svc = self.service()
@@ -321,8 +463,13 @@ class CompareDRTCard:
             return
         if entries and len(entries) == len(ids):
             self.entries = entries
+            self._kk_outdated = False
             self._redraw()
             _safe_execute(lambda: setattr(self.status, "object", f"{len(entries)} of {len(ids)} computed (cached)"))
+        elif self._kk_outdated:
+            self.entries = {}
+            self._show_empty(OUTDATED_MSG)
+            _safe_execute(lambda: setattr(self.status, "object", f"<span style='color:#b45309;'>{OUTDATED_MSG}</span>"))
         else:
             self.entries = {}
             self._show_empty(None)
@@ -380,6 +527,8 @@ class CompareDRTCard:
                 self.status.object = f"<span style='color:#b91c1c;'>DRT failed: {html.escape(str(payload))}</span>"
                 return
             self.entries = payload
+            self._has_computed = True
+            self._kk_outdated = False
             self._redraw()
             self.status.object = f"{len(payload)} of {len(ids)} computed"
 

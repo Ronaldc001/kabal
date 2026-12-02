@@ -2242,9 +2242,22 @@ class CompareView:
                             "step_str": step_str,
                             "spectrum_index": disp_idx,
                             "time_s": spectrum_start_times.get(s.spectrum_id, s.time_s),
+                            "spectrum_id": s.spectrum_id,
                         }
                     )
+        # 2026-12-02: with the DRT card's "Exclude KK-flagged points" on, the excluded points are drawn hollow
+        drt = getattr(self, "_drt_cmp", None)
+        masks = drt.excluded_masks([it["spectrum_id"] for it in eis_spectra_data]) if drt is not None else {}
+        for it in eis_spectra_data:
+            mask = masks.get(it["spectrum_id"])
+            if mask is not None and len(mask) == len(it["points_df"]):
+                it["flag_mask"] = mask
         return eis_spectra_data
+
+    def _on_kk_exclusion_changed(self) -> None:
+        """The DRT card's KK exclusion changed: the One-plot Nyquist / Bode redraw their hollow (excluded) points."""
+        if self.layout_mode == "One plot" and self.active_one_plot_type in ("Nyquist", "Bode"):
+            self._render_one_plot()
 
     def _render_one_plot(self) -> None:
         """Render the selected plot on the potential scale of this plot (its chip), else the project default."""
