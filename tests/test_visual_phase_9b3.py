@@ -40,7 +40,10 @@ from tests.test_visual_drt_evolution import (  # noqa: F401
     evo_server,
 )
 
-pytestmark = [pytest.mark.visual]
+# 180 s per test instead of the ini's 60 s (2026-12-02, only for this file and three other visual files): the file's total time
+# matches the run of 2026-11-23; its tests only tip over 60 s on a loaded machine. The last-resort interrupt timer follows this
+# marker (visual_wait.interrupt_limit).
+pytestmark = [pytest.mark.visual, pytest.mark.timeout(180)]
 #: these tests are about other features and use controls that are folded by default: open every side-panel card (see conftest)
 CARDS_OPEN = True
 

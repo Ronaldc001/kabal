@@ -34,7 +34,10 @@ from tests.test_visual_xrd import (  # noqa: F401  (autouse fixtures are re-expo
 from tests.test_visual_xrd_1120_layout import _add_peak_lists, _choose_view, _measure, _to_compare
 from tests.test_visual_xrd_ux import ux_server  # noqa: F401
 
-pytestmark = [pytest.mark.visual]
+# 180 s per test instead of the ini's 60 s (2026-12-02, only for this file and three other visual files): the file's total time
+# matches the run of 2026-11-23; its tests only tip over 60 s on a loaded machine. The last-resort interrupt timer follows this
+# marker (visual_wait.interrupt_limit).
+pytestmark = [pytest.mark.visual, pytest.mark.timeout(180)]
 
 DATA = Path(__file__).parent / "data" / "local_xrd"
 #: name -> (file, state typed by this test, potential typed by this test, in the compared experiment)

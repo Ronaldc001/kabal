@@ -22,7 +22,10 @@ from tests.test_visual_xrd_ux import _tick
 
 ux_server = _ux.ux_server  # the fixture, re-exported so it applies here
 
-pytestmark = [pytest.mark.visual]
+# 180 s per test instead of the ini's 60 s (2026-12-02, only for this file and three other visual files): the file's total time
+# matches the run of 2026-11-23; its tests only tip over 60 s on a loaded machine. The last-resort interrupt timer follows this
+# marker (visual_wait.interrupt_limit).
+pytestmark = [pytest.mark.visual, pytest.mark.timeout(180)]
 
 _FIG = """gd => ({
     traces: gd.data.map(d => ({name: d.name, n: (d.x || []).length, symbol: d.marker ? d.marker.symbol : null, y: d.y ? Array.from(d.y).slice(0, 8) : null})),

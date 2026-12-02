@@ -36,7 +36,10 @@ from tests import visual_wait
 from tests.visual_wait import interrupt_limit as _interrupt_limit
 from tests.xrd_fixtures import LOCAL_XRD, synthetic_pattern
 
-pytestmark = [pytest.mark.visual]
+# 180 s per test instead of the ini's 60 s (2026-12-02, only for this file and three other visual files): the file's total time
+# matches the run of 2026-11-23; its tests only tip over 60 s on a loaded machine. The last-resort interrupt timer follows this
+# marker (visual_wait.interrupt_limit).
+pytestmark = [pytest.mark.visual, pytest.mark.timeout(180)]
 
 ARTIFACTS = Path("test-artifacts")
 CU = Wavelength.from_radiation("Cu", "file")
