@@ -78,7 +78,7 @@ def test_experiment_metadata_suggestions(imported) -> None:
     catalog, res = imported
     exp = catalog.get_experiment(res.imported_experiment_ids[0])
     assert exp["start_date"] == "2026-07-12"  # acquisition start in the .mpr (the file-name date 26062026 is earlier: no warning)
-    assert exp["active_mass_g"] == pytest.approx(1.7e-3)
+    assert exp["active_mass_g"] == pytest.approx(2.0e-3)  # the mass in the file name
     assert exp["active_mass_source"] == "filename" and not exp["active_mass_confirmed"]
     assert exp["composition"] == "LFP" and not exp["composition_confirmed"]
     assert exp["description"] == "PROJA-3_100Dips10G_PelletSE_LI-2p00"
@@ -113,7 +113,7 @@ LFP_MAH_G = 170.0  # the user's value for LFP (review answer 5, 2026-11-04)
 
 
 def test_c_rates_from_the_composition_dictionary_and_the_summary(imported, protocol) -> None:
-    """Phase 12b: 1C = LFP 170 mAh/g (composition dictionary) × 1.7 mg; labels "current · C/n"; the 20 µA step has no usable capacity;
+    """Phase 12b: 1C = LFP 170 mAh/g (composition dictionary) × 2.0 mg (file name); labels "current · C/n"; the 20 µA step has no usable capacity;
     the summary's retention is against the lowest-current rate step and the post-rate step has none."""
     catalog, res = imported
     exp_id = res.imported_experiment_ids[0]
@@ -122,7 +122,7 @@ def test_c_rates_from_the_composition_dictionary_and_the_summary(imported, proto
         exp = catalog.get_experiment(exp_id)
         basis = catalog.one_c_basis(exp)
         assert basis.source == "composition"
-        assert basis.capacity_Ah == pytest.approx(LFP_MAH_G * 1.7e-3 * 1e-3)
+        assert basis.capacity_Ah == pytest.approx(LFP_MAH_G * 2.0e-3 * 1e-3)
         ts = catalog.get_experiment_timeseries(exp_id)
         steps = detect_rate_steps(ts, one_c_Ah=basis.capacity_Ah, programmed=catalog.experiment_programmed_segments(exp_id))
         expected = [
@@ -131,7 +131,7 @@ def test_c_rates_from_the_composition_dictionary_and_the_summary(imported, proto
             for n in BCD_STEPS
         ]
         assert [s.label for s in steps] == expected
-        assert steps[0].label == "2 µA · C/150"  # the user's example (2 µA / 0.289 mA = C/144.5, 2 significant figures)
+        assert steps[0].label == "2 µA · C/170"  # 2 µA / 0.34 mA = C/170 (2 significant figures)
         assert step_display_label(steps[-1]) == expected[-1].join(["post-rate · ", ""])
         # the c_rate column follows the same basis (never the file's battery capacity)
         first = ts[(ts["cycle"] == 1) & (ts["current_A"].abs() > 1e-9)]["c_rate"].dropna()

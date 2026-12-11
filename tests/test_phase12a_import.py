@@ -129,14 +129,14 @@ def test_filename_dates_and_sanity() -> None:
 
 def test_mass_token_and_description_fallback() -> None:
     m = parse_mass_token("26062026_cell_LI-2p00_2p0mgLFP_01_BCD.mpr")
-    assert m is not None and m.mass_g == pytest.approx(1.7e-3) and m.material == "LFP" and m.token == "2p0mgLFP"
+    assert m is not None and m.mass_g == pytest.approx(2.0e-3) and m.material == "LFP" and m.token == "2p0mgLFP"
     assert parse_mass_token("x_5p00mg-Composite_XCL08.mpr") is None  # bare mg: what it is the mass of is not written
     assert parse_mass_token("x_0p001mgLFP.mpr") is None  # below 0.01 mg
     fn = extract_filename_metadata("26062026_PROJA-3_100Dips10G_PelletSE_LI-2p00_2p0mgLFP_05_BCD.mpr")
     assert fn["base_name"] == "26062026_PROJA-3_100Dips10G_PelletSE_LI-2p00_2p0mgLFP"
     assert fn["sequence_index"] == 5 and fn["technique"] == "BCD" and fn["channel"] is None
     assert fn["description"] == "PROJA-3_100Dips10G_PelletSE_LI-2p00"
-    assert fn["active_mass_g"] == pytest.approx(1.7e-3) and fn["composition"] == "LFP"
+    assert fn["active_mass_g"] == pytest.approx(2.0e-3) and fn["composition"] == "LFP"
     assert fn["filename_date"] == date(2026, 6, 26)
     # a name WITH batch and cell keeps the Phase 11g description rule and reads no mass
     fn2 = extract_filename_metadata("2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__03_MB_C04.mpr")
@@ -190,7 +190,7 @@ def test_linked_bcd_files_form_one_experiment_and_can_be_split() -> None:
     g = groups[0]
     assert [m.sequence_index for m in sorted(g.members, key=lambda m: m.sequence_index)] == [1, 3, 5]
     assert g.start_date == "2026-07-12" and g.start_date_source == "file"
-    assert g.active_mass_g == pytest.approx(1.7e-3) and g.active_mass_source == "filename" and not g.active_mass_confirmed
+    assert g.active_mass_g == pytest.approx(2.0e-3) and g.active_mass_source == "filename" and not g.active_mass_confirmed
     assert g.composition == "LFP" and g.description == "cellX"
     assert "cellX" in g.name and "2026-07-12" in g.name
     split = split_groups(groups, {g.base_name})

@@ -10,6 +10,7 @@ Acceptance criteria for Phase 1b:
 7. Self-consistency capacity check (<0.5%) and validation report generated with optional MacTest reference table.
 """
 
+import re
 from pathlib import Path
 
 import numpy as np
@@ -27,15 +28,10 @@ from kabal.core.model import (
     check_theoretical_capacity_warning,
 )
 from kabal.core.parsers.maccor_txt import detect_maccor_turnarounds, parse_maccor_txt
+from tests.local_data import real_name
 
 DATA_DIR = Path("tests/data")
-REPORTS_DIR = Path("tests/reports")
 MACCOR_SAMPLE = DATA_DIR / "2026-09-23_PRJ_B25_TiS2only_Cyc_0p05C_ZQ3.txt"
-
-
-@pytest.fixture(scope="session", autouse=True)
-def ensure_reports_dir():
-    REPORTS_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def test_maccor_sample_parsing_and_metadata():
@@ -50,7 +46,7 @@ def test_maccor_sample_parsing_and_metadata():
     assert meta.technique == "cycling"
     assert meta.first_half_cycle == "discharge"
     assert meta.source_filename == MACCOR_SAMPLE.name
-    assert meta.name == "2026-09-23_PRJ_B25_TiS2only_Cyc_0p05C_ZQ3"
+    assert meta.name == Path(real_name(MACCOR_SAMPLE.name)).stem  # the header keeps the real name
 
     # 2. Simplification Rule: Active mass is none, comments and filename verbatim
     assert meta.active_mass_g is None
@@ -66,7 +62,7 @@ def test_maccor_sample_parsing_and_metadata():
     assert meta.header_extra.get("comment") == "TiS2 only CAM 2mg"
     assert meta.header_extra.get("filename") == MACCOR_SAMPLE.name
     assert meta.header_extra.get("tester") == "Maccor #15"
-    assert meta.header_extra.get("procedure") == "RC_PRJ_C20_100cyc.000"
+    assert re.fullmatch(r"RC_[A-Z]+_C20_100cyc\.000", meta.header_extra.get("procedure", ""))  # project code read verbatim
     assert meta.header_extra.get("channel") == "47"
     assert meta.header_extra.get("ch_max_v") == 5.0
     assert meta.header_extra.get("disch_min_v") == -5.0
@@ -366,7 +362,6 @@ def test_maccor_self_consistency_and_validation_report(tmp_path: Path):
     report_file = tmp_path / f"validation_{meta.source_filename.replace('.txt', '')}.md"
     report_file.write_text("\n".join(report_lines), encoding="utf-8")
     assert report_file.exists()
-    assert (REPORTS_DIR / f"validation_{meta.source_filename.replace('.txt', '')}.md").exists()
 
 
 def test_maccor_float32_precision_audit():

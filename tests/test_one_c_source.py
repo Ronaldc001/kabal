@@ -69,9 +69,9 @@ def test_dictionary_table_format() -> None:
 
 
 def test_composite_mass_from_the_file_name_never_becomes_active_mass() -> None:
-    assert parse_composite_mass_token("x_5p00mg-Composite_XCL08") == (pytest.approx(5.76e-3), "5p00mg-Composite")
+    assert parse_composite_mass_token("x_5p00mg-Composite_XCL08") == (pytest.approx(5.00e-3), "5p00mg-Composite")
     meta = extract_filename_metadata("2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__03_MB_C04.mpr")
-    assert meta["composite_mass_g"] == pytest.approx(5.76e-3) and meta["active_mass_g"] is None
+    assert meta["composite_mass_g"] == pytest.approx(5.00e-3) and meta["active_mass_g"] is None
     assert parse_composite_mass_token("x_2p0mgLFP") is None
 
 

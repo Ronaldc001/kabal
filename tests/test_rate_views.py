@@ -1,7 +1,7 @@
 """Phase 12b views on the user's real rate files (``tests/data/rate_bcd/``, git-ignored): the Current section of the Experiment view and of
 Compare, colour by current, the Rate capability card and the saved selection (PlotSpec). Skipped when the files are absent.
 
-1C comes from the composition dictionary (LFP = 170 mAh/g, the user's value) × the 1.7 mg read from the file name.
+1C comes from the composition dictionary (LFP = 170 mAh/g, the user's value) × the 2.0 mg read from the file name.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ ROOT = "26062026_PROJA-3_100Dips10G_PelletSE_LI-2p00_2p0mgLFP"
 
 pytestmark = pytest.mark.skipif(not (DATA / f"{ROOT}.mps").is_file(), reason="real rate files not in tests/data/rate_bcd/")
 
-EXPECTED_CHIPS = ["All", "2 µA · C/150", "5 µA · C/58", "10 µA · C/29", "20 µA · C/14", "post-rate · 1 µA · C/290"]
+EXPECTED_CHIPS = ["All", "2 µA · C/170", "5 µA · C/68", "10 µA · C/34", "20 µA · C/17", "post-rate · 1 µA · C/340"]
 
 
 @pytest.fixture(scope="module")
@@ -75,7 +75,7 @@ def test_current_bar_offers_the_steps_and_narrows_every_plot(project) -> None:
     assert view.max_available_cycle == 7 and view.cycles_within_steps  # One counts the cycles inside a step (longest: 7)
 
     # choose 5 µA and the post-rate step, last cycle of each
-    keys = [bar.chips.options["5 µA · C/58"], bar.chips.options["post-rate · 1 µA · C/290"]]
+    keys = [bar.chips.options["5 µA · C/68"], bar.chips.options["post-rate · 1 µA · C/340"]]
     bar.chips.value = keys
     view._cycle_mode_btn.value = "Last"
     assert view.rate_selected_keys == keys and view.cycle_mode == "Last"
@@ -109,8 +109,8 @@ def test_colour_by_current_gives_one_legend_line_per_step(project) -> None:
     legend = [t.name for t in fig.data if t.showlegend]
     assert legend == EXPECTED_CHIPS[1:]
     lines = {t.name: t.line for t in fig.data if t.showlegend}
-    assert len({ln.color for ln in lines.values()}) == 5 and lines["post-rate · 1 µA · C/290"].dash == "dash"
-    assert lines["post-rate · 1 µA · C/290"].color == "#8a8f98"
+    assert len({ln.color for ln in lines.values()}) == 5 and lines["post-rate · 1 µA · C/340"].dash == "dash"
+    assert lines["post-rate · 1 µA · C/340"].color == "#8a8f98"
     assert not any(getattr(t.marker, "colorbar", None) and t.marker.showscale for t in fig.data)  # no cycle colour bar
     spec = spec_capture.experiment_spec(view, "profile")
     assert spec.display["color_by"] == "current"
@@ -123,20 +123,20 @@ def test_rate_card_summary_and_step_table(project) -> None:
     view = _view(catalog, exp_id)
     fig = view._rate_pane.object
     assert fig is not None and fig.layout.xaxis.type == "log"
-    assert list(fig.layout.xaxis.ticktext) == ["C/290", "C/150", "C/58", "C/29", "C/14"]
+    assert list(fig.layout.xaxis.ticktext) == ["C/340", "C/170", "C/68", "C/34", "C/17"]
     assert any(t.name == "Post-rate (not in retention)" and t.x[0] is not None for t in fig.data)
     assert any((a.name or "") == "no-capacity-4" for a in fig.layout.annotations)
     table = view._rate_table.object
     assert table.count("kabal-rate-step-row") == 5
     assert "no usable capacity (voltage limit reached)" in table
     assert "not used" in table  # the post-rate row's retention
-    assert "C/144.5" in table and "measured 5 µA" in table  # exact C-rate and measured current under the rounded labels
+    assert "C/170<div" in table and "measured 5 µA" in table  # exact C-rate and measured current under the rounded labels (C/170 exactly at 2.0 mg)
 
 
 def test_saved_selection_renders_as_saved(project) -> None:
     catalog, exp_id = project
     view = _view(catalog, exp_id)
-    key = view._current_bar.chips.options["10 µA · C/29"]
+    key = view._current_bar.chips.options["10 µA · C/34"]
     view._current_bar.chips.value = [key]
     spec = spec_capture.experiment_spec(view, "capacity_ce")
     assert spec.analysis["rate"] == {"steps": [key], "match_by": "c_rate", "cycles_per_step": "all", "pick": "", "current_format": "auto"}
@@ -160,7 +160,7 @@ def test_compare_lists_the_union_of_the_steps(project) -> None:
     assert view._cycling.current_section.visible
     assert not chips.color_row.visible  # Compare colours by experiment
     assert chips.match_row.visible and view._rate_basis() == "c_rate"  # 1C known (LFP 170 mAh/g): matched by C-rate
-    assert chips.chips.options["2 µA · C/150"].startswith("rate:c=")
-    chips.chips.value = [chips.chips.options["2 µA · C/150"]]
+    assert chips.chips.options["2 µA · C/170"].startswith("rate:c=")
+    chips.chips.value = [chips.chips.options["2 µA · C/170"]]
     spec = spec_capture.compare_spec(view, "capacity_ce")
-    assert spec.analysis["rate"]["steps"] == [chips.chips.options["2 µA · C/150"]]
+    assert spec.analysis["rate"]["steps"] == [chips.chips.options["2 µA · C/170"]]

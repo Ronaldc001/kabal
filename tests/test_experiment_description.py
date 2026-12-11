@@ -156,12 +156,12 @@ def test_disambiguate_experiment_labels():
 
     # 3. Description truncation when > 24 characters
     long_desc_exps = [
-        {"experiment_id": "EXP-L1", "batch": "B22", "cell_id": "ZQ6", "description": "CTRL_FOR_1-1M-V2S3-Li2S"},
+        {"experiment_id": "EXP-L1", "batch": "B22", "cell_id": "ZQ6", "description": "CTRL_FOR_1-1M-V2S3-Li2S_long"},
         {"experiment_id": "EXP-L2", "batch": "B22", "cell_id": "ZQ6", "description": "OTHER_DESC_1234567890123456"},
     ]
     l_labels = disambiguate_experiment_labels(long_desc_exps)
-    assert l_labels["EXP-L1"] == "B22 · ZQ6 · CTRL_FOR_1-1M-V2…"
-    assert len("CTRL_FOR_1-1M-V2…") == 24
+    assert l_labels["EXP-L1"] == "B22 · ZQ6 · CTRL_FOR_1-1M-V2S3-Li2S…"
+    assert len("CTRL_FOR_1-1M-V2S3-Li2S…") == 24
 
 
 def test_disambiguate_experiment_labels_no_date():

@@ -17,15 +17,9 @@ from kabal.core.parsers.biologic_mpt import parse_biologic_mpt
 from kabal.core.parsers.biologic_txt import parse_biologic_txt
 
 DATA_DIR = Path("tests/data")
-REPORTS_DIR = Path("tests/reports")
 
 # Confirmed by user: theoretical capacity for V2S3:Li2S active material
 V2S3_THEORETICAL_CAPACITY_MAH_G = 375.0
-
-
-@pytest.fixture(scope="session", autouse=True)
-def ensure_reports_dir():
-    REPORTS_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def test_biologic_mpt_03_metadata_and_parsing():
@@ -224,7 +218,6 @@ def test_generate_validation_reports(tmp_path: Path):
         report_file = tmp_path / f"validation_{Path(meta.source_filename).stem}.md"
         report_file.write_text("\n".join(report_lines), encoding="utf-8")
         assert report_file.exists()
-        assert (REPORTS_DIR / f"validation_{Path(meta.source_filename).stem}.md").exists()
 
 
 def test_biologic_mpr_start_date_matches_mpt():

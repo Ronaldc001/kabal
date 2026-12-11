@@ -2,7 +2,7 @@
 ``Currents: 2, 5, 10, 20 µA (C/150–C/14)``. Never inside a plot. Experiment cards and Analyze, Compare (one line per cell), dashboard panels.
 
 Wording on synthetic steps with known answers; the views on the user's real rate cell (``tests/data/rate_bcd/``, git-ignored; those tests are
-skipped when absent). 1C = LFP 170 mAh/g (composition dictionary) × 1.7 mg.
+skipped when absent). 1C = LFP 170 mAh/g (composition dictionary) × 2.0 mg (the mass in the file name).
 """
 
 from __future__ import annotations
@@ -64,7 +64,7 @@ ROOT = "26062026_PROJA-3_100Dips10G_PelletSE_LI-2p00_2p0mgLFP"
 real = pytest.mark.skipif(not (DATA / f"{ROOT}.mps").is_file(), reason="real rate files not in tests/data/rate_bcd/")
 XCL08 = Path("tests/data") / "2026_9_22_Cyc_B24_CTRL_FOR_1-1M-V2S3-Li2S_0p05C_5p00mg-Composite_XCL08__03_MB_C04.mpr"
 
-ALL_STEPS = "Currents: 2, 5, 10, 20, 1 µA (C/290–C/14)"  # step order: the post-rate step (1 µA) is the last one
+ALL_STEPS = "Currents: 2, 5, 10, 20, 1 µA (C/340–C/17)"  # step order: the post-rate step (1 µA) is the last one
 
 
 @pytest.fixture(scope="module")
@@ -113,13 +113,13 @@ def test_experiment_cards_and_analyze_name_the_current_in_the_footer(project) ->
         assert "Current" not in str(fig.to_json())
     # one step selected: its own current and C-rate
     chips = view._current_bar.chips
-    chips.value = [chips.options["5 µA · C/58"]]
-    assert set(_lines(view).values()) == {"Current: 5 µA · C/58"}
-    chips.value = [chips.options["2 µA · C/150"], chips.options["5 µA · C/58"], chips.options["10 µA · C/29"], chips.options["20 µA · C/14"]]
-    assert set(_lines(view).values()) == {"Currents: 2, 5, 10, 20 µA (C/150–C/14)"}
+    chips.value = [chips.options["5 µA · C/68"]]
+    assert set(_lines(view).values()) == {"Current: 5 µA · C/68"}
+    chips.value = [chips.options["2 µA · C/170"], chips.options["5 µA · C/68"], chips.options["10 µA · C/34"], chips.options["20 µA · C/17"]]
+    assert set(_lines(view).values()) == {"Currents: 2, 5, 10, 20 µA (C/170–C/17)"}
     # the Analyze view of a card shows the same note under its plot; the rate card has none
     view._expand_plot("profiles", "Voltage profile")
-    assert view._expanded_current_note.visible and "Currents: 2, 5, 10, 20 µA (C/150–C/14)" in view._expanded_current_note.object
+    assert view._expanded_current_note.visible and "Currents: 2, 5, 10, 20 µA (C/170–C/17)" in view._expanded_current_note.object
     view.collapse_expanded_plot()
     assert not view._expanded_current_note.visible
     view._expand_plot("rate", "Rate capability")
@@ -140,9 +140,9 @@ def test_the_current_label_format_selector_changes_the_note_and_the_earlier_cycl
     assert "density" not in sel.options.values() or catalog.get_experiment(rate_id).get("area_cm2")  # needs the electrode area
     sel.value = "c_fraction"
     assert view.current_format == "c_fraction"
-    assert set(_lines(view).values()) == {"Currents: C/150, C/58, C/29, C/14, C/290"}
+    assert set(_lines(view).values()) == {"Currents: C/170, C/68, C/34, C/17, C/340"}
     sel.value = "c_decimal"
-    assert set(_lines(view).values()) == {"Currents: 0.0069C, 0.017C, 0.035C, 0.069C, 0.0035C"}  # 1 / (C/144.5) = 0.00692 ... 2 significant figures
+    assert set(_lines(view).values()) == {"Currents: 0.0059C, 0.015C, 0.029C, 0.059C, 0.0029C"}  # 1 / (C/170) = 0.0059 ... 2 significant figures (active mass 2.0 mg in the file name)
     sel.value = "current"
     assert set(_lines(view).values()) == {"Currents: 2 µA, 5 µA, 10 µA, 20 µA, 1 µA"}
     view._cycling.earlier_chk.value = True

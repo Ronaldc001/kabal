@@ -116,7 +116,7 @@ def test_mpr_settings_ses08_extraction_and_comment_integrity():
     assert pytest.approx(extracted["characteristic_mass_mg"], rel=1e-4) == 4.928
     assert pytest.approx(extracted["area_cm2"], rel=1e-4) == 0.785
     assert pytest.approx(extracted["battery_capacity_mAh"], rel=1e-4) == 3.699
-    assert extracted["electrode_material"] == "CTRL 1:1M V2S3:Li2S"
+    assert extracted["electrode_material"].endswith(" 1:1M V2S3:Li2S")  # free text read verbatim from the real file
     assert extracted["reference_electrode"] == "(unspecified)"
     assert "COMPOSITE MASS 5,76mg" in extracted["comment"]
 

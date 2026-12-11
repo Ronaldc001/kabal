@@ -41,7 +41,7 @@ _EC_LAB_SUFFIX_NO_CHANNEL = re.compile(
 _EC_LAB_SUFFIX_UNNUMBERED = re.compile(r"_{1,2}(?P<tech>" + "|".join(EC_LAB_UNNUMBERED_TAGS) + r")[A-Z]*$")
 #: Day-month-year written without separators (``26062026`` = 2026-06-26), Phase 12a.
 _DATE_DMY = re.compile(r"(?<!\d)(\d{2})(\d{2})(20\d{2})(?!\d)")
-#: A mass with its material: ``2p0mgLFP`` = 1.7 mg of LFP (``p`` is the decimal point). A bare ``5p00mg`` is not read (what it is the
+#: A mass with its material: ``2p0mgLFP`` = 2.0 mg of LFP (``p`` is the decimal point). A bare ``5p00mg`` is not read (what it is the
 #: mass of is not written in the token).
 _MASS_TOKEN = re.compile(r"^(?P<whole>\d+)(?:[p.](?P<frac>\d+))?mg(?P<material>[A-Za-z][A-Za-z0-9]*)$")
 #: Plausibility bounds of a mass read from a file name, the same as for a mass read from an .mpr header (mg).
@@ -130,7 +130,7 @@ def date_span(name: str) -> tuple[int, int] | None:
 
 @dataclass(frozen=True)
 class MassToken:
-    """``2p0mgLFP``: ``mass_g`` (1.7e-3), the ``material`` (``LFP``) and the ``token`` as written."""
+    """``2p0mgLFP``: ``mass_g`` (2.0e-3), the ``material`` (``LFP``) and the ``token`` as written."""
 
     mass_g: float
     material: str
@@ -142,7 +142,7 @@ _COMPOSITE_MASS = re.compile(r"(?<![A-Za-z0-9])(?P<whole>\d+)(?:[p.](?P<frac>\d+
 
 
 def parse_composite_mass_token(name: str) -> tuple[float, str] | None:
-    """(mass in g, token) of a ``<number>mg-Composite`` token (``5p00mg-Composite`` -> 5.76 mg), within 0.01-5000 mg, else ``None``.
+    """(mass in g, token) of a ``<number>mg-Composite`` token (``5p00mg-Composite`` -> 5.00 mg), within 0.01-5000 mg, else ``None``.
 
     The user's explicit request (Phase 12 answer d, repeated 2026-11-05): the composite mass goes in its own field, amber until
     confirmed, and never into the active mass (active mass = CAM)."""
@@ -156,7 +156,7 @@ def parse_composite_mass_token(name: str) -> tuple[float, str] | None:
 
 
 def parse_mass_token(name: str) -> MassToken | None:
-    """The first ``<number>mg<material>`` token of a file name (``2p0mgLFP`` -> 1.7 mg of LFP), within 0.01-5000 mg, else ``None``.
+    """The first ``<number>mg<material>`` token of a file name (``2p0mgLFP`` -> 2.0 mg of LFP), within 0.01-5000 mg, else ``None``.
 
     A suggestion only (amber until confirmed), like the batch and the cell ID; a bare ``5p00mg`` (no material) is not read."""
     for m in _TOKEN.finditer(_stem(name)):

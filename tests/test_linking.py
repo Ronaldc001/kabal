@@ -24,7 +24,7 @@ Acceptance criteria for Phase 1c:
 7. Cell metadata disagreement:
    - Emits warning when members disagree on active mass.
 8. Linking report:
-   - Markdown report generated in tests/reports/ with confidence score breakdown.
+   - Markdown report generated in a temporary folder with confidence score breakdown.
 """
 
 from pathlib import Path
@@ -59,12 +59,6 @@ from kabal.core.parsers.biologic_txt import parse_biologic_txt
 from kabal.core.segmentation import segment_timeseries
 
 DATA_DIR = Path("tests/data")
-REPORTS_DIR = Path("tests/reports")
-
-
-@pytest.fixture(scope="session", autouse=True)
-def ensure_reports_dir():
-    REPORTS_DIR.mkdir(parents=True, exist_ok=True)
 
 
 # =====================================================================
@@ -280,11 +274,10 @@ def test_real_ses08_experiment_linking_and_merging(tmp_path: Path):
     assert np.allclose(source_caps_D, merged_caps_D, atol=1e-6)
     assert np.allclose(source_caps_C, merged_caps_C, atol=1e-6)
 
-    # Generate linking report to tmp_path; verify reference fixture exists
+    # Generate the linking report in tmp_path
     report_file = tmp_path / "linking_report_XCL08.md"
     content = generate_linking_report(exp, report_file)
     assert report_file.is_file()
-    assert (REPORTS_DIR / "linking_report_XCL08.md").is_file()
     assert "AUTO-LINKED" in content
     assert "Merged Cycling Dataset Half-Cycle Summary" in content
 

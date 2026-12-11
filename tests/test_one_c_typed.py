@@ -1,6 +1,6 @@
 """2026-11-19: the "1C = [ ] mA" field of the plot options: a typed 1C is the EXPERIMENT's manual 1C (every plot uses it); typed >
 composition dictionary (capacity x active mass) > missing; the source is shown; Compare has one row per experiment.
-The views run on the user's real rate cell (``tests/data/rate_bcd/``, git-ignored; skipped when absent). 1C = LFP 170 mAh/g x 1.7 mg."""
+The views run on the user's real rate cell (``tests/data/rate_bcd/``, git-ignored; skipped when absent). 1C = LFP 170 mAh/g x 2.0 mg."""
 
 from __future__ import annotations
 
@@ -56,7 +56,7 @@ def test_typing_a_1c_changes_every_plot_of_the_experiment_and_clearing_returns_t
     view.expand_plot_for_edit("profiles")
     ctl = view._cycling.one_c
     row = ctl.rows[rate_id]
-    assert row["input"].value == "" and "dictionary: LFP" in row["source"].object  # 170 mAh/g x 1.7 mg from the dictionary
+    assert row["input"].value == "" and "dictionary: LFP" in row["source"].object  # 170 mAh/g x 2.0 mg from the dictionary
     assert _lines(view) == {ALL_STEPS}
     row["input"].value = "0.5"
     assert catalog.one_c_basis(catalog.get_experiment(rate_id)).source == "typed"
