@@ -38,20 +38,40 @@ scratch_*.py
 tests/scratch_*.py
 tests/test_scratch_*.py
 tests/verify_*.py
-tests/data/local_mpr/
-tests/data/*.mgr
-tests/data/*.mpr
-tests/data/*.mpt
-tests/data/*.mps
-tests/data/*.rve
-tests/data/*.mpl
+
+# Real measurement data is never in git (GEMINI.md rule 7; history rewritten 2026-12-11; the pre-commit guard,
+# tools/install_hooks.py, enforces it). Everything in tests/data/ is ignored except the synthetic fixtures folder.
+tests/data/*
+!tests/data/synthetic/
+# the real-named originals, moved here by tools/link_local_data.py
+.real_data/
+# Instrument files (EC-Lab / Maccor, XPS, XRD, CIF) anywhere
+*.mpr
+*.mpt
+*.mps
+*.mpl
+*.mgr
+*.sta
+*.rve
+*.spe
+*.pro
+*.vms
+*.raw
+*.xy
+*.xye
+*.dat
+*.brml
+*.cif
+# Project databases and their write-ahead logs
+*.duckdb
+*.wal
+# Logs
+*.log
+# ... but the hand-written / generated synthetic fixtures are allowed
+!tests/data/synthetic/**
 
 # Phase 9d.1: golden snapshots written from the real data (never committed)
 tests/_golden_local/
 
 # Screenshots written by the visual tests
 test-artifacts/
-tests/data/local_xrd/
-
-# Raw experimental data in any tests/data subfolder is never committed (Phase 12a, GEMINI.md rule 7)
-tests/data/*/

@@ -37,6 +37,22 @@ uv run pytest -m visual
 uv run ruff check
 ```
 
+### Real data and the pre-commit guard
+Real measurement files (EC-Lab / Maccor, XPS, XRD, CIF), project databases and anything derived from them are **never** in
+git. Only `tests/data/synthetic/` is tracked; the rest of `tests/data/` is git-ignored.
+
+```bash
+# Once per clone: install the pre-commit hook (refuses instrument / CIF / database files outside
+# tests/data/synthetic/ and any file over 5 MB; logic in tools/pre_commit_guard.py)
+uv run python tools/install_hooks.py
+
+# Only on a PC that has the real data and the git-ignored tests/data/local_aliases.toml:
+# give the real files the anonymised names the tests use (hard links)
+uv run python tools/link_local_data.py
+```
+
+Without `tests/data/local_aliases.toml`, a test that needs the real data is skipped, not failed (`tests/conftest.py`).
+
 ---
 
 ## Run in Codespaces
